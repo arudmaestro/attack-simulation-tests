@@ -1307,7 +1307,8 @@ tests:
       type: art
       art_guid: f2f91612-d904-49d7-87c2-6c165d23bead
       art_name: 'BIOS Information Discovery through Registry '
-      changes: Both queries are checked.
+      changes: SystemBiosVersion must be readable; VideoBiosVersion is read when it exists, because many UEFI
+        machines and cloud VMs (including GitHub's Windows runners) do not have it, which made ART's second query fail.
     platforms:
       - windows
     privilege: user
@@ -1322,8 +1323,9 @@ tests:
       shell: cmd
       command: |
         reg query HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System /v SystemBiosVersion || exit /b 1
-        reg query HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System /v VideoBiosVersion || exit /b 1
-    success_criteria: Both BIOS values are read and printed.
+        reg query HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System /v VideoBiosVersion 2>nul
+        exit /b 0
+    success_criteria: SystemBiosVersion is read and printed (VideoBiosVersion too, where the machine has it).
     cleanup:
       shell: cmd
       command: echo Nothing to clean up
