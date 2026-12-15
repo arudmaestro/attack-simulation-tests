@@ -1,0 +1,1255 @@
+attack_technique: T1098
+display_name: Account Manipulation
+tactics:
+  - persistence
+  - privilege-escalation
+description: |
+  Adversaries change accounts to keep or extend access: adding them to privileged groups or roles, granting permissions to applications and service principals, renaming or changing administrator accounts, changing passwords (including the DSRM account on domain controllers), and changing or deleting cloud keys.
+
+  Changes to privileged group membership and role assignments are among the most valuable events to alert on, on premises and in the cloud.
+defenses:
+  - Alerting on changes to privileged groups (Domain Admins, Enterprise Admins) and privileged cloud roles.
+  - Privileged identity management with just-in-time role activation.
+  - Reviewing application permission grants and admin consents regularly.
+tests:
+  - id: 2935bf36-b69b-4cd8-9414-928b5c91da1e
+    name: Local administrator account renamed
+    description: Renames local administrator accounts whose name contains 'Administrator' to a random HaHa_ name,
+      as some ransomware does to lock out responders.
+    source:
+      type: art
+      art_guid: 5598f7cb-cf43-455e-883a-f6008c5d46af
+      art_name: Admin Account Manipulate
+      changes: Each account's original name and description are saved to a file and put back exactly (ART stores them
+        in the description, truncated with Substring(0,48), which throws on short descriptions, so the account stayed
+        renamed with no way back); skipped when no such account exists; success checks the rename; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $x = Get-Random -Minimum 2 -Maximum 9999; $y = Get-Random -Minimum 2 -Maximum 9999; $z = Get-Random -Minimum 2 -Maximum 9999
+        $state = "$env:TEMP\simtest-adminrename.json"
+        $fmm = Get-LocalGroupMember -Group Administrators | Where-Object { $_.ObjectClass -match "User" -and $_.PrincipalSource -match "Local" } | Select-Object -ExpandProperty Name
+        $done = @()
+        foreach ($member in $fmm) {
+            if ($member -like "*Administrator*") {
+                $account = $member.Split("\")[-1]
+                $u = Get-LocalUser -Name $account
+                $newName = "HaHa_$x$y$z"
+                $done += [pscustomobject]@{ Sid = $u.SID.Value; Name = $account; NewName = $newName; Description = $u.Description }
+                $done | ConvertTo-Json | Set-Content $state
+                Rename-LocalUser -Name $account -NewName $newName
+                Write-Host "Renamed $account to $newName"
+                $z++
+            }
+        }
+        if (-not $done) { Write-Error "no local administrator account with Administrator in its name"; exit 1 }
+        foreach ($d in $done) { if ((Get-LocalUser -SID $d.Sid).Name -ne $d.NewName) { Write-Error "$($d.Name) was not renamed"; exit 1 } }
+    success_criteria: Each matching account has its new HaHa_ name.
+    cleanup:
+      shell: powershell
+      command: |
+        $state = "$env:TEMP\simtest-adminrename.json"
+        if (Test-Path $state) { Get-Content -Raw $state | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { Rename-LocalUser -SID $_.Sid -NewName $_.Name -ErrorAction SilentlyContinue; Set-LocalUser -SID $_.Sid -Description "$($_.Description)" -ErrorAction SilentlyContinue } }
+      verify: |
+        $state = "$env:TEMP\simtest-adminrename.json"
+        if (-not (Test-Path $state)) { exit 0 }
+        foreach ($d in (Get-Content -Raw $state | ConvertFrom-Json | ForEach-Object { $_ })) { if ((Get-LocalUser -SID $d.Sid).Name -ne $d.Name) { exit 1 } }
+        Remove-Item $state -Force
+        exit 0
+    analyst_notes:
+      triage: Security event 4781 (account name changed) for administrator accounts.
+      false_positives: Hardening baselines rename the built-in Administrator.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: fc13eea4-7cfb-47ca-be16-45e9ae51105f
+    name: Disabled domain account created and added to Domain Admins
+    description: Creates a disabled domain user and adds it to a privileged group (Domain Admins by default), a common
+      way to plant a backdoor administrator. Needs rights to create users and change the group.
+    source:
+      type: art
+      art_guid: a55a22e9-a3d3-42ce-bd48-2653adb8f7a9
+      art_name: Domain Account and Group Manipulate
+      changes: The account name starts with simtest- and is saved, so cleanup removes exactly that account (ART removes
+        every account matching a pattern, and its 'atr-' prefix plus another '-' gave names like atr--1234); success
+        checks the group membership; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      account_prefix:
+        description: Start of the account name.
+        type: string
+        default: simtest-
+      group:
+        description: Group to add the account to.
+        type: string
+        default: Domain Admins
+      create_args:
+        description: Extra New-ADUser arguments.
+        type: string
+        default: ''
+    dependencies:
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain)
+          { exit 0 } else { exit 1 } } catch { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: The host is domain-joined and the ActiveDirectory module is installed (the install step adds
+          RSAT)
+    execute:
+      shell: powershell
+      command: |
+        Import-Module ActiveDirectory
+        $account = "#{account_prefix}" + (Get-Random -Minimum 1000 -Maximum 9999)
+        Set-Content -Path "$env:TEMP\simtest-aduser.txt" -Value $account
+        New-ADUser -Name $account -GivenName "Test" -DisplayName $account -SamAccountName $account -Surname $account -Enabled:$False #{create_args}
+        Add-ADGroupMember "#{group}" $account
+        if (-not (Get-ADGroupMember "#{group}" | Where-Object SamAccountName -eq $account)) { Write-Error "the account is not in #{group}"; exit 1 }
+    success_criteria: The new account is a member of the group.
+    cleanup:
+      shell: powershell
+      command: if (Test-Path "$env:TEMP\simtest-aduser.txt") { Import-Module ActiveDirectory; Remove-ADUser -Identity
+        (Get-Content "$env:TEMP\simtest-aduser.txt").Trim() -Confirm:$False -ErrorAction SilentlyContinue }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-aduser.txt")) { exit 0 }
+        Import-Module ActiveDirectory
+        if (Get-ADUser -Filter "SamAccountName -eq '$((Get-Content "$env:TEMP\simtest-aduser.txt").Trim())'") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-aduser.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Security events 4720 (user created) and 4728/4732/4756 (added to a security group), especially for privileged
+        groups.
+      false_positives: Identity management systems provisioning administrators.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: f5def17a-4ed6-499f-ad83-4b9ab4c6e276
+    name: AWS IAM group created and a user added
+    description: Creates an IAM group and adds a user to it, as attackers do to grant an account permissions through
+      a group. If the user does not exist, the test creates it too. Use a lab account.
+    source:
+      type: art
+      art_guid: 8822c3b0-d9f9-4daf-a043-49f110a31122
+      art_name: AWS - Create a group and add a user to that group
+      changes: Creates the user when it is missing instead of requiring another ART test first; names start with simtest;
+        skipped if the group already exists; cleanup removes the membership and group, and the user only if the test
+        created it; success checks the membership.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      username:
+        description: IAM user to add.
+        type: string
+        default: simtest-user
+      group_name:
+        description: IAM group to create.
+        type: string
+        default: simtest-group
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
+        shell: bash
+        description: The AWS CLI is installed and signed in to a lab account
+      - check: '! aws iam get-group --group-name "#{group_name}" >/dev/null 2>&1'
+        shell: bash
+        description: The group does not exist yet
+    execute:
+      shell: bash
+      command: |
+        if ! aws iam get-user --user-name "#{username}" >/dev/null 2>&1; then aws iam create-user --user-name "#{username}" >/dev/null || exit 1; touch /tmp/simtest-iam-user-created; fi
+        aws iam create-group --group-name "#{group_name}" >/dev/null || exit 1
+        aws iam add-user-to-group --user-name "#{username}" --group-name "#{group_name}" || exit 1
+        aws iam get-group --group-name "#{group_name}" --query "Users[].UserName" --output text | grep -qw "#{username}" || exit 1
+    success_criteria: The user is a member of the new group.
+    cleanup:
+      shell: bash
+      command: |
+        aws iam remove-user-from-group --user-name "#{username}" --group-name "#{group_name}" 2>/dev/null
+        aws iam delete-group --group-name "#{group_name}" 2>/dev/null
+        if [ -f /tmp/simtest-iam-user-created ]; then aws iam delete-user --user-name "#{username}" && rm -f /tmp/simtest-iam-user-created; fi
+        true
+      verify: '! aws iam get-group --group-name "#{group_name}" >/dev/null 2>&1 && [ ! -f /tmp/simtest-iam-user-created
+        ]'
+    analyst_notes:
+      triage: CloudTrail CreateGroup and AddUserToGroup events.
+      false_positives: Identity administrators.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: 561f686c-66d7-4a13-a248-40ce5cdce23c
+    name: Entra ID user assigned a directory role
+    description: Assigns an Entra ID directory role (Global Reader by default) to a user through Microsoft Graph,
+      as attackers do to give a compromised account more rights. Set --arg user_principal_name=<lab user>.
+    source:
+      type: art
+      art_guid: 0e65ae27-5385-46b4-98ac-607a8ee82261
+      art_name: Azure AD - adding user to Azure AD role
+      changes: 'Signs in as an app registration (service principal) whose ID and secret come from SIMTEST_ environment
+        variables: ART signs in with a user name and password, which Microsoft''s mandatory MFA for Azure and Entra
+        administration now blocks, and uses the AzureAD module that Microsoft retired in 2025; skipped if the user
+        already holds the role, so cleanup only removes the assignment the test made; success checks the assignment;
+        cleanup is verified.'
+    platforms:
+      - entra-id
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      user_principal_name:
+        description: User to assign the role to. Required.
+        type: string
+        default: ''
+      role_name:
+        description: Directory role.
+        type: string
+        default: Global Reader
+    dependencies:
+      - check: if ((Get-Module -ListAvailable Microsoft.Graph.Authentication) -and $env:SIMTEST_ENTRA_TENANT_ID -and
+          $env:SIMTEST_ENTRA_CLIENT_ID -and $env:SIMTEST_ENTRA_CLIENT_SECRET) { exit 0 } else { exit 1 }
+        shell: powershell
+        install: Install-Module -Name Microsoft.Graph -Scope CurrentUser -Force
+        description: Microsoft Graph PowerShell is installed and SIMTEST_ENTRA_TENANT_ID, SIMTEST_ENTRA_CLIENT_ID
+          and SIMTEST_ENTRA_CLIENT_SECRET identify a lab app registration with RoleManagement.ReadWrite.Directory,
+          Application.ReadWrite.All, AppRoleAssignment.ReadWrite.All and User.Read.All
+      - check: |
+          $sec = ConvertTo-SecureString $env:SIMTEST_ENTRA_CLIENT_SECRET -AsPlainText -Force
+          $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_ENTRA_CLIENT_ID, $sec)
+          try { Connect-MgGraph -TenantId $env:SIMTEST_ENTRA_TENANT_ID -ClientSecretCredential $cc -NoWelcome -ErrorAction Stop } catch { Write-Error "could not sign in to Microsoft Graph: $_"; exit 2 }
+          $u = Get-MgUser -UserId "#{user_principal_name}" -ErrorAction SilentlyContinue
+          $r = Get-MgRoleManagementDirectoryRoleDefinition -Filter "displayName eq '#{role_name}'"
+          if (-not $u -or -not $r) { exit 1 }
+          if (Get-MgRoleManagementDirectoryRoleAssignment -Filter "principalId eq '$($u.Id)' and roleDefinitionId eq '$($r.Id)'") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The user exists and does not already hold the role
+    execute:
+      shell: powershell
+      command: |
+        $sec = ConvertTo-SecureString $env:SIMTEST_ENTRA_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_ENTRA_CLIENT_ID, $sec)
+        try { Connect-MgGraph -TenantId $env:SIMTEST_ENTRA_TENANT_ID -ClientSecretCredential $cc -NoWelcome -ErrorAction Stop } catch { Write-Error "could not sign in to Microsoft Graph: $_"; exit 1 }
+        $user = Get-MgUser -UserId "#{user_principal_name}" -ErrorAction SilentlyContinue
+        if (-not $user) { Write-Error "user not found"; exit 1 }
+        $role = Get-MgRoleManagementDirectoryRoleDefinition -Filter "displayName eq '#{role_name}'"
+        if (-not $role) { Write-Error "role not found"; exit 1 }
+        $a = New-MgRoleManagementDirectoryRoleAssignment -PrincipalId $user.Id -RoleDefinitionId $role.Id -DirectoryScopeId "/"
+        Set-Content -Path "$env:TEMP\simtest-entra-roleassign.txt" -Value $a.Id
+        if (-not (Get-MgRoleManagementDirectoryRoleAssignment -UnifiedRoleAssignmentId $a.Id -ErrorAction SilentlyContinue)) { Write-Error "the assignment was not created"; exit 1 }
+    success_criteria: The role assignment exists.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-entra-roleassign.txt") {
+        $sec = ConvertTo-SecureString $env:SIMTEST_ENTRA_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_ENTRA_CLIENT_ID, $sec)
+        try { Connect-MgGraph -TenantId $env:SIMTEST_ENTRA_TENANT_ID -ClientSecretCredential $cc -NoWelcome -ErrorAction Stop } catch { Write-Error "could not sign in to Microsoft Graph: $_"; return }
+            Remove-MgRoleManagementDirectoryRoleAssignment -UnifiedRoleAssignmentId (Get-Content "$env:TEMP\simtest-entra-roleassign.txt").Trim() -ErrorAction SilentlyContinue
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-entra-roleassign.txt")) { exit 0 }
+        $sec = ConvertTo-SecureString $env:SIMTEST_ENTRA_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_ENTRA_CLIENT_ID, $sec)
+        try { Connect-MgGraph -TenantId $env:SIMTEST_ENTRA_TENANT_ID -ClientSecretCredential $cc -NoWelcome -ErrorAction Stop } catch { Write-Error "could not sign in to Microsoft Graph: $_"; exit 1 }
+        if (Get-MgRoleManagementDirectoryRoleAssignment -UnifiedRoleAssignmentId (Get-Content "$env:TEMP\simtest-entra-roleassign.txt").Trim() -ErrorAction SilentlyContinue) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-entra-roleassign.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Entra audit log 'Add member to role' and Graph roleAssignments create calls, especially for privileged
+        roles.
+      false_positives: Privileged identity management activations.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: 997205ae-4d28-44ee-a4d1-335899cf23a4
+    name: Entra ID service principal assigned a directory role
+    description: Assigns an Entra ID directory role (Global Reader by default) to a service principal through Microsoft
+      Graph, a quieter way to keep privileged access because service principals are watched less than users. Set --arg
+      service_principal_name=<lab app display name>.
+    source:
+      type: art
+      art_guid: 92c40b3f-c406-4d1f-8d2b-c039bf5009e4
+      art_name: Azure AD - adding service principal to Azure AD role
+      changes: 'Signs in as an app registration (service principal) whose ID and secret come from SIMTEST_ environment
+        variables: ART signs in with a user name and password, which Microsoft''s mandatory MFA for Azure and Entra
+        administration now blocks, and uses the AzureAD module that Microsoft retired in 2025; skipped if the service
+        principal already holds the role; success checks the assignment; cleanup is verified.'
+    platforms:
+      - entra-id
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      service_principal_name:
+        description: Service principal display name. Required.
+        type: string
+        default: ''
+      role_name:
+        description: Directory role.
+        type: string
+        default: Global Reader
+    dependencies:
+      - check: if ((Get-Module -ListAvailable Microsoft.Graph.Authentication) -and $env:SIMTEST_ENTRA_TENANT_ID -and
+          $env:SIMTEST_ENTRA_CLIENT_ID -and $env:SIMTEST_ENTRA_CLIENT_SECRET) { exit 0 } else { exit 1 }
+        shell: powershell
+        install: Install-Module -Name Microsoft.Graph -Scope CurrentUser -Force
+        description: Microsoft Graph PowerShell is installed and SIMTEST_ENTRA_TENANT_ID, SIMTEST_ENTRA_CLIENT_ID
+          and SIMTEST_ENTRA_CLIENT_SECRET identify a lab app registration with RoleManagement.ReadWrite.Directory,
+          Application.ReadWrite.All, AppRoleAssignment.ReadWrite.All and User.Read.All
+      - check: |
+          $sec = ConvertTo-SecureString $env:SIMTEST_ENTRA_CLIENT_SECRET -AsPlainText -Force
+          $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_ENTRA_CLIENT_ID, $sec)
+          try { Connect-MgGraph -TenantId $env:SIMTEST_ENTRA_TENANT_ID -ClientSecretCredential $cc -NoWelcome -ErrorAction Stop } catch { Write-Error "could not sign in to Microsoft Graph: $_"; exit 2 }
+          $u = Get-MgServicePrincipal -Filter "displayName eq '#{service_principal_name}'" | Select-Object -First 1
+          $r = Get-MgRoleManagementDirectoryRoleDefinition -Filter "displayName eq '#{role_name}'"
+          if (-not $u -or -not $r) { exit 1 }
+          if (Get-MgRoleManagementDirectoryRoleAssignment -Filter "principalId eq '$($u.Id)' and roleDefinitionId eq '$($r.Id)'") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The service principal exists and does not already hold the role
+    execute:
+      shell: powershell
+      command: |
+        $sec = ConvertTo-SecureString $env:SIMTEST_ENTRA_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_ENTRA_CLIENT_ID, $sec)
+        try { Connect-MgGraph -TenantId $env:SIMTEST_ENTRA_TENANT_ID -ClientSecretCredential $cc -NoWelcome -ErrorAction Stop } catch { Write-Error "could not sign in to Microsoft Graph: $_"; exit 1 }
+        $user = Get-MgServicePrincipal -Filter "displayName eq '#{service_principal_name}'" | Select-Object -First 1
+        if (-not $user) { Write-Error "service principal not found"; exit 1 }
+        $role = Get-MgRoleManagementDirectoryRoleDefinition -Filter "displayName eq '#{role_name}'"
+        if (-not $role) { Write-Error "role not found"; exit 1 }
+        $a = New-MgRoleManagementDirectoryRoleAssignment -PrincipalId $user.Id -RoleDefinitionId $role.Id -DirectoryScopeId "/"
+        Set-Content -Path "$env:TEMP\simtest-entra-roleassign.txt" -Value $a.Id
+        if (-not (Get-MgRoleManagementDirectoryRoleAssignment -UnifiedRoleAssignmentId $a.Id -ErrorAction SilentlyContinue)) { Write-Error "the assignment was not created"; exit 1 }
+    success_criteria: The role assignment exists.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-entra-roleassign.txt") {
+        $sec = ConvertTo-SecureString $env:SIMTEST_ENTRA_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_ENTRA_CLIENT_ID, $sec)
+        try { Connect-MgGraph -TenantId $env:SIMTEST_ENTRA_TENANT_ID -ClientSecretCredential $cc -NoWelcome -ErrorAction Stop } catch { Write-Error "could not sign in to Microsoft Graph: $_"; return }
+            Remove-MgRoleManagementDirectoryRoleAssignment -UnifiedRoleAssignmentId (Get-Content "$env:TEMP\simtest-entra-roleassign.txt").Trim() -ErrorAction SilentlyContinue
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-entra-roleassign.txt")) { exit 0 }
+        $sec = ConvertTo-SecureString $env:SIMTEST_ENTRA_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_ENTRA_CLIENT_ID, $sec)
+        try { Connect-MgGraph -TenantId $env:SIMTEST_ENTRA_TENANT_ID -ClientSecretCredential $cc -NoWelcome -ErrorAction Stop } catch { Write-Error "could not sign in to Microsoft Graph: $_"; exit 1 }
+        if (Get-MgRoleManagementDirectoryRoleAssignment -UnifiedRoleAssignmentId (Get-Content "$env:TEMP\simtest-entra-roleassign.txt").Trim() -ErrorAction SilentlyContinue) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-entra-roleassign.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Entra audit log 'Add member to role' and Graph roleAssignments create calls, especially for privileged
+        roles. Role assignments to service principals deserve extra scrutiny.
+      false_positives: Automation accounts granted roles by administrators.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: 11e828bd-2554-472b-8901-803fb1275bc3
+    name: Azure user assigned a role on a subscription
+    description: Assigns an Azure role (Reader by default) on a subscription to a user. Set --arg user_principal_name=<lab
+      user>.
+    source:
+      type: art
+      art_guid: 1a94b3fc-b080-450a-b3d8-6d9b57b472ea
+      art_name: Azure - adding user to Azure role in subscription
+      changes: 'Signs in as an app registration (service principal) whose ID and secret come from SIMTEST_ environment
+        variables: ART signs in with a user name and password, which Microsoft''s mandatory MFA for Azure and Entra
+        administration now blocks, ; skipped if the principal already holds the role on the subscription, so cleanup
+        only removes what the test added (ART''s cleanup signs in with the wrong module); success checks the assignment;
+        cleanup is verified.'
+    platforms:
+      - azure
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      user_principal_name:
+        description: User to assign the role to. Required.
+        type: string
+        default: ''
+      role_name:
+        description: Azure role.
+        type: string
+        default: Reader
+      subscription:
+        description: Subscription name.
+        type: string
+        default: Azure subscription 1
+    dependencies:
+      - check: if ((Get-Module -ListAvailable Az.Resources) -and $env:SIMTEST_AZURE_TENANT_ID -and $env:SIMTEST_AZURE_CLIENT_ID
+          -and $env:SIMTEST_AZURE_CLIENT_SECRET) { exit 0 } else { exit 1 }
+        shell: powershell
+        install: Install-Module -Name Az.Accounts, Az.Resources -Scope CurrentUser -Force
+        description: Az.Resources is installed and SIMTEST_AZURE_TENANT_ID, SIMTEST_AZURE_CLIENT_ID and SIMTEST_AZURE_CLIENT_SECRET
+          identify a lab service principal allowed to assign roles (User Access Administrator) on the subscription
+    execute:
+      shell: powershell
+      command: |
+        $sec = ConvertTo-SecureString $env:SIMTEST_AZURE_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_AZURE_CLIENT_ID, $sec)
+        try { Connect-AzAccount -ServicePrincipal -Credential $cc -Tenant $env:SIMTEST_AZURE_TENANT_ID -ErrorAction Stop | Out-Null } catch { Write-Error "could not sign in to Azure: $_"; exit 1 }
+        $p = Get-AzADUser -UserPrincipalName "#{user_principal_name}" -ErrorAction SilentlyContinue
+        if (-not $p) { Write-Error "user not found"; exit 1 }
+        $sub = Get-AzSubscription | Where-Object Name -eq "#{subscription}" | Select-Object -First 1
+        if (-not $sub) { Write-Error "subscription not found"; exit 1 }
+        $scope = "/subscriptions/$($sub.Id)"
+        New-AzRoleAssignment -ObjectId $p.Id -RoleDefinitionName "#{role_name}" -Scope $scope -ErrorAction Stop | Out-Null
+        @{ ObjectId = $p.Id; Scope = $scope } | ConvertTo-Json | Set-Content "$env:TEMP\simtest-az-roleassign.txt"
+        if (-not (Get-AzRoleAssignment -ObjectId $p.Id -RoleDefinitionName "#{role_name}" -Scope $scope)) { Write-Error "the assignment was not created"; exit 1 }
+    success_criteria: The role assignment exists at subscription scope.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-az-roleassign.txt") {
+        $sec = ConvertTo-SecureString $env:SIMTEST_AZURE_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_AZURE_CLIENT_ID, $sec)
+        try { Connect-AzAccount -ServicePrincipal -Credential $cc -Tenant $env:SIMTEST_AZURE_TENANT_ID -ErrorAction Stop | Out-Null } catch { Write-Error "could not sign in to Azure: $_"; return }
+            $s = Get-Content -Raw "$env:TEMP\simtest-az-roleassign.txt" | ConvertFrom-Json
+            Remove-AzRoleAssignment -ObjectId $s.ObjectId -RoleDefinitionName "#{role_name}" -Scope $s.Scope -ErrorAction SilentlyContinue | Out-Null
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-az-roleassign.txt")) { exit 0 }
+        $sec = ConvertTo-SecureString $env:SIMTEST_AZURE_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_AZURE_CLIENT_ID, $sec)
+        try { Connect-AzAccount -ServicePrincipal -Credential $cc -Tenant $env:SIMTEST_AZURE_TENANT_ID -ErrorAction Stop | Out-Null } catch { Write-Error "could not sign in to Azure: $_"; exit 1 }
+        $s = Get-Content -Raw "$env:TEMP\simtest-az-roleassign.txt" | ConvertFrom-Json
+        if (Get-AzRoleAssignment -ObjectId $s.ObjectId -RoleDefinitionName "#{role_name}" -Scope $s.Scope) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-az-roleassign.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Azure Activity Log Microsoft.Authorization/roleAssignments/write.
+      false_positives: Administrators granting access.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: 8443a3f3-4e71-4c8d-8611-195bdbacbde4
+    name: Azure service principal assigned a role on a subscription
+    description: Assigns an Azure role (Reader by default) on a subscription to a service principal. Set --arg service_principal_name=<lab
+      app display name>.
+    source:
+      type: art
+      art_guid: c8f4bc29-a151-48da-b3be-4680af56f404
+      art_name: Azure - adding service principal to Azure role in subscription
+      changes: 'Signs in as an app registration (service principal) whose ID and secret come from SIMTEST_ environment
+        variables: ART signs in with a user name and password, which Microsoft''s mandatory MFA for Azure and Entra
+        administration now blocks, ; skipped if the principal already holds the role on the subscription, so cleanup
+        only removes what the test added (ART''s cleanup signs in with the wrong module); success checks the assignment;
+        cleanup is verified.'
+    platforms:
+      - azure
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      service_principal_name:
+        description: Service principal display name. Required.
+        type: string
+        default: ''
+      role_name:
+        description: Azure role.
+        type: string
+        default: Reader
+      subscription:
+        description: Subscription name.
+        type: string
+        default: Azure subscription 1
+    dependencies:
+      - check: if ((Get-Module -ListAvailable Az.Resources) -and $env:SIMTEST_AZURE_TENANT_ID -and $env:SIMTEST_AZURE_CLIENT_ID
+          -and $env:SIMTEST_AZURE_CLIENT_SECRET) { exit 0 } else { exit 1 }
+        shell: powershell
+        install: Install-Module -Name Az.Accounts, Az.Resources -Scope CurrentUser -Force
+        description: Az.Resources is installed and SIMTEST_AZURE_TENANT_ID, SIMTEST_AZURE_CLIENT_ID and SIMTEST_AZURE_CLIENT_SECRET
+          identify a lab service principal allowed to assign roles (User Access Administrator) on the subscription
+    execute:
+      shell: powershell
+      command: |
+        $sec = ConvertTo-SecureString $env:SIMTEST_AZURE_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_AZURE_CLIENT_ID, $sec)
+        try { Connect-AzAccount -ServicePrincipal -Credential $cc -Tenant $env:SIMTEST_AZURE_TENANT_ID -ErrorAction Stop | Out-Null } catch { Write-Error "could not sign in to Azure: $_"; exit 1 }
+        $p = Get-AzADServicePrincipal -DisplayName "#{service_principal_name}" | Select-Object -First 1
+        if (-not $p) { Write-Error "service principal not found"; exit 1 }
+        $sub = Get-AzSubscription | Where-Object Name -eq "#{subscription}" | Select-Object -First 1
+        if (-not $sub) { Write-Error "subscription not found"; exit 1 }
+        $scope = "/subscriptions/$($sub.Id)"
+        New-AzRoleAssignment -ObjectId $p.Id -RoleDefinitionName "#{role_name}" -Scope $scope -ErrorAction Stop | Out-Null
+        @{ ObjectId = $p.Id; Scope = $scope } | ConvertTo-Json | Set-Content "$env:TEMP\simtest-az-roleassign.txt"
+        if (-not (Get-AzRoleAssignment -ObjectId $p.Id -RoleDefinitionName "#{role_name}" -Scope $scope)) { Write-Error "the assignment was not created"; exit 1 }
+    success_criteria: The role assignment exists at subscription scope.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-az-roleassign.txt") {
+        $sec = ConvertTo-SecureString $env:SIMTEST_AZURE_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_AZURE_CLIENT_ID, $sec)
+        try { Connect-AzAccount -ServicePrincipal -Credential $cc -Tenant $env:SIMTEST_AZURE_TENANT_ID -ErrorAction Stop | Out-Null } catch { Write-Error "could not sign in to Azure: $_"; return }
+            $s = Get-Content -Raw "$env:TEMP\simtest-az-roleassign.txt" | ConvertFrom-Json
+            Remove-AzRoleAssignment -ObjectId $s.ObjectId -RoleDefinitionName "#{role_name}" -Scope $s.Scope -ErrorAction SilentlyContinue | Out-Null
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-az-roleassign.txt")) { exit 0 }
+        $sec = ConvertTo-SecureString $env:SIMTEST_AZURE_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_AZURE_CLIENT_ID, $sec)
+        try { Connect-AzAccount -ServicePrincipal -Credential $cc -Tenant $env:SIMTEST_AZURE_TENANT_ID -ErrorAction Stop | Out-Null } catch { Write-Error "could not sign in to Azure: $_"; exit 1 }
+        $s = Get-Content -Raw "$env:TEMP\simtest-az-roleassign.txt" | ConvertFrom-Json
+        if (Get-AzRoleAssignment -ObjectId $s.ObjectId -RoleDefinitionName "#{role_name}" -Scope $s.Scope) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-az-roleassign.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Azure Activity Log Microsoft.Authorization/roleAssignments/write.
+      false_positives: Administrators granting access.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: 1a5a3e37-882c-4a4f-85e8-edf37aac6e24
+    name: Entra ID application created and granted a Microsoft Graph permission
+    description: Creates an app registration and its service principal, adds a Microsoft Graph application permission
+      (DirectoryRecommendations.Read.All by default) and grants admin consent, as attackers do to create a persistent,
+      credential-free backdoor into a tenant.
+    source:
+      type: art
+      art_guid: 94ea9cc3-81f9-4111-8dde-3fb54f36af4b
+      art_name: Azure AD - adding permission to application
+      changes: 'Signs in as an app registration (service principal) whose ID and secret come from SIMTEST_ environment
+        variables: ART signs in with a user name and password, which Microsoft''s mandatory MFA for Azure and Entra
+        administration now blocks, and uses the AzureAD module that Microsoft retired in 2025; the app name starts
+        with simtest and the test is skipped if an app with that name exists, so cleanup deletes only the app it created;
+        success checks the permission grant; cleanup deletes the app and is verified.'
+    platforms:
+      - entra-id
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      application_name:
+        description: App registration to create.
+        type: string
+        default: simtest-app
+      application_permission:
+        description: Microsoft Graph application permission.
+        type: string
+        default: DirectoryRecommendations.Read.All
+    dependencies:
+      - check: if ((Get-Module -ListAvailable Microsoft.Graph.Authentication) -and $env:SIMTEST_ENTRA_TENANT_ID -and
+          $env:SIMTEST_ENTRA_CLIENT_ID -and $env:SIMTEST_ENTRA_CLIENT_SECRET) { exit 0 } else { exit 1 }
+        shell: powershell
+        install: Install-Module -Name Microsoft.Graph -Scope CurrentUser -Force
+        description: Microsoft Graph PowerShell is installed and SIMTEST_ENTRA_TENANT_ID, SIMTEST_ENTRA_CLIENT_ID
+          and SIMTEST_ENTRA_CLIENT_SECRET identify a lab app registration with RoleManagement.ReadWrite.Directory,
+          Application.ReadWrite.All, AppRoleAssignment.ReadWrite.All and User.Read.All
+      - check: |
+          $sec = ConvertTo-SecureString $env:SIMTEST_ENTRA_CLIENT_SECRET -AsPlainText -Force
+          $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_ENTRA_CLIENT_ID, $sec)
+          try { Connect-MgGraph -TenantId $env:SIMTEST_ENTRA_TENANT_ID -ClientSecretCredential $cc -NoWelcome -ErrorAction Stop } catch { Write-Error "could not sign in to Microsoft Graph: $_"; exit 2 }
+          if (Get-MgApplication -Filter "displayName eq '#{application_name}'") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No app registration with that name exists yet
+    execute:
+      shell: powershell
+      command: |
+        $sec = ConvertTo-SecureString $env:SIMTEST_ENTRA_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_ENTRA_CLIENT_ID, $sec)
+        try { Connect-MgGraph -TenantId $env:SIMTEST_ENTRA_TENANT_ID -ClientSecretCredential $cc -NoWelcome -ErrorAction Stop } catch { Write-Error "could not sign in to Microsoft Graph: $_"; exit 1 }
+        $app = New-MgApplication -DisplayName "#{application_name}"
+        Set-Content -Path "$env:TEMP\simtest-entra-app.txt" -Value $app.Id
+        $sp = New-MgServicePrincipal -AppId $app.AppId
+        $graphSP = Get-MgServicePrincipal -Filter "appId eq '00000003-0000-0000-c000-000000000000'"
+        $perm = $graphSP.AppRoles | Where-Object Value -eq "#{application_permission}"
+        if (-not $perm) { Write-Error "permission #{application_permission} not found in Microsoft Graph"; exit 1 }
+        Update-MgApplication -ApplicationId $app.Id -RequiredResourceAccess @(@{ ResourceAppId = $graphSP.AppId; ResourceAccess = @(@{ Id = $perm.Id; Type = "Role" }) })
+        New-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $sp.Id -PrincipalId $sp.Id -ResourceId $graphSP.Id -AppRoleId $perm.Id | Out-Null
+        if (-not (Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $sp.Id | Where-Object AppRoleId -eq $perm.Id)) { Write-Error "the permission was not granted"; exit 1 }
+    success_criteria: The app's service principal holds the Graph application permission.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-entra-app.txt") {
+        $sec = ConvertTo-SecureString $env:SIMTEST_ENTRA_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_ENTRA_CLIENT_ID, $sec)
+        try { Connect-MgGraph -TenantId $env:SIMTEST_ENTRA_TENANT_ID -ClientSecretCredential $cc -NoWelcome -ErrorAction Stop } catch { Write-Error "could not sign in to Microsoft Graph: $_"; return }
+            Remove-MgApplication -ApplicationId (Get-Content "$env:TEMP\simtest-entra-app.txt").Trim() -ErrorAction SilentlyContinue
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-entra-app.txt")) { exit 0 }
+        $sec = ConvertTo-SecureString $env:SIMTEST_ENTRA_CLIENT_SECRET -AsPlainText -Force
+        $cc = New-Object System.Management.Automation.PSCredential($env:SIMTEST_ENTRA_CLIENT_ID, $sec)
+        try { Connect-MgGraph -TenantId $env:SIMTEST_ENTRA_TENANT_ID -ClientSecretCredential $cc -NoWelcome -ErrorAction Stop } catch { Write-Error "could not sign in to Microsoft Graph: $_"; exit 1 }
+        if (Get-MgApplication -ApplicationId (Get-Content "$env:TEMP\simtest-entra-app.txt").Trim() -ErrorAction SilentlyContinue) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-entra-app.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Entra audit log: ''Add application'', ''Add service principal'', ''Add app role assignment to service
+        principal'' (consent to application permissions).'
+      false_positives: Developers registering apps; admin consent workflows.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: 4be467cc-2997-4cae-9a9b-afa0198abff4
+    name: DSRM administrator password synced from a domain account
+    description: 'On a domain controller, sets the Directory Services Restore Mode administrator password to match
+      a domain account''s password with ntdsutil, a persistence trick: the DSRM account can then log on locally (or
+      over the network if DsrmAdminLogonBehavior allows). The old DSRM password cannot be read back, so this cannot
+      be undone automatically: set a new DSRM password afterwards. Run only on a lab domain controller.'
+    source:
+      type: art
+      art_guid: d5b886d9-d1c7-4b6e-a7b0-460041bf2823
+      art_name: Password Change on Directory Service Restore Mode (DSRM) Account
+      changes: Skipped unless the host is a domain controller; marked destructive because the previous DSRM password
+        is lost; cleanup reminds you to reset it (ART has none); the exit code is the success check.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      sync_account:
+        description: Domain account whose password the DSRM account takes.
+        type: string
+        default: '%username%'
+    dependencies:
+      - check: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 2) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: This host is a domain controller
+    execute:
+      shell: cmd
+      command: |
+        ntdsutil "set dsrm password" "sync from domain account #{sync_account}" "q" "q" || exit /b 1
+    success_criteria: ntdsutil syncs the DSRM password and exits 0.
+    cleanup:
+      shell: cmd
+      command: 'echo The previous DSRM password cannot be restored. Set a new one with: ntdsutil "set dsrm password"
+        "reset password on server null" q q'
+    analyst_notes:
+      triage: ntdsutil.exe with 'set dsrm password' (process creation); Security event 4794 (DSRM password set attempt)
+        on the DC.
+      false_positives: Planned DSRM password rotation.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: 5977096f-b07c-4bc8-83af-7370c251ef16
+    name: 'Domain password policy check: short password'
+    description: Tries to change a dedicated domain test account's password to one that is short (Uplow-1 by default),
+      showing whether the domain password policy allows it. A refusal is the expected, healthy result and is reported
+      as a failure with the policy message. If the change goes through, cleanup changes it back.
+    source:
+      type: art
+      art_guid: fc5f9414-bd67-4f5f-a08e-e5381e29cbd1
+      art_name: 'Domain Password Policy Check: Short Password'
+      changes: Uses a dedicated test account from SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD instead
+        of the logged-on user (ART changes the current user's real password and asks for it in a prompt that cannot
+        run unattended); cleanup changes the password back, and its check fails with instructions if the domain's
+        minimum password age blocks that.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      new_password:
+        description: Password to try.
+        type: string
+        default: Uplow-1
+    dependencies:
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain)
+          { exit 0 } else { exit 1 } } catch { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: The host is domain-joined and the ActiveDirectory module is installed (the install step adds
+          RSAT)
+      - check: if ($env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD) { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD name a dedicated test account and its
+          current password
+    execute:
+      shell: powershell
+      command: |
+        Import-Module ActiveDirectory
+        $old = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        $new = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $old -NewPassword $new -ErrorAction Stop } catch { Write-Error "the domain refused the password: $($_.Exception.Message)"; exit 1 }
+        Set-Content -Path "$env:TEMP\simtest-pwcheck.txt" -Value "changed"
+        Write-Output "The domain accepted a password that is short: the policy allows it."
+    success_criteria: The domain accepts the weak password (a refusal fails the test and shows the policy works).
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-pwcheck.txt")) { exit 0 }
+        Import-Module ActiveDirectory
+        $cur = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        $orig = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $cur -NewPassword $orig -ErrorAction Stop; Remove-Item "$env:TEMP\simtest-pwcheck.txt" -Force } catch { }
+      verify: 'if (Test-Path "$env:TEMP\simtest-pwcheck.txt") { Write-Error "the test account still has the weak password
+        (the domain''s minimum password age or history blocked the change back): reset it in Active Directory and
+        delete $env:TEMP\simtest-pwcheck.txt"; exit 1 } else { exit 0 }'
+    analyst_notes:
+      triage: Password change attempts against domain accounts (Security 4723 success, 4724 for resets; failures logged
+        as 4723 with failure status on the DC).
+      false_positives: Users choosing new passwords.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: 879b26e0-7ba6-4dc8-b620-97d568ef2094
+    name: 'Domain password policy check: no number'
+    description: Tries to change a dedicated domain test account's password to one with no number (UpperLowerLong-special
+      by default), showing whether the domain password policy allows it. A refusal is the expected, healthy result
+      and is reported as a failure with the policy message. If the change goes through, cleanup changes it back.
+    source:
+      type: art
+      art_guid: 68190529-069b-4ffc-a942-919704158065
+      art_name: 'Domain Password Policy Check: No Number in Password'
+      changes: Uses a dedicated test account from SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD instead
+        of the logged-on user (ART changes the current user's real password and asks for it in a prompt that cannot
+        run unattended); cleanup changes the password back, and its check fails with instructions if the domain's
+        minimum password age blocks that.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      new_password:
+        description: Password to try.
+        type: string
+        default: UpperLowerLong-special
+    dependencies:
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain)
+          { exit 0 } else { exit 1 } } catch { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: The host is domain-joined and the ActiveDirectory module is installed (the install step adds
+          RSAT)
+      - check: if ($env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD) { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD name a dedicated test account and its
+          current password
+    execute:
+      shell: powershell
+      command: |
+        Import-Module ActiveDirectory
+        $old = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        $new = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $old -NewPassword $new -ErrorAction Stop } catch { Write-Error "the domain refused the password: $($_.Exception.Message)"; exit 1 }
+        Set-Content -Path "$env:TEMP\simtest-pwcheck.txt" -Value "changed"
+        Write-Output "The domain accepted a password with no number: the policy allows it."
+    success_criteria: The domain accepts the weak password (a refusal fails the test and shows the policy works).
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-pwcheck.txt")) { exit 0 }
+        Import-Module ActiveDirectory
+        $cur = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        $orig = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $cur -NewPassword $orig -ErrorAction Stop; Remove-Item "$env:TEMP\simtest-pwcheck.txt" -Force } catch { }
+      verify: 'if (Test-Path "$env:TEMP\simtest-pwcheck.txt") { Write-Error "the test account still has the weak password
+        (the domain''s minimum password age or history blocked the change back): reset it in Active Directory and
+        delete $env:TEMP\simtest-pwcheck.txt"; exit 1 } else { exit 0 }'
+    analyst_notes:
+      triage: Password change attempts against domain accounts (Security 4723 success, 4724 for resets; failures logged
+        as 4723 with failure status on the DC).
+      false_positives: Users choosing new passwords.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: 4e263ce3-b103-48b4-8d11-7f17bd2280de
+    name: 'Domain password policy check: no special character'
+    description: Tries to change a dedicated domain test account's password to one with no special character (UpperLowerLong333noSpecialChar
+      by default), showing whether the domain password policy allows it. A refusal is the expected, healthy result
+      and is reported as a failure with the policy message. If the change goes through, cleanup changes it back.
+    source:
+      type: art
+      art_guid: 7d984ef2-2db2-4cec-b090-e637e1698f61
+      art_name: 'Domain Password Policy Check: No Special Character in Password'
+      changes: Uses a dedicated test account from SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD instead
+        of the logged-on user (ART changes the current user's real password and asks for it in a prompt that cannot
+        run unattended); cleanup changes the password back, and its check fails with instructions if the domain's
+        minimum password age blocks that.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      new_password:
+        description: Password to try.
+        type: string
+        default: UpperLowerLong333noSpecialChar
+    dependencies:
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain)
+          { exit 0 } else { exit 1 } } catch { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: The host is domain-joined and the ActiveDirectory module is installed (the install step adds
+          RSAT)
+      - check: if ($env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD) { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD name a dedicated test account and its
+          current password
+    execute:
+      shell: powershell
+      command: |
+        Import-Module ActiveDirectory
+        $old = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        $new = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $old -NewPassword $new -ErrorAction Stop } catch { Write-Error "the domain refused the password: $($_.Exception.Message)"; exit 1 }
+        Set-Content -Path "$env:TEMP\simtest-pwcheck.txt" -Value "changed"
+        Write-Output "The domain accepted a password with no special character: the policy allows it."
+    success_criteria: The domain accepts the weak password (a refusal fails the test and shows the policy works).
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-pwcheck.txt")) { exit 0 }
+        Import-Module ActiveDirectory
+        $cur = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        $orig = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $cur -NewPassword $orig -ErrorAction Stop; Remove-Item "$env:TEMP\simtest-pwcheck.txt" -Force } catch { }
+      verify: 'if (Test-Path "$env:TEMP\simtest-pwcheck.txt") { Write-Error "the test account still has the weak password
+        (the domain''s minimum password age or history blocked the change back): reset it in Active Directory and
+        delete $env:TEMP\simtest-pwcheck.txt"; exit 1 } else { exit 0 }'
+    analyst_notes:
+      triage: Password change attempts against domain accounts (Security 4723 success, 4724 for resets; failures logged
+        as 4723 with failure status on the DC).
+      false_positives: Users choosing new passwords.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: c375dce4-f336-403c-bd6c-0dbe7b0bb6ee
+    name: 'Domain password policy check: no uppercase letter'
+    description: Tries to change a dedicated domain test account's password to one with no uppercase letter (lower-long-special-333
+      by default), showing whether the domain password policy allows it. A refusal is the expected, healthy result
+      and is reported as a failure with the policy message. If the change goes through, cleanup changes it back.
+    source:
+      type: art
+      art_guid: b299c120-44a7-4d68-b8e2-8ba5a28511ec
+      art_name: 'Domain Password Policy Check: No Uppercase Character in Password'
+      changes: Uses a dedicated test account from SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD instead
+        of the logged-on user (ART changes the current user's real password and asks for it in a prompt that cannot
+        run unattended); cleanup changes the password back, and its check fails with instructions if the domain's
+        minimum password age blocks that.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      new_password:
+        description: Password to try.
+        type: string
+        default: lower-long-special-333
+    dependencies:
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain)
+          { exit 0 } else { exit 1 } } catch { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: The host is domain-joined and the ActiveDirectory module is installed (the install step adds
+          RSAT)
+      - check: if ($env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD) { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD name a dedicated test account and its
+          current password
+    execute:
+      shell: powershell
+      command: |
+        Import-Module ActiveDirectory
+        $old = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        $new = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $old -NewPassword $new -ErrorAction Stop } catch { Write-Error "the domain refused the password: $($_.Exception.Message)"; exit 1 }
+        Set-Content -Path "$env:TEMP\simtest-pwcheck.txt" -Value "changed"
+        Write-Output "The domain accepted a password with no uppercase letter: the policy allows it."
+    success_criteria: The domain accepts the weak password (a refusal fails the test and shows the policy works).
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-pwcheck.txt")) { exit 0 }
+        Import-Module ActiveDirectory
+        $cur = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        $orig = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $cur -NewPassword $orig -ErrorAction Stop; Remove-Item "$env:TEMP\simtest-pwcheck.txt" -Force } catch { }
+      verify: 'if (Test-Path "$env:TEMP\simtest-pwcheck.txt") { Write-Error "the test account still has the weak password
+        (the domain''s minimum password age or history blocked the change back): reset it in Active Directory and
+        delete $env:TEMP\simtest-pwcheck.txt"; exit 1 } else { exit 0 }'
+    analyst_notes:
+      triage: Password change attempts against domain accounts (Security 4723 success, 4724 for resets; failures logged
+        as 4723 with failure status on the DC).
+      false_positives: Users choosing new passwords.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: 250163b2-32b2-44b5-b9e2-adc15200da9b
+    name: 'Domain password policy check: no lowercase letter'
+    description: Tries to change a dedicated domain test account's password to one with no lowercase letter (UPPER-LONG-SPECIAL-333
+      by default), showing whether the domain password policy allows it. A refusal is the expected, healthy result
+      and is reported as a failure with the policy message. If the change goes through, cleanup changes it back.
+    source:
+      type: art
+      art_guid: 945da11e-977e-4dab-85d2-f394d03c5887
+      art_name: 'Domain Password Policy Check: No Lowercase Character in Password'
+      changes: Uses a dedicated test account from SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD instead
+        of the logged-on user (ART changes the current user's real password and asks for it in a prompt that cannot
+        run unattended); cleanup changes the password back, and its check fails with instructions if the domain's
+        minimum password age blocks that.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      new_password:
+        description: Password to try.
+        type: string
+        default: UPPER-LONG-SPECIAL-333
+    dependencies:
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain)
+          { exit 0 } else { exit 1 } } catch { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: The host is domain-joined and the ActiveDirectory module is installed (the install step adds
+          RSAT)
+      - check: if ($env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD) { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD name a dedicated test account and its
+          current password
+    execute:
+      shell: powershell
+      command: |
+        Import-Module ActiveDirectory
+        $old = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        $new = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $old -NewPassword $new -ErrorAction Stop } catch { Write-Error "the domain refused the password: $($_.Exception.Message)"; exit 1 }
+        Set-Content -Path "$env:TEMP\simtest-pwcheck.txt" -Value "changed"
+        Write-Output "The domain accepted a password with no lowercase letter: the policy allows it."
+    success_criteria: The domain accepts the weak password (a refusal fails the test and shows the policy works).
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-pwcheck.txt")) { exit 0 }
+        Import-Module ActiveDirectory
+        $cur = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        $orig = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $cur -NewPassword $orig -ErrorAction Stop; Remove-Item "$env:TEMP\simtest-pwcheck.txt" -Force } catch { }
+      verify: 'if (Test-Path "$env:TEMP\simtest-pwcheck.txt") { Write-Error "the test account still has the weak password
+        (the domain''s minimum password age or history blocked the change back): reset it in Active Directory and
+        delete $env:TEMP\simtest-pwcheck.txt"; exit 1 } else { exit 0 }'
+    analyst_notes:
+      triage: Password change attempts against domain accounts (Security 4723 success, 4724 for resets; failures logged
+        as 4723 with failure status on the DC).
+      false_positives: Users choosing new passwords.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: be3034f2-3527-41ad-a007-16c0cbf1cf2a
+    name: 'Domain password policy check: only two character classes'
+    description: Tries to change a dedicated domain test account's password to one that uses only two character classes
+      (onlyUPandLowChars by default), showing whether the domain password policy allows it. A refusal is the expected,
+      healthy result and is reported as a failure with the policy message. If the change goes through, cleanup changes
+      it back.
+    source:
+      type: art
+      art_guid: 784d1349-5a26-4d20-af5e-d6af53bae460
+      art_name: 'Domain Password Policy Check: Only Two Character Classes'
+      changes: Uses a dedicated test account from SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD instead
+        of the logged-on user (ART changes the current user's real password and asks for it in a prompt that cannot
+        run unattended); cleanup changes the password back, and its check fails with instructions if the domain's
+        minimum password age blocks that.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      new_password:
+        description: Password to try.
+        type: string
+        default: onlyUPandLowChars
+    dependencies:
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain)
+          { exit 0 } else { exit 1 } } catch { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: The host is domain-joined and the ActiveDirectory module is installed (the install step adds
+          RSAT)
+      - check: if ($env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD) { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD name a dedicated test account and its
+          current password
+    execute:
+      shell: powershell
+      command: |
+        Import-Module ActiveDirectory
+        $old = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        $new = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $old -NewPassword $new -ErrorAction Stop } catch { Write-Error "the domain refused the password: $($_.Exception.Message)"; exit 1 }
+        Set-Content -Path "$env:TEMP\simtest-pwcheck.txt" -Value "changed"
+        Write-Output "The domain accepted a password that uses only two character classes: the policy allows it."
+    success_criteria: The domain accepts the weak password (a refusal fails the test and shows the policy works).
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-pwcheck.txt")) { exit 0 }
+        Import-Module ActiveDirectory
+        $cur = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        $orig = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $cur -NewPassword $orig -ErrorAction Stop; Remove-Item "$env:TEMP\simtest-pwcheck.txt" -Force } catch { }
+      verify: 'if (Test-Path "$env:TEMP\simtest-pwcheck.txt") { Write-Error "the test account still has the weak password
+        (the domain''s minimum password age or history blocked the change back): reset it in Active Directory and
+        delete $env:TEMP\simtest-pwcheck.txt"; exit 1 } else { exit 0 }'
+    analyst_notes:
+      triage: Password change attempts against domain accounts (Security 4723 success, 4724 for resets; failures logged
+        as 4723 with failure status on the DC).
+      false_positives: Users choosing new passwords.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: 9ff6e110-8195-4799-b96e-19c80659bf02
+    name: 'Domain password policy check: common seasonal password'
+    description: Tries to change a dedicated domain test account's password to one that is a common seasonal pattern
+      (Spring and the current year) (Spring$((Get-Date).Year)! by default), showing whether the domain password policy
+      allows it. A refusal is the expected, healthy result and is reported as a failure with the policy message. If
+      the change goes through, cleanup changes it back.
+    source:
+      type: art
+      art_guid: 81959d03-c51f-49a1-bb24-23f1ec885578
+      art_name: 'Domain Password Policy Check: Common Password Use'
+      changes: Uses a dedicated test account from SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD instead
+        of the logged-on user (ART changes the current user's real password and asks for it in a prompt that cannot
+        run unattended); cleanup changes the password back, and its check fails with instructions if the domain's
+        minimum password age blocks that.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      new_password:
+        description: Password to try.
+        type: string
+        default: Spring$((Get-Date).Year)!
+    dependencies:
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain)
+          { exit 0 } else { exit 1 } } catch { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: The host is domain-joined and the ActiveDirectory module is installed (the install step adds
+          RSAT)
+      - check: if ($env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD) { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD name a dedicated test account and its
+          current password
+    execute:
+      shell: powershell
+      command: |
+        Import-Module ActiveDirectory
+        $old = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        $new = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $old -NewPassword $new -ErrorAction Stop } catch { Write-Error "the domain refused the password: $($_.Exception.Message)"; exit 1 }
+        Set-Content -Path "$env:TEMP\simtest-pwcheck.txt" -Value "changed"
+        Write-Output "The domain accepted a password that is a common seasonal pattern (Spring and the current year): the policy allows it."
+    success_criteria: The domain accepts the weak password (a refusal fails the test and shows the policy works).
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-pwcheck.txt")) { exit 0 }
+        Import-Module ActiveDirectory
+        $cur = ConvertTo-SecureString "#{new_password}" -AsPlainText -Force
+        $orig = ConvertTo-SecureString $env:SIMTEST_DOMAIN_TEST_PASSWORD -AsPlainText -Force
+        try { Set-ADAccountPassword -Identity $env:SIMTEST_DOMAIN_TEST_USER -OldPassword $cur -NewPassword $orig -ErrorAction Stop; Remove-Item "$env:TEMP\simtest-pwcheck.txt" -Force } catch { }
+      verify: 'if (Test-Path "$env:TEMP\simtest-pwcheck.txt") { Write-Error "the test account still has the weak password
+        (the domain''s minimum password age or history blocked the change back): reset it in Active Directory and
+        delete $env:TEMP\simtest-pwcheck.txt"; exit 1 } else { exit 0 }'
+    analyst_notes:
+      triage: Password change attempts against domain accounts (Security 4723 success, 4724 for resets; failures logged
+        as 4723 with failure status on the DC).
+      false_positives: Users choosing new passwords.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml
+
+  - id: 82f9246d-90d3-4df0-84bf-84c48e56ead4
+    name: GCP service account key created and deleted
+    description: Creates a service account and a key for it, then deletes the key, as attackers do to remove keys
+      defenders rely on or to cover the use of a key they created. Use a lab project; set --arg project_id=<project>.
+    source:
+      type: art
+      art_guid: 7ece1dea-49f1-4d62-bdcc-5801e3292510
+      art_name: GCP - Delete Service Account Key
+      changes: ART builds the account with Terraform from its own folder; this version creates the service account
+        and key with gcloud, deletes the private key file at once, and uses --project instead of changing the user's
+        default project; skipped if the account exists; success checks the key is gone; cleanup deletes the service
+        account and is verified.
+    platforms:
+      - gcp
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      project_id:
+        description: Lab GCP project. Required.
+        type: string
+        default: ''
+      service_name:
+        description: Service account to create.
+        type: string
+        default: simtest-sa
+    dependencies:
+      - check: command -v gcloud >/dev/null 2>&1 && [ -n "$(gcloud config get-value account 2>/dev/null)" ] && [ -n
+          "#{project_id}" ]
+        shell: bash
+        description: gcloud is installed and signed in, and project_id is set
+      - check: '! gcloud iam service-accounts describe "#{service_name}@#{project_id}.iam.gserviceaccount.com" --project
+          "#{project_id}" >/dev/null 2>&1'
+        shell: bash
+        description: The service account does not exist yet
+    execute:
+      shell: bash
+      command: |
+        umask 077
+        SA="#{service_name}@#{project_id}.iam.gserviceaccount.com"
+        gcloud iam service-accounts create "#{service_name}" --project "#{project_id}" --display-name "SimTest T1098" || exit 1
+        gcloud iam service-accounts keys create /tmp/simtest-sa-key.json --iam-account "$SA" --project "#{project_id}" || exit 1
+        rm -f /tmp/simtest-sa-key.json
+        KEY=$(gcloud iam service-accounts keys list --iam-account "$SA" --project "#{project_id}" --managed-by user --format="value(KEY_ID)" --limit=1)
+        [ -n "$KEY" ] || exit 1
+        gcloud iam service-accounts keys delete "$KEY" --iam-account "$SA" --project "#{project_id}" --quiet || exit 1
+        [ -z "$(gcloud iam service-accounts keys list --iam-account "$SA" --project "#{project_id}" --managed-by user --format="value(KEY_ID)")" ] || exit 1
+    success_criteria: The user-managed key is created and then deleted.
+    cleanup:
+      shell: bash
+      command: |-
+        rm -f /tmp/simtest-sa-key.json
+        gcloud iam service-accounts delete "#{service_name}@#{project_id}.iam.gserviceaccount.com" --project "#{project_id}" --quiet 2>/dev/null; true
+      verify: '! gcloud iam service-accounts describe "#{service_name}@#{project_id}.iam.gserviceaccount.com" --project
+        "#{project_id}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: 'Cloud Audit Logs: google.iam.admin.v1.DeleteServiceAccountKey (and CreateServiceAccountKey).'
+      false_positives: Key rotation by administrators.
+    references:
+      - https://attack.mitre.org/techniques/T1098/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098/T1098.yaml

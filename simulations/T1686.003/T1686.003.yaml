@@ -1,0 +1,114 @@
+attack_technique: T1686.003
+display_name: 'Disable or Modify System Firewall: Windows Host Firewall'
+tactics:
+  - defense-impairment
+description: |
+  Adversaries change Windows Defender Firewall so it lets their traffic through: enabling built-in rule groups such as file sharing or network discovery, adding allow rules, or making the more permissive Private profile apply. They increasingly use the firewall's COM interface or the registry instead of netsh, which detections watch more closely.
+defenses:
+  - Enforcing firewall rules and profiles through Group Policy with local rule merging turned off.
+  - Alerting on firewall rule and profile changes made by unexpected processes.
+tests:
+  - id: a3970c73-83b6-431b-9c38-590f3e5d44d9
+    name: Firewall rule groups turned on through the HNetCfg.FwPolicy2 COM object
+    description: Uses the firewall's COM interface (HNetCfg.FwPolicy2) to turn on the File and Printer Sharing and
+      Network Discovery rule groups, avoiding netsh and the NetSecurity cmdlets that detections usually watch.
+    source:
+      type: art
+      art_guid: 0ef45922-1cd8-4211-8595-3cb3bd87f5d8
+      art_name: Enable Firewall Rule Group via COM Object (HNetCfg.FwPolicy2)
+      changes: Each rule's state in the two groups is recorded inside the test and restored exactly (ART records only
+        whether the whole group was on, in a prerequisite); success checks the rules are on; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $rules = Get-NetFirewallRule -DisplayGroup "File and Printer Sharing", "Network Discovery" -ErrorAction SilentlyContinue
+        if (-not $rules) { Write-Error "no firewall rules found in the groups (non-English Windows uses translated group names)"; exit 1 }
+        $rules | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Enabled = [string]$_.Enabled } } | ConvertTo-Json | Set-Content "$env:TEMP\simtest-fw-comgroups.json"
+        $fw = New-Object -ComObject HNetCfg.FwPolicy2
+        $fw.EnableRuleGroup(2, "File and Printer Sharing", $true)
+        $fw.EnableRuleGroup(2, "Network Discovery", $true)
+        if (-not $fw.IsRuleGroupEnabled(2, "File and Printer Sharing")) { Write-Error "the rule group was not enabled"; exit 1 }
+    success_criteria: Both rule groups are enabled for the private profile.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-fw-comgroups.json") {
+            Get-Content -Raw "$env:TEMP\simtest-fw-comgroups.json" | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { Set-NetFirewallRule -Name $_.Name -Enabled $_.Enabled -ErrorAction SilentlyContinue }
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-fw-comgroups.json")) { exit 0 }
+        $saved = Get-Content -Raw "$env:TEMP\simtest-fw-comgroups.json" | ConvertFrom-Json | ForEach-Object { $_ }
+        foreach ($r in $saved) { if ([string](Get-NetFirewallRule -Name $r.Name).Enabled -ne $r.Enabled) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-fw-comgroups.json" -Force
+        exit 0
+    analyst_notes:
+      triage: Firewall rule changes (Windows Firewall 2005, Security 4947) made by a process other than mmc, netsh
+        or svchost, such as powershell.exe using COM.
+      false_positives: Network setup wizards; check which process made the change.
+    references:
+      - https://attack.mitre.org/techniques/T1686/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686.003/T1686.003.yaml
+
+  - id: b260e196-60a5-40b3-8d2b-0658e1674d0c
+    name: Every network profile switched to Private through the registry
+    description: Sets Category to 0 (Private) on every saved network profile in the registry, so the more permissive
+      Private firewall profile applies everywhere, including public Wi-Fi.
+    source:
+      type: art
+      art_guid: f4e1a3bf-8b50-4967-a225-b6c383019e07
+      art_name: Set All Network Profiles to Private via Registry
+      changes: Each profile's Category is recorded inside the test and restored exactly (ART does this in a prerequisite);
+        success checks every profile is Private; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $profilesPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles"
+        $profiles = Get-ChildItem $profilesPath
+        if (-not $profiles) { Write-Error "no saved network profiles"; exit 1 }
+        $profiles | ForEach-Object { [pscustomobject]@{ Name = $_.PSChildName; Category = (Get-ItemProperty $_.PSPath).Category } } | ConvertTo-Json | Set-Content "$env:TEMP\simtest-netprofiles.json"
+        $profiles | ForEach-Object { Set-ItemProperty $_.PSPath -Name Category -Value 0 }
+        if (Get-ChildItem $profilesPath | Where-Object { (Get-ItemProperty $_.PSPath).Category -ne 0 }) { Write-Error "a profile was not changed"; exit 1 }
+    success_criteria: Every profile under NetworkList\Profiles has Category 0.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-netprofiles.json") {
+            Get-Content -Raw "$env:TEMP\simtest-netprofiles.json" | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object {
+                $path = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles\$($_.Name)"
+                if ($null -eq $_.Category) { Remove-ItemProperty $path -Name Category -ErrorAction SilentlyContinue } else { Set-ItemProperty $path -Name Category -Value $_.Category }
+            }
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-netprofiles.json")) { exit 0 }
+        foreach ($p in (Get-Content -Raw "$env:TEMP\simtest-netprofiles.json" | ConvertFrom-Json | ForEach-Object { $_ })) {
+            $now = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles\$($p.Name)" -ErrorAction SilentlyContinue).Category
+            if ($now -ne $p.Category) { exit 1 }
+        }
+        Remove-Item "$env:TEMP\simtest-netprofiles.json" -Force
+        exit 0
+    analyst_notes:
+      triage: Registry writes to NetworkList\Profiles\*\Category outside the Network and Sharing Center (Sysmon 13).
+      false_positives: Users or admins changing a network to Private in Settings.
+    references:
+      - https://attack.mitre.org/techniques/T1686/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686.003/T1686.003.yaml

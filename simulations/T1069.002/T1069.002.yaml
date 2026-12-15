@@ -1,0 +1,736 @@
+attack_technique: T1069.002
+display_name: 'Permission Groups Discovery: Domain Groups'
+tactics:
+  - discovery
+description: |
+  Adversaries list domain groups and their members to find privileged accounts and the hosts where those accounts or the current user have admin rights. They use net group, the ActiveDirectory module, ADSI, LDAP from non-Windows hosts, and offensive tools such as PowerView and AdFind.
+defenses:
+  - Limiting who can enumerate sensitive group membership (for example with SAMR restrictions) and using tiered
+    administration.
+  - Alerting on PowerView, AdFind and bursts of group enumeration from workstations.
+tests:
+  - id: 588f0eb6-f670-44bc-84b2-866846e1a592
+    name: Domain groups and admin groups listed with net group
+    description: Lists local groups, all domain groups, and the members of Enterprise Admins and Domain Admins with
+      net.exe.
+    source:
+      type: art
+      art_guid: dd66d77d-8998-48c0-8024-df263dc2ce5d
+      art_name: Basic Permission Groups Discovery Windows (Domain)
+      changes: Skipped unless the host is domain-joined; success checks the domain group list worked (the Enterprise
+        Admins lookup fails in child domains, which is not counted).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+    execute:
+      shell: cmd
+      command: |
+        net localgroup
+        net group /domain || exit /b 1
+        net group "enterprise admins" /domain
+        net group "domain admins" /domain || exit /b 1
+    success_criteria: net lists the domain groups and Domain Admins members.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use.'
+      false_positives: Administrators and IT tools query groups routinely; bursts of enumeration from one host or
+        user, and tools like PowerView or AdFind, stand out.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+
+  - id: c1fff008-2acb-4d72-9ff0-4cb9d2e4a84d
+    name: A user's domain group memberships listed with Get-ADPrincipalGroupMembership
+    description: Lists the domain groups a user belongs to (the current user by default).
+    source:
+      type: art
+      art_guid: 6d5d8c96-3d2a-4da9-9d6d-9a9d341899a7
+      art_name: Permission Groups Discovery PowerShell (Domain)
+      changes: Skipped unless the ActiveDirectory module is available; errors fail the test.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      user:
+        description: User to look up.
+        type: string
+        default: $env:USERNAME
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+      - check: if (Get-Module -ListAvailable -Name ActiveDirectory) { exit 0 } else { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: The ActiveDirectory PowerShell module is installed (the install step adds RSAT)
+    execute:
+      shell: powershell
+      command: |
+        try { Get-ADPrincipalGroupMembership #{user} -ErrorAction Stop | Select-Object name } catch { Write-Error $_; exit 1 }
+    success_criteria: The user's groups are listed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use.'
+      false_positives: Administrators and IT tools query groups routinely; bursts of enumeration from one host or
+        user, and tools like PowerView or AdFind, stand out.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+
+  - id: fa22b192-c6c1-4b33-b6a6-f5ec7dae2a04
+    name: Privileged domain group members listed with net group
+    description: 'Lists the members of privileged domain groups: Account Operators, Exchange Organization Management,
+      Backup Operators and Domain Admins.'
+    source:
+      type: art
+      art_guid: 0afb5163-8181-432e-9405-4322710c0c37
+      art_name: Elevated group enumeration using net group (Domain)
+      changes: Groups that do not exist in the domain (Exchange) are not counted as failures; success checks Domain
+        Admins could be listed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+    execute:
+      shell: cmd
+      command: |
+        net groups "Account Operators" /domain
+        net groups "Exchange Organization Management" /domain
+        net group "BUILTIN\Backup Operators" /domain
+        net group "Domain Admins" /domain || exit /b 1
+    success_criteria: The privileged groups' members are listed.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use.'
+      false_positives: Administrators and IT tools query groups routinely; bursts of enumeration from one host or
+        user, and tools like PowerView or AdFind, stand out.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+
+  - id: f3539a40-7630-4bb1-80f6-52f514d6821f
+    name: Machines where the user is local admin found with PowerView Find-LocalAdminAccess
+    description: Tries to open the service manager on every computer in the domain with PowerView's Find-LocalAdminAccess
+      to find where the current user is a local administrator. This touches every computer, so it is noisy and slow
+      on large domains.
+    source:
+      type: art
+      art_guid: a2d71eee-a353-4232-9f86-54f4288dd8c1
+      art_name: Find machines where user has local admin access (PowerView)
+      changes: PowerView comes from the hash-pinned manifest at the older commit ART uses, because these functions
+        were renamed in later PowerView; errors are caught so a blocked load fails the test; success checks the function
+        ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: powerview-f94a5d2
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview-f94a5d2}")
+        if (-not (Get-Command Find-LocalAdminAccess -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Find-LocalAdminAccess -Verbose -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+    success_criteria: PowerView loads and the function runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use. AMSI and PowerShell 4104 show PowerView.'
+      false_positives: Penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+      - https://github.com/PowerShellMafia/PowerSploit
+
+  - id: 958631af-56b4-46b8-b186-29df70bc1f85
+    name: Local administrators of every domain computer listed with PowerView Invoke-EnumerateLocalAdmin
+    description: Queries the local Administrators group of every computer in the domain with PowerView's Invoke-EnumerateLocalAdmin.
+    source:
+      type: art
+      art_guid: a5f0d9f8-d3c9-46c0-8378-846ddd6b1cbd
+      art_name: Find local admins on all machines in domain (PowerView)
+      changes: PowerView comes from the hash-pinned manifest at the older commit ART uses, because these functions
+        were renamed in later PowerView; errors are caught so a blocked load fails the test; success checks the function
+        ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: powerview-f94a5d2
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview-f94a5d2}")
+        if (-not (Get-Command Invoke-EnumerateLocalAdmin -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Invoke-EnumerateLocalAdmin -Verbose -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+    success_criteria: PowerView loads and the function runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use. AMSI and PowerShell 4104 show PowerView.'
+      false_positives: Penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+      - https://github.com/PowerShellMafia/PowerSploit
+
+  - id: 14dd03f7-1da8-438b-bede-56d3643467e5
+    name: Local administrators set by Group Policy found with PowerView Find-GPOComputerAdmin
+    description: Works out from Group Policy which accounts are made local administrators on a computer (this one
+      by default) with PowerView's Find-GPOComputerAdmin.
+    source:
+      type: art
+      art_guid: 64fdb43b-5259-467a-b000-1b02c00e510a
+      art_name: Find Local Admins via Group Policy (PowerView)
+      changes: PowerView comes from the hash-pinned manifest at the older commit ART uses, because these functions
+        were renamed in later PowerView; errors are caught so a blocked load fails the test; success checks the function
+        ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: powerview-f94a5d2
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview-f94a5d2}")
+        if (-not (Get-Command Find-GPOComputerAdmin -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Find-GPOComputerAdmin -ComputerName #{computer_name} -Verbose -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+    success_criteria: PowerView loads and the function runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use. AMSI and PowerShell 4104 show PowerView.'
+      false_positives: Penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+      - https://github.com/PowerShellMafia/PowerSploit
+    input_arguments:
+      computer_name:
+        description: Computer to check.
+        type: string
+        default: $env:COMPUTERNAME
+
+  - id: bca53c2b-6a3f-4d0a-ac9a-beadbbd195b8
+    name: Accounts without Kerberos pre-authentication listed with Get-ADUser
+    description: Lists domain users with 'Do not require Kerberos pre-authentication' set, the targets of AS-REP roasting.
+    source:
+      type: art
+      art_guid: 870ba71e-6858-4f6d-895c-bb6237f6121b
+      art_name: Enumerate Users Not Requiring Pre Auth (ASRepRoast)
+      changes: Errors fail the test; the list may be empty, which is still a successful query.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+      - check: if (Get-Module -ListAvailable -Name ActiveDirectory) { exit 0 } else { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: The ActiveDirectory PowerShell module is installed (the install step adds RSAT)
+    execute:
+      shell: powershell
+      command: |
+        try { Get-ADUser -Filter * -Properties DoesNotRequirePreAuth -ErrorAction Stop | Where-Object { $_.DoesNotRequirePreAuth -eq $true } } catch { Write-Error $_; exit 1 }
+    success_criteria: The query runs (and lists any such accounts).
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use. LDAP filters on DoesNotRequirePreAuth
+        or userAccountControl 4194304.'
+      false_positives: Identity hygiene audits.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+
+  - id: 8d8cf0ff-07aa-469d-886d-2d64c8541c55
+    name: Active Directory groups listed with AdFind
+    description: Lists every group in Active Directory with AdFind, a tool many ransomware operators use for discovery.
+    source:
+      type: art
+      art_guid: 48ddc687-82af-40b7-8472-ff1e742e8274
+      art_name: Adfind - Query Active Directory Groups
+      changes: AdFind comes from the hash-pinned manifest; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      optional_args:
+        description: Extra AdFind arguments.
+        type: string
+        default: ''
+    dependencies:
+      - tool: adfind
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:adfind}" -f (objectcategory=group) #{optional_args}
+    success_criteria: AdFind lists the groups.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use. AdFind.exe is detected by name, hash
+        and its distinctive command lines.'
+      false_positives: Some administrators use AdFind.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+
+  - id: fc3fe325-4c52-41bc-bbf0-26648fa1de4b
+    name: Active Directory groups listed with Get-ADGroup
+    description: Lists every group in Active Directory with Get-ADGroup.
+    source:
+      type: art
+      art_guid: 3d1fcd2a-e51c-4cbe-8d84-9a843bad8dc8
+      art_name: Enumerate Active Directory Groups with Get-AdGroup
+      changes: Errors fail the test.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+      - check: if (Get-Module -ListAvailable -Name ActiveDirectory) { exit 0 } else { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: The ActiveDirectory PowerShell module is installed (the install step adds RSAT)
+    execute:
+      shell: powershell
+      command: |
+        try { Get-ADGroup -Filter * -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+    success_criteria: The groups are listed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use.'
+      false_positives: Administrators and IT tools query groups routinely; bursts of enumeration from one host or
+        user, and tools like PowerView or AdFind, stand out.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+
+  - id: 2307c2b6-54ba-4b42-9aaa-ccc9f60ac4a3
+    name: Active Directory groups listed with ADSISearcher
+    description: Lists every group in Active Directory with the [adsisearcher] type accelerator, which needs no extra
+      module.
+    source:
+      type: art
+      art_guid: 9f4e344b-8434-41b3-85b1-d38f29d148d0
+      art_name: Enumerate Active Directory Groups with ADSISearcher
+      changes: Success checks at least one group was returned.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+    execute:
+      shell: powershell
+      command: |
+        $r = ([adsisearcher]"objectcategory=group").FindAll()
+        $r
+        ([adsisearcher]"objectcategory=group").FindOne()
+        if (-not $r -or $r.Count -eq 0) { Write-Error "no groups returned"; exit 1 }
+    success_criteria: At least one group is returned.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use.'
+      false_positives: Administrators and IT tools query groups routinely; bursts of enumeration from one host or
+        user, and tools like PowerView or AdFind, stand out.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+
+  - id: e54af01a-8b80-4b7b-972d-d3c38902c19f
+    name: Accounts without Kerberos pre-authentication found by userAccountControl flag
+    description: Lists users whose userAccountControl has the DONT_REQ_PREAUTH flag (4194304), another way to find
+      AS-REP roasting targets.
+    source:
+      type: art
+      art_guid: 43fa81fb-34bb-4b5f-867b-03c7dbe0e3d8
+      art_name: Get-ADUser Enumeration using UserAccountControl flags (AS-REP Roasting)
+      changes: Errors fail the test; an empty result is still a successful query.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+      - check: if (Get-Module -ListAvailable -Name ActiveDirectory) { exit 0 } else { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: The ActiveDirectory PowerShell module is installed (the install step adds RSAT)
+    execute:
+      shell: powershell
+      command: |
+        try { Get-ADUser -Filter 'useraccountcontrol -band 4194304' -Properties useraccountcontrol -ErrorAction Stop | Format-Table name } catch { Write-Error $_; exit 1 }
+    success_criteria: The query runs (and lists any such accounts).
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use. LDAP filters on userAccountControl 4194304.'
+      false_positives: Identity hygiene audits.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+
+  - id: 065af635-33bd-4d4d-b0aa-23c1fa684435
+    name: Domain Admins members listed with PowerView Get-DomainGroupMember
+    description: Lists the members of Domain Admins with PowerView.
+    source:
+      type: art
+      art_guid: 46352f40-f283-4fe5-b56d-d9a71750e145
+      art_name: Get-DomainGroupMember with PowerView
+      changes: PowerView comes from the hash-pinned manifest (ART downloads it from the master branch at run time);
+        errors are caught so a blocked load fails the test; success checks the function ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: powerview
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview}")
+        if (-not (Get-Command Get-DomainGroupMember -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Get-DomainGroupMember "Domain Admins" -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+    success_criteria: PowerView loads and the function runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use. AMSI and PowerShell 4104 show PowerView.'
+      false_positives: Penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+      - https://github.com/PowerShellMafia/PowerSploit
+
+  - id: a2029597-1075-490c-9279-01806ae5c170
+    name: Domain groups listed with PowerView Get-DomainGroup
+    description: Lists every domain group with PowerView.
+    source:
+      type: art
+      art_guid: 5a8a181c-2c8e-478d-a943-549305a01230
+      art_name: Get-DomainGroup with PowerView
+      changes: PowerView comes from the hash-pinned manifest (ART downloads it from the master branch at run time);
+        errors are caught so a blocked load fails the test; success checks the function ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: powerview
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview}")
+        if (-not (Get-Command Get-DomainGroup -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Get-DomainGroup -Verbose -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+    success_criteria: PowerView loads and the function runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use. AMSI and PowerShell 4104 show PowerView.'
+      false_positives: Penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+      - https://github.com/PowerShellMafia/PowerSploit
+
+  - id: 073f78fa-35fe-462a-b478-358b790e3e0e
+    name: Active Directory exported with ldifde
+    description: Exports the whole directory subtree to a file with ldifde, a built-in AD tool. The export file holds
+      the domain's objects and is deleted in cleanup.
+    source:
+      type: art
+      art_guid: 22cf8cb9-adb1-4e8c-80ca-7c723dfc8784
+      art_name: Active Directory Enumeration with LDIFDE
+      changes: The export goes to a SimTest file in TEMP (ART writes to C:\Windows\Temp); success checks the file
+        was written; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      output_path:
+        description: Folder for the export.
+        type: path
+        default: '%TEMP%'
+      output_file:
+        description: Export file name.
+        type: string
+        default: simtest_ldifde.txt
+    dependencies:
+      - check: if (Get-Command ldifde.exe -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        install: if ((Get-CimInstance Win32_OperatingSystem).ProductType -eq 1) { Add-WindowsCapability -Online -Name
+          (Get-WindowsCapability -Online -Name "RSAT.ActiveDirectory.DS*").Name } else { Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        description: ldifde.exe is installed (RSAT AD DS tools)
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is domain-joined
+    execute:
+      shell: cmd
+      command: |
+        ldifde.exe -f "#{output_path}\#{output_file}" -p subtree || exit /b 1
+        if not exist "#{output_path}\#{output_file}" exit /b 1
+    success_criteria: ldifde writes the export file.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "#{output_path}\#{output_file}" >nul 2>&1
+      verify: |
+        if exist "#{output_path}\#{output_file}" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use. ldifde.exe -f exports.'
+      false_positives: AD administrators taking exports.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml
+
+  - id: 6b48f6bf-98c1-4739-927b-175c12ae129a
+    name: Domain groups listed from Linux with ldapsearch
+    description: Binds to a domain controller with ldapsearch and lists the groups under CN=Users. Set --arg domain=<name>
+      --arg top_level_domain=<tld> --arg user=<user@domain>, and the password in SIMTEST_LDAP_PASSWORD.
+    source:
+      type: art
+      art_guid: d58d749c-4450-4975-a9e9-8b1d562755c2
+      art_name: Active Directory Domain Search Using LDAP - Linux (Ubuntu)/macOS
+      changes: The password comes from SIMTEST_LDAP_PASSWORD instead of an input with a default password (and is passed
+        through a file so it is not on the command line); skipped until the domain and password are set; the exit
+        code is the success check.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      domain:
+        description: Domain label, for example 'corp' in corp.example. Required.
+        type: string
+        default: ''
+      top_level_domain:
+        description: Top-level part of the domain.
+        type: string
+        default: test
+      user:
+        description: Account to bind as (user@domain).
+        type: string
+        default: user@example.test
+    dependencies:
+      - check: command -v ldapsearch >/dev/null 2>&1
+        shell: sh
+        description: ldapsearch is installed (ldap-utils or openldap-clients)
+      - check: '[ -n "#{domain}" ] && [ -n "$SIMTEST_LDAP_PASSWORD" ]'
+        shell: sh
+        description: The domain (--arg domain=...) and SIMTEST_LDAP_PASSWORD are set
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        printf %s "$SIMTEST_LDAP_PASSWORD" > /tmp/simtest-ldap.pw
+        ldapsearch -H ldap://#{domain}.#{top_level_domain}:389 -x -D "#{user}" -y /tmp/simtest-ldap.pw -b "CN=Users,DC=#{domain},DC=#{top_level_domain}" "(objectClass=group)" -s sub -a always -z 1000 dn; rc=$?
+        rm -f /tmp/simtest-ldap.pw
+        [ $rc -eq 0 ] || exit 1
+    success_criteria: ldapsearch returns the group DNs.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-ldap.pw"
+      verify: '[ ! -e "/tmp/simtest-ldap.pw" ]'
+    analyst_notes:
+      triage: 'Domain group enumeration: net group /domain, LDAP queries for groups and privileged members from workstations
+        (Microsoft-Windows-LDAP-Client ETW, Defender for Identity reconnaissance alerts), SAMR enumeration (Security
+        4799 on DCs for group membership lookups), PowerView and AdFind use.'
+      false_positives: Administrators and IT tools query groups routinely; bursts of enumeration from one host or
+        user, and tools like PowerView or AdFind, stand out.
+    references:
+      - https://attack.mitre.org/techniques/T1069/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.002/T1069.002.yaml

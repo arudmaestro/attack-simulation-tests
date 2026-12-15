@@ -1,0 +1,249 @@
+attack_technique: T1685.005
+display_name: 'Disable or Modify Tools: Clear Windows Event Logs'
+tactics:
+  - defense-impairment
+description: |
+  Adversaries clear Windows event logs to remove evidence of what they did, with wevtutil cl, PowerShell's Clear-EventLog, WMI, or in bulk across every channel, as ransomware commonly does before encrypting.
+
+  Clearing a log is itself logged (Security 1102, System 104), and logs already forwarded to a SIEM are unaffected, so central collection is what makes this technique fail. These tests export a copy of each log before clearing it; cleared events cannot be put back.
+defenses:
+  - Forwarding logs off the host in near real time (Windows Event Forwarding or an agent).
+  - Alerting on 1102 and 104 events and on wevtutil cl command lines.
+tests:
+  - id: f248c187-cce9-4883-9475-f9eb8865d119
+    name: Event log cleared with wevtutil cl
+    description: Clears a Windows event log (System by default) with wevtutil cl, the most common way attackers remove
+      evidence. Before clearing, the test exports a copy of each log to %PUBLIC%\SimTest-evtx-backup\<time>, so the
+      lab keeps the evidence; delete that folder when you no longer need it. Cleared logs cannot be put back into
+      the live log.
+    source:
+      type: art
+      art_guid: e6abb60e-26b8-41da-8aae-0c35174b0967
+      art_name: Clear Logs
+      changes: The log is exported to a backup folder first, and the test refuses to clear it if the backup fails;
+        runs through PowerShell so the backup and checks can be done, with the same wevtutil cl command line; success
+        checks the log was emptied.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      log_name:
+        description: Log to clear.
+        type: string
+        default: System
+    execute:
+      shell: powershell
+      command: |
+        $bak = Join-Path $env:PUBLIC ("SimTest-evtx-backup\" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+        New-Item -ItemType Directory -Force -Path $bak | Out-Null
+        wevtutil epl "#{log_name}" (Join-Path $bak "#{log_name}.evtx")
+        if ($LASTEXITCODE -ne 0) { Write-Error "could not back up the #{log_name} log first, so it was not cleared"; exit 1 }
+        wevtutil cl "#{log_name}"
+        if ($LASTEXITCODE -ne 0) { Write-Error "wevtutil cl failed"; exit 1 }
+        if ((Get-WinEvent -ListLog "#{log_name}").RecordCount -gt 10) { Write-Error "the log was not cleared"; exit 1 }
+        Write-Output "Backup: $bak"
+    success_criteria: The log is exported and then cleared (it holds at most a handful of new events).
+    cleanup:
+      shell: powershell
+      command: 'Write-Output "Nothing to undo: cleared events cannot be restored. A copy of the logs was exported
+        to $env:PUBLIC\SimTest-evtx-backup before clearing."'
+    analyst_notes:
+      triage: Security event 1102 (audit log cleared) and System event 104 (log cleared); wevtutil cl, Clear-EventLog
+        or ClearEventLog via WMI.
+      false_positives: Rare; some imaging and kiosk scripts clear logs.
+    references:
+      - https://attack.mitre.org/techniques/T1685/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.005/T1685.005.yaml
+
+  - id: 90a04048-539c-4785-a3a6-c1269b71e9b6
+    name: Classic event logs cleared with Clear-EventLog
+    description: Clears every classic event log (Application, System, Security and others) with PowerShell's Clear-EventLog.
+      Before clearing, the test exports a copy of each log to %PUBLIC%\SimTest-evtx-backup\<time>, so the lab keeps
+      the evidence; delete that folder when you no longer need it. Cleared logs cannot be put back into the live log.
+    source:
+      type: art
+      art_guid: b13e9306-3351-4b4b-a6e8-477358b0b498
+      art_name: Delete System Logs Using Clear-EventLog
+      changes: Each log is exported to a backup folder first; success checks Application, System and Security were
+        emptied.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $bak = Join-Path $env:PUBLIC ("SimTest-evtx-backup\" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+        New-Item -ItemType Directory -Force -Path $bak | Out-Null
+        $logs = Get-EventLog -List | ForEach-Object { $_.Log }
+        foreach ($l in $logs) {
+            wevtutil epl "$l" (Join-Path $bak "$l.evtx") 2>$null
+            if ($LASTEXITCODE -ne 0 -and (Get-WinEvent -ListLog $l -ErrorAction SilentlyContinue).RecordCount -gt 0) { Write-Error "could not back up $l first, so nothing was cleared"; exit 1 }
+        }
+        $logs | ForEach-Object { Clear-EventLog -LogName $_ }
+        Get-EventLog -List
+        if ((Get-WinEvent -ListLog "Application").RecordCount -gt 10) { Write-Error "the Application log was not cleared"; exit 1 }
+        if ((Get-WinEvent -ListLog "System").RecordCount -gt 10) { Write-Error "the System log was not cleared"; exit 1 }
+        if ((Get-WinEvent -ListLog "Security").RecordCount -gt 10) { Write-Error "the Security log was not cleared"; exit 1 }
+        Write-Output "Backup: $bak"
+    success_criteria: Every classic log is exported and then cleared.
+    cleanup:
+      shell: powershell
+      command: 'Write-Output "Nothing to undo: cleared events cannot be restored. A copy of the logs was exported
+        to $env:PUBLIC\SimTest-evtx-backup before clearing."'
+    analyst_notes:
+      triage: Security event 1102 (audit log cleared) and System event 104 (log cleared); wevtutil cl, Clear-EventLog
+        or ClearEventLog via WMI. PowerShell script block logs show Clear-EventLog.
+      false_positives: Rare; some imaging and kiosk scripts clear logs.
+    references:
+      - https://attack.mitre.org/techniques/T1685/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.005/T1685.005.yaml
+
+  - id: cdbf7c95-ee71-4be2-9144-a554aa275955
+    name: Event logs cleared by a Word macro through WMI
+    description: Runs a VBA macro inside Microsoft Word that clears every classic event log through WMI (Win32_NTEventLogFile.ClearEventLog),
+      as malicious documents do. Before clearing, the test exports a copy of each log to %PUBLIC%\SimTest-evtx-backup\<time>,
+      so the lab keeps the evidence; delete that folder when you no longer need it. Cleared logs cannot be put back
+      into the live log.
+    source:
+      type: art
+      art_guid: 1b682d84-f075-4f93-9a89-8a8de19ffd6e
+      art_name: Clear Event Logs via VBA
+      changes: ART's Invoke-MalDoc.ps1 (downloaded from GitHub master at run time) and its macro file are inlined,
+        so nothing is downloaded; logs are exported first; VBA project access (AccessVBOM) is always turned off again,
+        even on errors; skipped if AccessVBOM is already on, so a user's setting is never removed; success checks
+        Application, System and Security were emptied.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: try { $app = New-Object -ComObject "Word.Application"; $app.Quit(); exit 0 } catch { exit 1 }
+        shell: powershell
+        description: Microsoft Word is installed
+      - check: |
+          $on = Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | Where-Object {
+              (Get-ItemProperty -Path "$($_.PSPath)\Word\Security" -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM -eq 1 }
+          if ($on) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Trust access to the VBA project object model (AccessVBOM) is not already enabled
+    execute:
+      shell: powershell
+      command: |
+        $bak = Join-Path $env:PUBLIC ("SimTest-evtx-backup\" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+        New-Item -ItemType Directory -Force -Path $bak | Out-Null
+        foreach ($l in "Application", "System", "Security") {
+            wevtutil epl "$l" (Join-Path $bak "$l.evtx")
+            if ($LASTEXITCODE -ne 0) { Write-Error "could not back up $l first, so nothing was cleared"; exit 1 }
+        }
+        $app = New-Object -ComObject "Word.Application"
+        $key = "HKCU:\Software\Microsoft\Office\$($app.Version)\Word\Security"
+        if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+        Set-ItemProperty -Path $key -Name AccessVBOM -Value 1
+        try {
+            $doc = $app.Documents.Add()
+            $module = $doc.VBProject.VBComponents.Add(1)
+            $module.CodeModule.AddFromString(@'
+        Sub ClearLogs()
+            Dim objWMIService, colLogFiles, objLogfile As Object
+            Set objWMIService = GetObject("winmgmts:{(Backup, Security)}!\\.\root\cimv2")
+            Set colLogFiles = objWMIService.ExecQuery("Select * from Win32_NTEventLogFile")
+            For Each objLogfile In colLogFiles
+                objLogfile.ClearEventLog
+            Next
+        End Sub
+        '@)
+            $app.Run("ClearLogs")
+            $doc.Close(0)
+        } finally {
+            $app.Quit()
+            Remove-ItemProperty -Path $key -Name AccessVBOM -ErrorAction SilentlyContinue
+        }
+        if ((Get-WinEvent -ListLog "Application").RecordCount -gt 10) { Write-Error "the Application log was not cleared"; exit 1 }
+        if ((Get-WinEvent -ListLog "System").RecordCount -gt 10) { Write-Error "the System log was not cleared"; exit 1 }
+        if ((Get-WinEvent -ListLog "Security").RecordCount -gt 10) { Write-Error "the Security log was not cleared"; exit 1 }
+        Write-Output "Backup: $bak"
+      timeout_seconds: 600
+    success_criteria: The macro runs inside Word and the Application, System and Security logs are emptied.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | ForEach-Object {
+            Remove-ItemProperty -Path "$($_.PSPath)\Word\Security" -Name AccessVBOM -ErrorAction SilentlyContinue }
+        Write-Output "Cleared events cannot be restored; the exported copy is in $env:PUBLIC\SimTest-evtx-backup."
+      verify: |
+        $on = Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | Where-Object {
+            (Get-ItemProperty -Path "$($_.PSPath)\Word\Security" -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM -eq 1 }
+        if ($on) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Security event 1102 (audit log cleared) and System event 104 (log cleared); wevtutil cl, Clear-EventLog
+        or ClearEventLog via WMI. WINWORD.EXE making WMI calls (WmiPrvSE activity with Word as the client) is a strong
+        signal.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.005/T1685.005.yaml
+
+  - id: 41af8967-77b9-4c27-86d5-d184a8604970
+    name: Every event log cleared in a loop (BlackCat)
+    description: Lists every event log channel with wevtutil el and clears each one in a for loop, as the BlackCat
+      (ALPHV) ransomware does. Before clearing, the test exports a copy of each log to %PUBLIC%\SimTest-evtx-backup\<time>,
+      so the lab keeps the evidence; delete that folder when you no longer need it. Cleared logs cannot be put back
+      into the live log.
+    source:
+      type: art
+      art_guid: 83dac837-5685-45ed-b10b-9f047572100b
+      art_name: BlackCat Ransomware Full Log Clear
+      changes: Every non-empty log is exported to a backup folder first by a separate PowerShell step, and nothing
+        is cleared if the Security log could not be backed up; the loop uses %%i so it works in a script file (ART's
+        %i only works typed at a prompt); success checks Application, System and Security were emptied.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        powershell -NoProfile -ExecutionPolicy Bypass -Command "$bak = Join-Path $env:PUBLIC ('SimTest-evtx-backup\' + (Get-Date -Format 'yyyyMMdd-HHmmss')); New-Item -ItemType Directory -Force -Path $bak | Out-Null; Get-WinEvent -ListLog * -ErrorAction SilentlyContinue | Where-Object { $_.RecordCount -gt 0 } | ForEach-Object { wevtutil epl $_.LogName (Join-Path $bak (($_.LogName -replace '[\\/:*?<>|]', '_') + '.evtx')) 2>$null }; if (-not (Test-Path (Join-Path $bak 'Security.evtx'))) { exit 1 }; Write-Output ('Backup: ' + $bak)"
+        if errorlevel 1 (echo could not back up the logs first, so nothing was cleared 1>&2 & exit /b 1)
+        for /F "tokens=*" %%i in ('wevtutil.exe el') DO wevtutil.exe cl "%%i"
+        powershell -NoProfile -Command "foreach ($l in 'Application','System','Security') { if ((Get-WinEvent -ListLog $l).RecordCount -gt 10) { exit 1 } }"
+        if errorlevel 1 (echo the logs were not cleared 1>&2 & exit /b 1)
+      timeout_seconds: 1800
+    success_criteria: Every channel is cleared; Application, System and Security hold at most a handful of new events.
+    cleanup:
+      shell: powershell
+      command: 'Write-Output "Nothing to undo: cleared events cannot be restored. A copy of the logs was exported
+        to $env:PUBLIC\SimTest-evtx-backup before clearing."'
+    analyst_notes:
+      triage: Security event 1102 (audit log cleared) and System event 104 (log cleared); wevtutil cl, Clear-EventLog
+        or ClearEventLog via WMI. Hundreds of 104 events in a few seconds, from wevtutil.exe in a loop.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.005/T1685.005.yaml

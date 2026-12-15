@@ -1,0 +1,3839 @@
+attack_technique: T1112
+display_name: Modify Registry
+tactics:
+  - persistence
+  - defense-impairment
+description: |
+  Adversaries change the Windows registry to hide configuration and payloads,
+  weaken security settings, and set up persistence. Common changes include
+  turning off security notifications, logging or Windows Update, loosening
+  Remote Desktop and UAC settings, hijacking values that name a program to
+  start, and storing encoded payloads in registry values.
+
+  Changes are made with reg.exe, PowerShell, WMI's StdRegProv, the Win32
+  registry API, or remotely through the Remote Registry service. Because the
+  same values are also set by Group Policy and administrators, the writing
+  process and the context matter as much as the value itself.
+defenses:
+  - Registry auditing (SACLs with event 4657) or Sysmon registry events (12, 13, 14) on security-relevant keys.
+  - Managing security settings through Group Policy or Intune so that unexpected local changes stand out and are
+    reverted.
+  - Defender tamper protection, which blocks changes to Defender's own settings.
+  - Restricting local administrator rights, since most of these keys need them.
+tests:
+  - id: 1d3fee01-1332-4593-8d09-7e0285a740d3
+    name: Modify Registry of Current User Profile - cmd
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console. Upon execution,
+      the message "The operation completed successfully." will be displayed. Additionally, open Registry Editor to
+      view the new entry in HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced.
+    source:
+      type: art
+      art_guid: 1324796b-d0f6-455a-b4ae-21ffee6aa6b9
+      art_name: Modify Registry of Current User Profile - cmd
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced
+        value: HideFileExt
+    execute:
+      shell: cmd
+      command: |
+        reg add HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced /t REG_DWORD /v HideFileExt /d 1 /f
+    success_criteria: The command writes HideFileExt and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: A script or reg.exe changing Explorer view settings (HideFileExt) is low fidelity alone; look for it
+        in a burst of other registry changes.
+      false_positives: Users and customisation tools change these settings.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 9cfa3924-e37d-4dc5-bb51-aa78e818efca
+    name: Modify Registry of Local Machine - cmd
+    description: Modify the Local Machine registry RUN key to change Windows Defender executable that should be ran
+      on startup. This should only be possible when CMD is ran as Administrative rights. Upon execution, the message
+      "The operation completed successfully." will be displayed. Additionally, open Registry Editor to view the modified
+      entry in HKLM\Software\Microsoft\Windows\CurrentVersion\Run.
+    source:
+      type: art
+      art_guid: 282f929a-6bc5-42b8-bd93-960c3ba35afe
+      art_name: Modify Registry of Local Machine - cmd
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      new_executable:
+        description: New executable to run on startup instead of Windows Defender
+        type: string
+        default: calc.exe
+    registry:
+      - key: HKLM\Software\Microsoft\Windows\CurrentVersion\Run
+        value: SecurityHealth
+    execute:
+      shell: cmd
+      command: |
+        reg add HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run /t REG_EXPAND_SZ /v SecurityHealth /d #{new_executable} /f
+    success_criteria: The command writes SecurityHealth and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: A Run key value (SecurityHealth) pointing somewhere new, written by reg.exe or a script. Compare with
+        the signed binary that normally sits there.
+      false_positives: Software installers add Run entries; overwriting an existing Windows entry is not normal.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 9a268b25-e577-4007-a947-d47b2ec6916f
+    name: Modify registry to store logon credentials
+    description: Sets registry key that will tell windows to store plaintext passwords (making the system vulnerable
+      to clear text / cleartext password dumping). Upon execution, the message "The operation completed successfully."
+      will be displayed. Additionally, open Registry Editor to view the modified entry in HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest.
+    source:
+      type: art
+      art_guid: c0413fb5-33e2-40b7-9b6f-60b29f4a7a18
+      art_name: Modify registry to store logon credentials
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest
+        value: UseLogonCredential
+    execute:
+      shell: cmd
+      command: |
+        reg add HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest /v UseLogonCredential /t REG_DWORD /d 1 /f
+    success_criteria: The command writes UseLogonCredential and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: UseLogonCredential set to 1 makes LSASS keep clear-text passwords; it usually precedes credential dumping.
+        Investigate the host as compromised.
+      false_positives: None expected on supported Windows versions.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 32c6597e-7416-46bd-9fb9-b031766168de
+    name: Use Powershell to Modify registry to store logon credentials
+    description: Sets registry key using Powershell that will tell windows to store plaintext passwords (making the
+      system vulnerable to clear text / cleartext password dumping). Open Registry Editor to view the modified entry
+      in HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest.
+    source:
+      type: art
+      art_guid: 68254a85-aa42-4312-a695-38b7276307f8
+      art_name: Use Powershell to Modify registry to store logon credentials
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest
+        value: UseLogonCredential
+    execute:
+      shell: powershell
+      command: |
+        Set-ItemProperty -Force -Path  'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest' -Name  'UseLogonCredential' -Value '1' -ErrorAction Ignore
+        if ($null -eq (Get-ItemProperty -LiteralPath 'Registry::HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest' -Name 'UseLogonCredential' -ErrorAction SilentlyContinue)) { Write-Error "UseLogonCredential was not written"; exit 1 }
+    success_criteria: The values (UseLogonCredential) exist after the command runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: UseLogonCredential set to 1 makes LSASS keep clear-text passwords; it usually precedes credential dumping.
+        Investigate the host as compromised.
+      false_positives: None expected on supported Windows versions.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 01c47e91-98c3-4ff3-9286-dbdf6e363560
+    name: Javascript in registry
+    description: Upon execution, a javascript block will be placed in the registry for persistence. Additionally,
+      open Registry Editor to view the modified entry in HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet
+      Settings.
+    source:
+      type: art
+      art_guid: 15f44ea9-4571-4837-be9e-802431a7bfae
+      art_name: Javascript in registry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings
+        value: T1112
+    execute:
+      shell: powershell
+      command: |
+        New-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" -Name T1112 -Value "<script>"
+        if ($null -eq (Get-ItemProperty -LiteralPath 'Registry::HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -Name 'T1112' -ErrorAction SilentlyContinue)) { Write-Error "T1112 was not written"; exit 1 }
+    success_criteria: The values (T1112) exist after the command runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Script-like content (T1112) stored in a registry value by PowerShell. Look for later reads of the same
+        value.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 06859a37-affb-42d6-849f-d373d5262e85
+    name: BlackByte Ransomware Registry Changes - CMD
+    description: 'This task recreates the steps taken by BlackByte ransomware before it worms to other machines. See
+      "Preparing to Worm" section: https://redcanary.com/blog/blackbyte-ransomware/ The steps are as follows: <ol>
+      <li>1. Elevate Local Privilege by disabling UAC Remote Restrictions</li> <li>2. Enable OS to share network connections
+      between different privilege levels</li> <li>3. Enable long path values for file paths, names, and namespaces
+      to ensure encryption of all file names and paths</li> </ol> The registry keys and their respective values will
+      be created upon successful execution.'
+    source:
+      type: art
+      art_guid: 4f4e2f9f-6209-4fcf-9b15-3b7455706f5b
+      art_name: BlackByte Ransomware Registry Changes - CMD
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System
+        value: LocalAccountTokenFilterPolicy
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System
+        value: EnableLinkedConnections
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\FileSystem
+        value: LongPathsEnabled
+    execute:
+      shell: cmd
+      command: |
+        cmd.exe /c reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v LocalAccountTokenFilterPolicy /t REG_DWORD /d 1 /f || exit /b 1
+        cmd.exe /c reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v EnableLinkedConnections /t REG_DWORD /d 1 /f || exit /b 1
+        cmd.exe /c reg add HKLM\SYSTEM\CurrentControlSet\Control\FileSystem /v LongPathsEnabled /t REG_DWORD /d 1 /f || exit /b 1
+    success_criteria: The command writes LocalAccountTokenFilterPolicy, EnableLinkedConnections, LongPathsEnabled
+      and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Changes to LocalAccountTokenFilterPolicy, EnableLinkedConnections, LongPathsEnabled under Policies\System
+        weaken remote UAC and enable lateral movement with local accounts; seen with BlackByte.
+      false_positives: Some management tools set LocalAccountTokenFilterPolicy; it should be rare and documented.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 11dec32b-19ed-437e-9ebe-97627f59d4a3
+    name: BlackByte Ransomware Registry Changes - Powershell
+    description: 'This task recreates the steps taken by BlackByte ransomware before it worms to other machines via
+      Powershell. See "Preparing to Worm" section: https://redcanary.com/blog/blackbyte-ransomware/ The steps are
+      as follows: <ol> <li>1. Elevate Local Privilege by disabling UAC Remote Restrictions</li> <li>2. Enable OS to
+      share network connections between different privilege levels</li> <li>3. Enable long path values for file paths,
+      names, and namespaces to ensure encryption of all file names and paths</li> </ol> The registry keys and their
+      respective values will be created upon successful execution.'
+    source:
+      type: art
+      art_guid: 0b79c06f-c788-44a2-8630-d69051f1123d
+      art_name: BlackByte Ransomware Registry Changes - Powershell
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System
+        value: LocalAccountTokenFilterPolicy
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System
+        value: EnableLinkedConnections
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\FileSystem
+        value: LongPathsEnabled
+    execute:
+      shell: powershell
+      command: |
+        New-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name LocalAccountTokenFilterPolicy -PropertyType DWord -Value 1 -Force
+        New-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name EnableLinkedConnections -PropertyType DWord -Value 1 -Force
+        New-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name LongPathsEnabled -PropertyType DWord -Value 1 -Force
+        if ($null -eq (Get-ItemProperty -LiteralPath 'Registry::HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'LocalAccountTokenFilterPolicy' -ErrorAction SilentlyContinue)) { Write-Error "LocalAccountTokenFilterPolicy was not written"; exit 1 }
+        if ($null -eq (Get-ItemProperty -LiteralPath 'Registry::HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'EnableLinkedConnections' -ErrorAction SilentlyContinue)) { Write-Error "EnableLinkedConnections was not written"; exit 1 }
+        if ($null -eq (Get-ItemProperty -LiteralPath 'Registry::HKLM\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -ErrorAction SilentlyContinue)) { Write-Error "LongPathsEnabled was not written"; exit 1 }
+    success_criteria: The values (LocalAccountTokenFilterPolicy, EnableLinkedConnections, LongPathsEnabled) exist
+      after the command runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Changes to LocalAccountTokenFilterPolicy, EnableLinkedConnections, LongPathsEnabled under Policies\System
+        weaken remote UAC and enable lateral movement with local accounts; seen with BlackByte.
+      false_positives: Some management tools set LocalAccountTokenFilterPolicy; it should be rare and documented.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 3e55f362-423a-4665-ac1c-f8ade6152ba4
+    name: Disable Windows Registry Tool
+    description: 'Modify the registry of the currently logged in user using reg.exe via cmd console to disable the
+      windows registry tool to prevent user modifying registry entry. See example how Agent Tesla malware abuses this
+      technique: https://any.run/report/ea4ea08407d4ee72e009103a3b77e5a09412b722fdef67315ea63f22011152af/a866d7b1-c236-4f26-a391-5ae32213dfc4#registry'
+    source:
+      type: art
+      art_guid: ac34b0f7-0f85-4ac0-b93e-3ced2bc69bb8
+      art_name: Disable Windows Registry Tool
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\policies\system
+        value: DisableRegistryTools
+    execute:
+      shell: cmd
+      command: |
+        reg add HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\policies\system /v DisableRegistryTools /t REG_DWORD /d 1 /f
+    success_criteria: The command writes DisableRegistryTools and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (DisableRegistryTools) written by reg.exe or a script rather than by Group Policy (gpsvc).
+        Ransomware and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: cfc17c9f-f7ef-42ab-88d4-5e7ac023ccf9
+    name: Disable Windows CMD application
+    description: 'Modify the registry of the currently logged in user using reg.exe via cmd console to disable the
+      windows CMD application. See example how Agent Tesla malware abuses this technique: https://any.run/report/ea4ea08407d4ee72e009103a3b77e5a09412b722fdef67315ea63f22011152af/a866d7b1-c236-4f26-a391-5ae32213dfc4#registry'
+    source:
+      type: art
+      art_guid: d2561a6d-72bd-408c-b150-13efe1801c2a
+      art_name: Disable Windows CMD application
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Policies\Microsoft\Windows\System
+        value: DisableCMD
+    execute:
+      shell: powershell
+      command: |
+        New-ItemProperty -Path "HKCU:\Software\Policies\Microsoft\Windows\System" -Name DisableCMD -Value 1
+        if ($null -eq (Get-ItemProperty -LiteralPath 'Registry::HKCU\Software\Policies\Microsoft\Windows\System' -Name 'DisableCMD' -ErrorAction SilentlyContinue)) { Write-Error "DisableCMD was not written"; exit 1 }
+    success_criteria: The values (DisableCMD) exist after the command runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (DisableCMD) written by reg.exe or a script rather than by Group Policy (gpsvc). Ransomware
+        and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 4c787776-fc08-4c6a-ad79-3f633cd39055
+    name: Disable Windows Task Manager application
+    description: 'Modify the registry of the currently logged in user using reg.exe via cmd console to disable the
+      windows task manager application. See example how Agent Tesla malware abuses this technique: https://any.run/report/ea4ea08407d4ee72e009103a3b77e5a09412b722fdef67315ea63f22011152af/a866d7b1-c236-4f26-a391-5ae32213dfc4#registry'
+    source:
+      type: art
+      art_guid: af254e70-dd0e-4de6-9afe-a994d9ea8b62
+      art_name: Disable Windows Task Manager application
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System
+        value: DisableTaskmgr
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableTaskmgr /t REG_DWORD /d 1 /f
+    success_criteria: The command writes DisableTaskmgr and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (DisableTaskmgr) written by reg.exe or a script rather than by Group Policy (gpsvc). Ransomware
+        and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 22820179-1796-489c-b1d7-db787138e926
+    name: Disable Windows Notification Center
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to disable the
+      windows notification center. See how remcos rat abuses this technique- https://tccontre.blogspot.com/2020/01/remcos-rat-evading-windows-defender-av.html
+    source:
+      type: art
+      art_guid: c0d6d67f-1f63-42cc-95c0-5fd6b20082ad
+      art_name: Disable Windows Notification Center
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\SOFTWARE\Policies\Microsoft\Windows\Explorer
+        value: DisableNotificationCenter
+    execute:
+      shell: cmd
+      command: |
+        reg add HKEY_CURRENT_USER\SOFTWARE\Policies\Microsoft\Windows\Explorer /v DisableNotificationCenter /t REG_DWORD /d 1 /f
+    success_criteria: The command writes DisableNotificationCenter and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (DisableNotificationCenter) written by reg.exe or a script rather than by Group Policy
+        (gpsvc). Ransomware and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: a13fa7dd-2b42-4f21-84df-2c490b29e3c5
+    name: Disable Windows Shutdown Button
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to disable the
+      windows shutdown button. See how ransomware abuses this technique- https://www.trendmicro.com/vinfo/us/threat-encyclopedia/malware/ransom.msil.screenlocker.a/
+    source:
+      type: art
+      art_guid: 6e0d1131-2d7e-4905-8ca5-d6172f05d03d
+      art_name: Disable Windows Shutdown Button
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System
+        value: shutdownwithoutlogon
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v shutdownwithoutlogon /t REG_DWORD /d 0 /f
+    success_criteria: The command writes shutdownwithoutlogon and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (shutdownwithoutlogon) written by reg.exe or a script rather than by Group Policy (gpsvc).
+        Ransomware and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 23acdab3-4054-4781-b086-727158b29009
+    name: Disable Windows LogOff Button
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to disable the
+      windows logoff button. See how ransomware abuses this technique- https://www.trendmicro.com/vinfo/be/threat-encyclopedia/search/js_noclose.e/2
+    source:
+      type: art
+      art_guid: e246578a-c24d-46a7-9237-0213ff86fb0c
+      art_name: Disable Windows LogOff Button
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: NoLogOff
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: StartMenuLogOff
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoLogOff /t REG_DWORD /d 1 /f || exit /b 1
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v StartMenuLogOff /t REG_DWORD /d 1 /f || exit /b 1
+    success_criteria: The command writes NoLogOff, StartMenuLogOff and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (NoLogOff, StartMenuLogOff) written by reg.exe or a script rather than by Group Policy
+        (gpsvc). Ransomware and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: ca393e30-1902-486f-9520-23d857ab0f9f
+    name: Disable Windows Change Password Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to disable the
+      windows change password feature. See how ransomware abuses this technique- https://www.trendmicro.com/vinfo/us/threat-encyclopedia/malware/ransom_heartbleed.thdobah
+    source:
+      type: art
+      art_guid: d4a6da40-618f-454d-9a9e-26af552aaeb0
+      art_name: Disable Windows Change Password Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System
+        value: DisableChangePassword
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableChangePassword /t REG_DWORD /d 1 /f
+    success_criteria: The command writes DisableChangePassword and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (DisableChangePassword) written by reg.exe or a script rather than by Group Policy (gpsvc).
+        Ransomware and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: adfb18b2-4bd8-419f-94d9-ddbdbfd9cb0b
+    name: Disable Windows Lock Workstation Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to disable the
+      windows Lock workstation feature. See how ransomware abuses this technique- https://www.bleepingcomputer.com/news/security/in-dev-ransomware-forces-you-do-to-survey-before-unlocking-computer/
+    source:
+      type: art
+      art_guid: 3dacb0d2-46ee-4c27-ac1b-f9886bf91a56
+      art_name: Disable Windows Lock Workstation Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\System
+        value: DisableLockWorkstation
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\System" /v DisableLockWorkstation /t REG_DWORD /d 1 /f
+    success_criteria: The command writes DisableLockWorkstation and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (DisableLockWorkstation) written by reg.exe or a script rather than by Group Policy (gpsvc).
+        Ransomware and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 898b1889-e656-48c7-b47d-5de8e385bc53
+    name: Activate Windows NoDesktop Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to hide all icons
+      on Desktop Group Policy. Take note that some Group Policy changes might require a restart to take effect. See
+      how Trojan abuses this technique- https://www.sophos.com/de-de/threat-center/threat-analyses/viruses-and-spyware/Troj~Krotten-N/detailed-analysis
+    source:
+      type: art
+      art_guid: 93386d41-525c-4a1b-8235-134a628dee17
+      art_name: Activate Windows NoDesktop Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: NoDesktop
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoDesktop /t REG_DWORD /d 1 /f
+    success_criteria: The command writes NoDesktop and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (NoDesktop) written by reg.exe or a script rather than by Group Policy (gpsvc). Ransomware
+        and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 51575d82-5bdc-4483-8793-65ad4fafbc37
+    name: Activate Windows NoRun Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to Remove Run menu
+      from Start Menu Group Policy. Take note that some Group Policy changes might require a restart to take effect.
+      See how Trojan abuses this technique- https://www.sophos.com/de-de/threat-center/threat-analyses/viruses-and-spyware/Troj~Krotten-N/detailed-analysis
+    source:
+      type: art
+      art_guid: d49ff3cc-8168-4123-b5b3-f057d9abbd55
+      art_name: Activate Windows NoRun Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: NoRun
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoRun /t REG_DWORD /d 1 /f
+    success_criteria: The command writes NoRun and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (NoRun) written by reg.exe or a script rather than by Group Policy (gpsvc). Ransomware
+        and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 4bf590df-496d-47d3-8bd0-faf36d04727d
+    name: Activate Windows NoFind Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to Remove Search
+      menu from Start Menu Group Policy. Take note that some Group Policy changes might require a restart to take
+      effect. See how Trojan abuses this technique- https://www.sophos.com/de-de/threat-center/threat-analyses/viruses-and-spyware/Troj~Krotten-N/detailed-analysis
+    source:
+      type: art
+      art_guid: ffbb407e-7f1d-4c95-b22e-548169db1fbd
+      art_name: Activate Windows NoFind Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: NoFind
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoFind /t REG_DWORD /d 1 /f
+    success_criteria: The command writes NoFind and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (NoFind) written by reg.exe or a script rather than by Group Policy (gpsvc). Ransomware
+        and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: c783c2a9-bd89-4a37-bd9e-84389744bcfb
+    name: Activate Windows NoControlPanel Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to Disable Control
+      Panel Group Policy. Take note that some Group Policy changes might require a restart to take effect. See how
+      Trojan abuses this technique- https://www.sophos.com/de-de/threat-center/threat-analyses/viruses-and-spyware/Troj~Krotten-N/detailed-analysis
+    source:
+      type: art
+      art_guid: a450e469-ba54-4de1-9deb-9023a6111690
+      art_name: Activate Windows NoControlPanel Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: NoControlPanel
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoControlPanel /t REG_DWORD /d 1 /f
+    success_criteria: The command writes NoControlPanel and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (NoControlPanel) written by reg.exe or a script rather than by Group Policy (gpsvc). Ransomware
+        and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: ccfff43f-4d78-4a80-ae77-e8e4da9f501b
+    name: Activate Windows NoFileMenu Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to Remove File
+      menu from Windows Explorer Group Policy. Take note that some Group Policy changes might require a restart to
+      take effect. See how Trojan abuses this technique- https://www.sophos.com/de-de/threat-center/threat-analyses/viruses-and-spyware/Troj~Krotten-N/detailed-analysis
+    source:
+      type: art
+      art_guid: 5e27bdb4-7fd9-455d-a2b5-4b4b22c9dea4
+      art_name: Activate Windows NoFileMenu Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: NoFileMenu
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoFileMenu /t REG_DWORD /d 1 /f
+    success_criteria: The command writes NoFileMenu and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (NoFileMenu) written by reg.exe or a script rather than by Group Policy (gpsvc). Ransomware
+        and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: b3760561-c8c4-4d13-befa-fdcf2ced6395
+    name: Activate Windows NoClose Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to Disable and
+      remove the Shut Down command Group Policy. Take note that some Group Policy changes might require a restart
+      to take effect. See how Trojan abuses this technique- https://www.sophos.com/de-de/threat-center/threat-analyses/viruses-and-spyware/Troj~Krotten-N/detailed-analysis
+    source:
+      type: art
+      art_guid: 12f50e15-dbc6-478b-a801-a746e8ba1723
+      art_name: Activate Windows NoClose Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: NoClose
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoClose /t REG_DWORD /d 1 /f
+    success_criteria: The command writes NoClose and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (NoClose) written by reg.exe or a script rather than by Group Policy (gpsvc). Ransomware
+        and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: cabb054c-456b-48a2-a664-0c1e3d45dbcc
+    name: Activate Windows NoSetTaskbar Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to Disable changes
+      to Taskbar and Start Menu Settings Group Policy. Take note that some Group Policy changes might require a restart
+      to take effect. See how ransomware abuses this technique- https://www.virustotal.com/gui/file/2d7855bf6470aa323edf2949b54ce2a04d9e38770f1322c3d0420c2303178d91/details
+    source:
+      type: art
+      art_guid: d29b7faf-7355-4036-9ed3-719bd17951ed
+      art_name: Activate Windows NoSetTaskbar Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: NoSetTaskbar
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoSetTaskbar /t REG_DWORD /d 1 /f
+    success_criteria: The command writes NoSetTaskbar and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (NoSetTaskbar) written by reg.exe or a script rather than by Group Policy (gpsvc). Ransomware
+        and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: ed6744a6-64b0-4f6b-9aa1-acf27cd48855
+    name: Activate Windows NoTrayContextMenu Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to Disable context
+      menu for taskbar Group Policy. Take note that some Group Policy changes might require a restart to take effect.
+      See how ransomware abuses this technique- https://www.virustotal.com/gui/file/2d7855bf6470aa323edf2949b54ce2a04d9e38770f1322c3d0420c2303178d91/details
+    source:
+      type: art
+      art_guid: 4d72d4b1-fa7b-4374-b423-0fe326da49d2
+      art_name: Activate Windows NoTrayContextMenu Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: NoTrayContextMenu
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoTrayContextMenu /t REG_DWORD /d 1 /f
+    success_criteria: The command writes NoTrayContextMenu and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (NoTrayContextMenu) written by reg.exe or a script rather than by Group Policy (gpsvc).
+        Ransomware and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 79acd881-c737-4cdb-94c2-a88ea580a9f7
+    name: Activate Windows NoPropertiesMyDocuments Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to hide Properties
+      from "My Documents icon" Group Policy. Take note that some Group Policy changes might require a restart to take
+      effect. See how ransomware abuses this technique- https://www.virustotal.com/gui/file/2d7855bf6470aa323edf2949b54ce2a04d9e38770f1322c3d0420c2303178d91/details
+    source:
+      type: art
+      art_guid: 20fc9daa-bd48-4325-9aff-81b967a84b1d
+      art_name: Activate Windows NoPropertiesMyDocuments Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: NoPropertiesMyDocuments
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v NoPropertiesMyDocuments /t REG_DWORD /d 1 /f
+    success_criteria: The command writes NoPropertiesMyDocuments and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (NoPropertiesMyDocuments) written by reg.exe or a script rather than by Group Policy (gpsvc).
+        Ransomware and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 0dd62f3a-8157-4736-bcc6-d87a02b574c7
+    name: Hide Windows Clock Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to Hide Clock Group
+      Policy. Take note that some Group Policy changes might require a restart to take effect. See how ransomware
+      abuses this technique- https://www.virustotal.com/gui/file/2d7855bf6470aa323edf2949b54ce2a04d9e38770f1322c3d0420c2303178d91/details
+    source:
+      type: art
+      art_guid: 8023db1e-ad06-4966-934b-b6a0ae52689e
+      art_name: Hide Windows Clock Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: HideClock
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v HideClock /t REG_DWORD /d 1 /f
+    success_criteria: The command writes HideClock and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (HideClock) that hide parts of the taskbar or Security Center, written outside Group Policy.
+      false_positives: Kiosk or VDI images.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 7595fd0d-2cb8-4a4c-b41e-3a7c710759c7
+    name: Windows HideSCAHealth Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to remove security
+      and maintenance icon Group Policy. Take note that some Group Policy changes might require a restart to take
+      effect. See how ransomware abuses this technique- https://www.virustotal.com/gui/file/2d7855bf6470aa323edf2949b54ce2a04d9e38770f1322c3d0420c2303178d91/details
+    source:
+      type: art
+      art_guid: a4637291-40b1-4a96-8c82-b28f1d73e54e
+      art_name: Windows HideSCAHealth Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: HideSCAHealth
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v HideSCAHealth /t REG_DWORD /d 1 /f
+    success_criteria: The command writes HideSCAHealth and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (HideSCAHealth) that hide parts of the taskbar or Security Center, written outside Group
+        Policy.
+      false_positives: Kiosk or VDI images.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 391654c5-cd03-4ee1-9179-c1baf9b041d9
+    name: Windows HideSCANetwork Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to remove the networking
+      icon Group Policy. Take note that some Group Policy changes might require a restart to take effect. See how
+      ransomware abuses this technique- https://www.virustotal.com/gui/file/2d7855bf6470aa323edf2949b54ce2a04d9e38770f1322c3d0420c2303178d91/details
+    source:
+      type: art
+      art_guid: 3e757ce7-eca0-411a-9583-1c33b8508d52
+      art_name: Windows HideSCANetwork Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: HideSCANetwork
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v HideSCANetwork /t REG_DWORD /d 1 /f
+    success_criteria: The command writes HideSCANetwork and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (HideSCANetwork) that hide parts of the taskbar or Security Center, written outside Group
+        Policy.
+      false_positives: Kiosk or VDI images.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: dd4d715b-a20e-4d8b-b376-c2304e2bd883
+    name: Windows HideSCAPower Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to remove the battery
+      icon Group Policy. Take note that some Group Policy changes might require a restart to take effect. See how
+      ransomware abuses this technique- https://www.virustotal.com/gui/file/2d7855bf6470aa323edf2949b54ce2a04d9e38770f1322c3d0420c2303178d91/details
+    source:
+      type: art
+      art_guid: 8d85a5d8-702f-436f-bc78-fcd9119496fc
+      art_name: Windows HideSCAPower Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: HideSCAPower
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v HideSCAPower /t REG_DWORD /d 1 /f
+    success_criteria: The command writes HideSCAPower and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (HideSCAPower) that hide parts of the taskbar or Security Center, written outside Group
+        Policy.
+      false_positives: Kiosk or VDI images.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: db7ef484-2227-43df-a85c-8d369657093a
+    name: Windows HideSCAVolume Group Policy Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to remove the volume
+      icon Group Policy. Take note that some Group Policy changes might require a restart to take effect.. See how
+      ransomware abuses this technique- https://www.virustotal.com/gui/file/2d7855bf6470aa323edf2949b54ce2a04d9e38770f1322c3d0420c2303178d91/details
+    source:
+      type: art
+      art_guid: 7f037590-b4c6-4f13-b3cc-e424c5ab8ade
+      art_name: Windows HideSCAVolume Group Policy Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: HideSCAVolume
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer" /v HideSCAVolume /t REG_DWORD /d 1 /f
+    success_criteria: The command writes HideSCAVolume and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (HideSCAVolume) that hide parts of the taskbar or Security Center, written outside Group
+        Policy.
+      false_positives: Kiosk or VDI images.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: b60d4479-21b8-4045-b1e9-a85b73190f60
+    name: Windows Modify Show Compress Color And Info Tip Registry
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to show compress
+      color and show tips feature. See how hermeticwiper uses this technique - https://www.splunk.com/en_us/blog/security/detecting-hermeticwiper.html
+    source:
+      type: art
+      art_guid: 795d3248-0394-4d4d-8e86-4e8df2a2693f
+      art_name: Windows Modify Show Compress Color And Info Tip Registry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced
+        value: ShowInfoTip
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced
+        value: ShowCompColor
+    execute:
+      shell: cmd
+      command: |
+        reg  add HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced /v ShowInfoTip /t REG_DWORD /d 0 /f || exit /b 1
+        reg  add HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced /v ShowCompColor /t REG_DWORD /d 0 /f || exit /b 1
+    success_criteria: The command writes ShowInfoTip, ShowCompColor and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: A script or reg.exe changing Explorer view settings (ShowInfoTip, ShowCompColor) is low fidelity alone;
+        look for it in a burst of other registry changes.
+      false_positives: Users and customisation tools change these settings.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 6162f594-218a-486a-baa9-2e203796398c
+    name: Windows Powershell Logging Disabled
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to disable Powershell
+      Module Logging, Script Block Logging, Transcription and Script Execution see https://admx.help/?Category=Windows_10_2016&Policy=Microsoft.Policies.PowerShell::EnableModuleLogging
+    source:
+      type: art
+      art_guid: 95b25212-91a7-42ff-9613-124aca6845a8
+      art_name: Windows Powershell Logging Disabled
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Policies\Microsoft\Windows\PowerShell\ModuleLogging
+        value: EnableModuleLogging
+      - key: HKCU\Software\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging
+        value: EnableScriptBlockLogging
+      - key: HKCU\Software\Policies\Microsoft\Windows\PowerShell\Transcription
+        value: EnableTranscripting
+      - key: HKCU\Software\Policies\Microsoft\Windows\PowerShell
+        value: EnableScripts
+    execute:
+      shell: cmd
+      command: |
+        reg  add HKCU\Software\Policies\Microsoft\Windows\PowerShell\ModuleLogging /v EnableModuleLogging /t REG_DWORD /d 0 /f || exit /b 1
+        reg  add HKCU\Software\Policies\Microsoft\Windows\PowerShell\ScriptBlockLogging /v EnableScriptBlockLogging /t REG_DWORD /d 0 /f || exit /b 1
+        reg  add HKCU\Software\Policies\Microsoft\Windows\PowerShell\Transcription /v EnableTranscripting /t REG_DWORD /d 0 /f || exit /b 1
+        reg  add HKCU\Software\Policies\Microsoft\Windows\PowerShell /v EnableScripts /t REG_DWORD /d 0 /f || exit /b 1
+        reg delete HKCU\Software\Policies\Microsoft\Windows\PowerShell /v EnableScripts /f >nul 2>&1
+    success_criteria: The command writes EnableModuleLogging, EnableScriptBlockLogging, EnableTranscripting, EnableScripts
+      and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: PowerShell module, script block or transcription logging turned off (EnableModuleLogging, EnableScriptBlockLogging,
+        EnableTranscripting, EnableScripts). Treat as defence evasion and check what ran in PowerShell next.
+      false_positives: None expected; logging policy belongs in Group Policy.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: e01286c4-75ee-4130-b1b4-fab89d61df94
+    name: Windows Add Registry Value to Load Service in Safe Mode without Network
+    description: Modify the registry to allow a driver, service, to persist in Safe Mode. see https://redcanary.com/blog/tracking-driver-inventory-to-expose-rootkits/
+      and https://blog.didierstevens.com/2007/03/26/playing-with-safe-mode/ for further details. Adding a subkey to
+      Minimal with the name of your service and a default value set to Service, makes that your service will be started
+      when you boot into Safe Mode without networking. The same applies for the Network subkey.
+    source:
+      type: art
+      art_guid: 1dd59fb3-1cb3-4828-805d-cf80b4c3bbb5
+      art_name: Windows Add Registry Value to Load Service in Safe Mode without Network
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\AtomicSafeMode
+        value: ''
+    execute:
+      shell: cmd
+      command: |
+        REG ADD "HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\AtomicSafeMode" /VE /T REG_SZ /F /D "Service"
+    success_criteria: The command writes (default) and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: New entries under SafeBoot ((default)) make a service start in Safe Mode, which ransomware uses to run
+        without security tools.
+      false_positives: Some security products register themselves for Safe Mode.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 4845680c-c707-43e1-9138-c26385e861e0
+    name: Windows Add Registry Value to Load Service in Safe Mode with Network
+    description: Modify the registry to allow a driver, service, to persist in Safe Mode with networking. see https://redcanary.com/blog/tracking-driver-inventory-to-expose-rootkits/
+      and https://blog.didierstevens.com/2007/03/26/playing-with-safe-mode/ for further details. Adding a subkey to
+      Netowrk with the name of your service and a default value set to Service, makes that your service will be started
+      when you boot into Safe Mode with networking.
+    source:
+      type: art
+      art_guid: c173c948-65e5-499c-afbe-433722ed5bd4
+      art_name: Windows Add Registry Value to Load Service in Safe Mode with Network
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AtomicSafeMode
+        value: ''
+    execute:
+      shell: cmd
+      command: |
+        REG ADD "HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AtomicSafeMode" /VE /T REG_SZ /F /D "Service"
+    success_criteria: The command writes (default) and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: New entries under SafeBoot ((default)) make a service start in Safe Mode, which ransomware uses to run
+        without security tools.
+      false_positives: Some security products register themselves for Safe Mode.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 05d621b4-b889-4cb1-9d9d-62ef5e37642d
+    name: Disable Windows Toast Notifications
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to disable the
+      windows toast notification. See how azorult malware abuses this technique- https://app.any.run/tasks/a6f2ffe2-e6e2-4396-ae2e-04ea0143f2d8/
+    source:
+      type: art
+      art_guid: 003f466a-6010-4b15-803a-cbb478a314d7
+      art_name: Disable Windows Toast Notifications
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\PushNotifications
+        value: ToastEnabled
+    execute:
+      shell: cmd
+      command: |
+        reg add HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\PushNotifications /v ToastEnabled /t REG_DWORD /d 0 /f
+    success_criteria: The command writes ToastEnabled and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (ToastEnabled) that hide parts of the taskbar or Security Center, written outside Group
+        Policy.
+      false_positives: Kiosk or VDI images.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 0a6fad1c-1056-40c6-bcde-7fbc361bc737
+    name: Disable Windows Security Center Notifications
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to disable the
+      windows security center notification. See how azorult malware abuses this technique- https://app.any.run/tasks/a6f2ffe2-e6e2-4396-ae2e-04ea0143f2d8/
+    source:
+      type: art
+      art_guid: 45914594-8df6-4ea9-b3cc-7eb9321a807e
+      art_name: Disable Windows Security Center Notifications
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\ImmersiveShell
+        value: UseActionCenterExperience
+    execute:
+      shell: cmd
+      command: |
+        reg add HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\ImmersiveShell /v UseActionCenterExperience /t REG_DWORD /d 0 /f
+    success_criteria: The command writes UseActionCenterExperience and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: 'Defender or Security Center notification settings (UseActionCenterExperience) changed outside Group
+        Policy or Intune: users will not see detections.'
+      false_positives: Managed environments set these through policy; check the writer process.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 07688da0-67c9-4ceb-b17f-9ff0fbc4b7a0
+    name: Suppress Win Defender Notifications
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to suppress the
+      windows defender notification. See how azorult malware abuses this technique- https://app.any.run/tasks/a6f2ffe2-e6e2-4396-ae2e-04ea0143f2d8/
+    source:
+      type: art
+      art_guid: c30dada3-7777-4590-b970-dc890b8cf113
+      art_name: Suppress Win Defender Notifications
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\UX Configuration
+        value: Notification_Suppress
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\UX Configuration" /v Notification_Suppress /t REG_DWORD /d 1 /f
+    success_criteria: The command writes Notification_Suppress and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: 'Defender or Security Center notification settings (Notification_Suppress) changed outside Group Policy
+        or Intune: users will not see detections.'
+      false_positives: Managed environments set these through policy; check the writer process.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 4aa4fcb4-c529-4ed1-b8ce-6c038fe877c2
+    name: Allow RDP Remote Assistance Feature
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to allow rdp remote
+      assistance feature. This feature allow specific user to rdp connect on the targeted machine. See how azorult
+      malware abuses this technique- https://app.any.run/tasks/a6f2ffe2-e6e2-4396-ae2e-04ea0143f2d8/
+    source:
+      type: art
+      art_guid: 86677d0e-0b5e-4a2b-b302-454175f9aa9e
+      art_name: Allow RDP Remote Assistance Feature
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\System\CurrentControlSet\Control\Terminal Server
+        value: fAllowToGetHelp
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\System\CurrentControlSet\Control\Terminal Server" /v fAllowToGetHelp /t REG_DWORD /d 1 /f
+    success_criteria: The command writes fAllowToGetHelp and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Terminal Services or RDP settings (fAllowToGetHelp) changed by reg.exe or a script. Check whether RDP
+        use or new sessions follow.
+      false_positives: Administrators enabling remote support; check change records.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 65f40b9a-176c-4661-a3d9-9c1abfbc743a
+    name: NetWire RAT Registry Key Creation
+    description: NetWire continues to create its home key (HKCU\SOFTWARE\NetWire) as well as adding it into the auto-run
+      group in the victim’s registry. See how NetWire malware - https://app.any.run/tasks/41ecdbde-4997-4301-a350-0270448b4c8f/
+    source:
+      type: art
+      art_guid: 65704cd4-6e36-4b90-b6c1-dc29a82c8e56
+      art_name: NetWire RAT Registry Key Creation
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Run
+        value: NetWire
+      - key: HKCU\SOFTWARE\NetWire
+        value: HostId
+      - key: HKCU\SOFTWARE\NetWire
+        value: Install Date
+    execute:
+      shell: cmd
+      command: |
+        reg add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v NetWire /t REG_SZ  /d "C:\Users\admin\AppData\Roaming\Install\Host.exe" /f || exit /b 1
+        reg add HKCU\SOFTWARE\NetWire /v HostId /t REG_SZ /d HostId-kai6Ci /f || exit /b 1
+        reg add HKCU\SOFTWARE\NetWire /v "Install Date" /t REG_SZ /d "2021-08-30 07:17:27" /f || exit /b 1
+    success_criteria: The command writes NetWire, HostId, Install Date and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry keys and values (NetWire, HostId, Install Date) matching a known malware family's footprint.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 938736f1-33a8-45cb-9b1f-8c5c95003eb1
+    name: Ursnif Malware Registry Key Creation
+    description: Ursnif downloads additional modules from the C&C server and saves these in the registry folder HKEY_CURRENT_USER\Software\AppDataLow\Software\Microsoft\
+      More information - https://blog.trendmicro.com/trendlabs-security-intelligence/phishing-campaign-uses-hijacked-emails-to-deliver-ursnif-by-replying-to-ongoing-threads/
+    source:
+      type: art
+      art_guid: c375558d-7c25-45e9-bd64-7b23a97c1db0
+      art_name: Ursnif Malware Registry Key Creation
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKCU\Software\AppDataLow\Software\Microsoft\3A861D62-51E0-15700F2219A4
+        value: comsxRes
+    execute:
+      shell: cmd
+      command: |
+        reg add HKCU\Software\AppDataLow\Software\Microsoft\3A861D62-51E0-15700F2219A4 /v comsxRes /t REG_BINARY  /d 72656463616e617279 /f
+    success_criteria: The command writes comsxRes and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry keys and values (comsxRes) matching a known malware family's footprint.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: cd7e627a-3a72-4e8a-b8bd-eca8a4cd5192
+    name: Disable Windows Error Reporting Settings
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to disable windows
+      error reporting settings. This Windows feature allow the use to report bug, errors, failure or problems encounter
+      in specific application or process. See how azorult malware abuses this technique- https://app.any.run/tasks/a6f2ffe2-e6e2-4396-ae2e-04ea0143f2d8/
+    source:
+      type: art
+      art_guid: d2c9e41e-cd86-473d-980d-b6403562e3e1
+      art_name: Disable Windows Error Reporting Settings
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); Drops ART's first line, which uses the invalid
+        hive name HKLM64 and an unquoted path with spaces, so it always fails; the remaining valid line is quoted.;
+        success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Reporting
+        value: DisableEnhancedNotifications
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Reporting" /v DisableEnhancedNotifications /t REG_DWORD /d 1 /f
+    success_criteria: The command writes DisableEnhancedNotifications and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Windows Error Reporting settings (DisableEnhancedNotifications) changed to hide crash dialogs, often
+        to hide crashing malware or exploits.
+      false_positives: Some kiosk images and developers set DontShowUI.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: cff7f869-e1d9-421c-84be-66698eed4708
+    name: DisallowRun Execution Of Certain Applications
+    description: Modify the registry of the currently logged in user using reg.exe via cmd console to prevent user
+      running specific computer programs that could aid them in manually removing malware or detecting it using security
+      product.
+    source:
+      type: art
+      art_guid: 71db768a-5a9c-4047-b5e7-59e01f188e84
+      art_name: DisallowRun Execution Of Certain Applications
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer
+        value: DisallowRun
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\DisallowRun
+        value: art1
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\DisallowRun
+        value: art2
+    execute:
+      shell: cmd
+      command: |
+        reg add HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer /v DisallowRun /t REG_DWORD /d 1 /f || exit /b 1
+        reg add HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\DisallowRun /f /t REG_SZ /v art1 /d "regedit.exe" || exit /b 1
+        reg add HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\DisallowRun /f /t REG_SZ /v art2 /d "cmd.exe" || exit /b 1
+    success_criteria: The command writes DisallowRun, art1, art2 and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policy values (DisallowRun, art1, art2) written by reg.exe or a script rather than by Group Policy (gpsvc).
+        Ransomware and RATs use them to stop users recovering the machine.
+      false_positives: Kiosk and lockdown configurations set these through Group Policy; compare with your GPOs.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 8a74dd5f-936e-4fce-9a2c-0e994fb01f31
+    name: Enabling Restricted Admin Mode via Command_Prompt
+    description: Enabling Restricted Admin Mode via Command_Prompt,enables an attacker to perform a pass-the-hash
+      attack using RDP. See [Passing the Hash with Remote Desktop](https://www.kali.org/blog/passing-hash-remote-desktop/)
+    source:
+      type: art
+      art_guid: fe7974e5-5813-477b-a7bd-311d4f535e83
+      art_name: Enabling Restricted Admin Mode via Command_Prompt
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\system\currentcontrolset\control\lsa
+        value: DisableRestrictedAdmin
+    execute:
+      shell: cmd
+      command: |
+        reg add "hklm\system\currentcontrolset\control\lsa" /f /v DisableRestrictedAdmin /t REG_DWORD /d 0
+    success_criteria: The command writes DisableRestrictedAdmin and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: 'RDP security weakened (DisableRestrictedAdmin): attackers do this to enable or simplify RDP access,
+        sometimes for pass-the-hash. Look for inbound RDP logons (4624 type 10) afterwards.'
+      false_positives: Rare; such changes should be planned and documented.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: ad736385-e19c-4142-ae0f-c964278aa917
+    name: Mimic Ransomware - Enable Multiple User Sessions
+    description: This test emulates Mimic ransomware's ability to enable multiple user sessions by modifying the AllowMultipleTSSessions
+      value within the Winlogon registry key. See [Mimic Ransomware Overview] (https://www.trendmicro.com/en_us/research/23/a/new-mimic-ransomware-abuses-everything-apis-for-its-encryption-p.html)
+    source:
+      type: art
+      art_guid: 39f1f378-ba8a-42b3-96dc-2a6540cfc1e3
+      art_name: Mimic Ransomware - Enable Multiple User Sessions
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Winlogon
+        value: AllowMultipleTSSessions
+    execute:
+      shell: cmd
+      command: |
+        reg add HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Winlogon /t REG_DWORD /v AllowMultipleTSSessions /d 1 /f
+    success_criteria: The command writes AllowMultipleTSSessions and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Terminal Services or RDP settings (AllowMultipleTSSessions) changed by reg.exe or a script. Check whether
+        RDP use or new sessions follow.
+      false_positives: Administrators enabling remote support; check change records.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: edaa36b3-697e-4bc6-99c9-ecd0ef053f9d
+    name: Mimic Ransomware - Allow Multiple RDP Sessions per User
+    description: This test emulates Mimic ransomware's ability to enable multiple RDP sessions per user by modifying
+      the fSingleSessionPerUser value within the Terminal Server registry key. See [Mimic Ransomware Overview] (https://www.trendmicro.com/en_us/research/23/a/new-mimic-ransomware-abuses-everything-apis-for-its-encryption-p.html)
+    source:
+      type: art
+      art_guid: 35727d9e-7a7f-4d0c-a259-dc3906d6e8b9
+      art_name: Mimic Ransomware - Allow Multiple RDP Sessions per User
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\System\CurrentControlSet\Control\Terminal Server
+        value: fSingleSessionPerUser
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\System\CurrentControlSet\Control\Terminal Server" /v fSingleSessionPerUser /t REG_DWORD /d 0 /f
+    success_criteria: The command writes fSingleSessionPerUser and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Terminal Services or RDP settings (fSingleSessionPerUser) changed by reg.exe or a script. Check whether
+        RDP use or new sessions follow.
+      false_positives: Administrators enabling remote support; check change records.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 066191b5-9449-40aa-a343-89f4acb7da5b
+    name: Event Viewer Registry Modification - Redirection URL
+    description: Modify event viewer registry values to alter the behavior of the online help redirection. Upon opening
+      an event in event viewer and attempting to view the help page for the event, it will open the URL or execute
+      the program defined in the redirection URL registry entry.
+    source:
+      type: art
+      art_guid: 6174be7f-5153-4afd-92c5-e0c3b7cdb5ae
+      art_name: Event Viewer Registry Modification - Redirection URL
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      redirection_url:
+        description: URL to open or file URI to execute upon opening the event help
+        type: url
+        default: file://C:\windows\system32\notepad.exe
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Event Viewer
+        value: MicrosoftRedirectionURL
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Event Viewer" /v MicrosoftRedirectionURL /t REG_SZ /d "#{redirection_url}" /f
+    success_criteria: The command writes MicrosoftRedirectionURL and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: A registry location that names a program to launch (MicrosoftRedirectionURL) now points somewhere else.
+        Check the new target and its signer.
+      false_positives: Rare; these values are normally set only by Windows or the owning application.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 4de64689-0816-42ee-879a-e23aaa494c71
+    name: Event Viewer Registry Modification - Redirection Program
+    description: Modify event viewer registry values to alter the behavior of the online help redirection. Upon opening
+      an event in event viewer and attempting to view the help page for the event, it will execute the program defined
+      in the redirection program registry entry.
+    source:
+      type: art
+      art_guid: 81483501-b8a5-4225-8b32-52128e2f69db
+      art_name: Event Viewer Registry Modification - Redirection Program
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      redirection_program:
+        description: Path of the program to execute upon opening the event help
+        type: path
+        default: C:\windows\system32\notepad.exe
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Event Viewer
+        value: MicrosoftRedirectionProgram
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Event Viewer" /v MicrosoftRedirectionProgram /t REG_EXPAND_SZ /d "#{redirection_program}" /f
+    success_criteria: The command writes MicrosoftRedirectionProgram and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: A registry location that names a program to launch (MicrosoftRedirectionProgram) now points somewhere
+        else. Check the new target and its signer.
+      false_positives: Rare; these values are normally set only by Windows or the owning application.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 14de5b44-7749-4991-bd47-de53105d0658
+    name: Enabling Remote Desktop Protocol via Remote Registry
+    description: Enabling RDP through remote registry.
+    source:
+      type: art
+      art_guid: e3ad8e83-3089-49ff-817f-e52f8c948090
+      art_name: Enabling Remote Desktop Protocol via Remote Registry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\Winstations\RDP-Tcp
+        value: SecurityLayer
+    execute:
+      shell: cmd
+      command: |
+        reg add "hklm\SYSTEM\CurrentControlSet\Control\Terminal Server\Winstations\RDP-Tcp" /v SecurityLayer /t REG_DWORD /d 0 /f
+    success_criteria: The command writes SecurityLayer and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: 'RDP security weakened (SecurityLayer): attackers do this to enable or simplify RDP access, sometimes
+        for pass-the-hash. Look for inbound RDP logons (4624 type 10) afterwards.'
+      false_positives: Rare; such changes should be planned and documented.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 519217c5-f7be-475c-80e8-919516d59e3f
+    name: Disable Win Defender Notification
+    description: Disable Win Defender Notification. Redline is using this to disable this win defender feature.
+    source:
+      type: art
+      art_guid: 12e03af7-79f9-4f95-af48-d3f12f28a260
+      art_name: Disable Win Defender Notification
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications
+        value: DisableNotifications
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications" /v "DisableNotifications" /t REG_DWORD /d 1 /f
+    success_criteria: The command writes DisableNotifications and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: 'Defender or Security Center notification settings (DisableNotifications) changed outside Group Policy
+        or Intune: users will not see detections.'
+      false_positives: Managed environments set these through policy; check the writer process.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 83f92c8c-58c5-4e23-afce-c90fb924970d
+    name: Disable Windows OS Auto Update
+    description: Disable Auto Update Windows OS feature. Redline is using this as part of its defense evasion.
+    source:
+      type: art
+      art_guid: 01b20ca8-c7a3-4d86-af59-059f15ed5474
+      art_name: Disable Windows OS Auto Update
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU
+        value: NoAutoUpdate
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v "NoAutoUpdate" /t REG_DWORD /d 1 /f
+    success_criteria: The command writes NoAutoUpdate and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Windows Update policy values (NoAutoUpdate) changed outside Group Policy or Intune, preventing patching.
+      false_positives: Update policy is normally managed by GPO, Intune or WSUS settings; compare with them.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: ed94bc69-7a97-4b81-bafe-575106898438
+    name: Disable Windows Auto Reboot for current logon user
+    description: Disable Windows Auto Reboot for current logon user. Redline is using this as part of its defense
+      evasion.
+    source:
+      type: art
+      art_guid: 396f997b-c5f8-4a96-bb2c-3c8795cf459d
+      art_name: Disable Windows Auto Reboot for current logon user
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU
+        value: NoAutoRebootWithLoggedOnUsers
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v "NoAutoRebootWithLoggedOnUsers" /t REG_DWORD /d 1 /f
+    success_criteria: The command writes NoAutoRebootWithLoggedOnUsers and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Windows Update policy values (NoAutoRebootWithLoggedOnUsers) changed outside Group Policy or Intune,
+        preventing patching.
+      false_positives: Update policy is normally managed by GPO, Intune or WSUS settings; compare with them.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 441beef9-2f92-4747-935b-609a92e7ebb0
+    name: Windows Auto Update Option to Notify before download
+    description: Windows Auto Update Option to Notify before download. Redline is using this as part of its defense
+      evasion.
+    source:
+      type: art
+      art_guid: 335a6b15-b8d2-4a3f-a973-ad69aa2620d7
+      art_name: Windows Auto Update Option to Notify before download
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU
+        value: AUOptions
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" /v "AUOptions" /t REG_DWORD /d 2 /f
+    success_criteria: The command writes AUOptions and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Windows Update policy values (AUOptions) changed outside Group Policy or Intune, preventing patching.
+      false_positives: Update policy is normally managed by GPO, Intune or WSUS settings; compare with them.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: e28e997e-af4e-4319-9b41-5d8bf887aa2b
+    name: Do Not Connect To Win Update
+    description: Do Not Connect To Win Update. Redline is using this as part of its defense evasion.
+    source:
+      type: art
+      art_guid: d1de3767-99c2-4c6c-8c5a-4ba4586474c8
+      art_name: Do Not Connect To Win Update
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate
+        value: DoNotConnectToWindowsUpdateInternetLocations
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" /v "DoNotConnectToWindowsUpdateInternetLocations" /t REG_DWORD /d 1 /f
+    success_criteria: The command writes DoNotConnectToWindowsUpdateInternetLocations and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Windows Update policy values (DoNotConnectToWindowsUpdateInternetLocations) changed outside Group Policy
+        or Intune, preventing patching.
+      false_positives: Update policy is normally managed by GPO, Intune or WSUS settings; compare with them.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: c34221e6-edef-4e68-9cf7-95dedb2ff678
+    name: Tamper Win Defender Protection
+    description: Tamper Win Defender Protection. RedLine Stealer is executing another component file to modify this
+      win defender feature in registry. Take note that this modification might not be enough to disable this feature
+      but can be a good indicator of malicious process that tries to tamper this Win Defender feature settings.
+    source:
+      type: art
+      art_guid: 3b625eaa-c10d-4635-af96-3eae7d2a2f3c
+      art_name: Tamper Win Defender Protection
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows Defender\Features
+        value: TamperProtection
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Microsoft\Windows Defender\Features" /v "TamperProtection" /t REG_DWORD /d 0 /f
+    success_criteria: The command writes TamperProtection and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Attempts to change Defender's TamperProtection value directly. With Tamper Protection on, Windows blocks
+        the write; either way it is strong evidence of defence evasion.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 1c9ff35e-342a-4ad1-9393-44ce747f99d8
+    name: Allow Simultaneous Download Registry
+    description: A registry modification to allow Simultaneous download in the system.
+    source:
+      type: art
+      art_guid: 37950714-e923-4f92-8c7c-51e4b6fffbf6
+      art_name: Allow Simultaneous Download Registry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings
+        value: MaxConnectionsPerServer
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings
+        value: MaxConnectionsPer1_0Server
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v "MaxConnectionsPerServer" /t REG_DWORD /d 10 /f || exit /b 1
+        reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v "MaxConnectionsPer1_0Server" /t REG_DWORD /d 10 /f || exit /b 1
+    success_criteria: The command writes MaxConnectionsPerServer, MaxConnectionsPer1_0Server and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Internet Settings values (MaxConnectionsPerServer, MaxConnectionsPer1_0Server) changed by a script,
+        for example a proxy or zone change that lets an attacker intercept or loosen security.
+      false_positives: Proxy auto-configuration and browser management tools.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 26f0ee43-ea6f-4e0f-8239-31af9cde84b6
+    name: Modify Internet Zone Protocol Defaults in Current User Registry - cmd
+    description: 'This test simulates an adversary modifying the Internet Zone Protocol Defaults in the registry of
+      the currently logged-in user using the reg.exe utility via the command prompt. Such modifications can be indicative
+      of an adversary trying to weaken browser security settings. Upon execution, if successful, the message "The
+      operation completed successfully." will be displayed. To verify the effects of the test: 1. Open the Registry
+      Editor (regedit.exe). 2. Navigate to "HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults".
+      3. Check for the presence of the "http" and "https" DWORD values set to `0`. Or run: ```batch reg query "HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet
+      Settings\ZoneMap\ProtocolDefaults" ```'
+    source:
+      type: art
+      art_guid: c88ef166-50fa-40d5-a80c-e2b87d4180f7
+      art_name: Modify Internet Zone Protocol Defaults in Current User Registry - cmd
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults
+        value: http
+      - key: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults
+        value: https
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults" /v http /t REG_DWORD /d 0 /F || exit /b 1
+        reg add "HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults" /v https /t REG_DWORD /d 0 /F || exit /b 1
+    success_criteria: The command writes http, https and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Internet Settings values (http, https) changed by a script, for example a proxy or zone change that
+        lets an attacker intercept or loosen security.
+      false_positives: Proxy auto-configuration and browser management tools.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: a2884080-703b-44e4-be55-9465cd6ddc64
+    name: Modify Internet Zone Protocol Defaults in Current User Registry - PowerShell
+    description: 'This test simulates an adversary modifying the Internet Zone Protocol Defaults in the registry of
+      the currently logged-in user using PowerShell. Such modifications can be indicative of an adversary attempting
+      to weaken browser security settings. To verify the effects of the test: 1. Open the Registry Editor (regedit.exe).
+      2. Navigate to "HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults".
+      3. Check for the presence of the "http" and "https" DWORD values set to `0`. Or run: ```powershell Get-ItemProperty
+      -Path ''HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults'' | Select-Object
+      http,https ```'
+    source:
+      type: art
+      art_guid: b1a4d687-ba52-4057-81ab-757c3dc0d3b5
+      art_name: Modify Internet Zone Protocol Defaults in Current User Registry - PowerShell
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults
+        value: http
+      - key: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults
+        value: https
+    execute:
+      shell: powershell
+      command: |
+        # Set the registry values for http and https to 0
+        Set-ItemProperty -Path 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults' -Name 'http' -Value 0
+        Set-ItemProperty -Path 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults' -Name 'https' -Value 0
+        if ($null -eq (Get-ItemProperty -LiteralPath 'Registry::HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults' -Name 'http' -ErrorAction SilentlyContinue)) { Write-Error "http was not written"; exit 1 }
+        if ($null -eq (Get-ItemProperty -LiteralPath 'Registry::HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults' -Name 'https' -ErrorAction SilentlyContinue)) { Write-Error "https was not written"; exit 1 }
+    success_criteria: The values (http, https) exist after the command runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Internet Settings values (http, https) changed by a script, for example a proxy or zone change that
+        lets an attacker intercept or loosen security.
+      false_positives: Proxy auto-configuration and browser management tools.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 4754db9f-d26f-41a1-9b05-964947ffee28
+    name: Activities To Disable Secondary Authentication Detected By Modified Registry Value.
+    description: Detect the disable secondary authentication activities that adversary attempt to bypass MFA and to
+      get the unauthorized access to the system or sensitive data. See the related article (https://admx.help/?Category=Windows_10_2016&Policy=Microsoft.Policies.SecondaryAuthenticationFactor::MSSecondaryAuthFactor_AllowSecondaryAuthenticationDevice).
+    source:
+      type: art
+      art_guid: c26fb85a-fa50-4fab-a64a-c51f5dc538d5
+      art_name: Activities To Disable Secondary Authentication Detected By Modified Registry Value.
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\SecondaryAuthenticationFactor
+        value: AllowSecondaryAuthenticationDevice
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\SecondaryAuthenticationFactor" /v "AllowSecondaryAuthenticationDevice" /t REG_DWORD /d 0 /f
+    success_criteria: The command writes AllowSecondaryAuthenticationDevice and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policies that turn off secondary or FIDO authentication (AllowSecondaryAuthenticationDevice) weaken
+        sign-in security.
+      false_positives: Rare outside identity projects.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: bee3b0bb-301a-4ba4-a727-6a2613c5b0e7
+    name: Activities To Disable Microsoft [FIDO Aka Fast IDentity Online] Authentication Detected By Modified Registry
+      Value.
+    description: Detect the Microsoft FIDO authentication disable activities that adversary attempt to gains access
+      to login credentials (e.g., passwords), they may be able to impersonate the user and access sensitive accounts
+      or data and also increases the risk of falling victim to phishing attacks. See the related article (https://admx.help/?Category=Windows_10_2016&Policy=Microsoft.Policies.FidoAuthentication::AllowFidoDeviceSignon).
+    source:
+      type: art
+      art_guid: ffeddced-bb9f-49c6-97f0-3d07a509bf94
+      art_name: Activities To Disable Microsoft [FIDO Aka Fast IDentity Online] Authentication Detected By Modified
+        Registry Value.
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\FIDO
+        value: AllowExternalDeviceSignon
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\FIDO" /v "AllowExternalDeviceSignon" /t REG_DWORD /d 0 /f
+    success_criteria: The command writes AllowExternalDeviceSignon and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Policies that turn off secondary or FIDO authentication (AllowExternalDeviceSignon) weaken sign-in security.
+      false_positives: Rare outside identity projects.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 67a3f348-d375-4233-bf06-1d977396483b
+    name: Scarab Ransomware Defense Evasion Activities
+    description: Scarab Ransomware defense evasion activities that can abuse the registry values to modify the settings
+      of the Credential Security Support Provider to overcome potential RDP connection issues. [Scarab Ransomware
+      Article](https://www.welivesecurity.com/en/eset-research/scarabs-colon-izing-vulnerable-servers/)
+    source:
+      type: art
+      art_guid: ca8ba39c-3c5a-459f-8e15-280aec65a910
+      art_name: Scarab Ransomware Defense Evasion Activities
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System\CredSSP\Parameters
+        value: AllowEncryptionOracle
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System\CredSSP\Parameters" /v AllowEncryptionOracle /t REG_DWORD /d 2 /f
+    success_criteria: The command writes AllowEncryptionOracle and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: 'RDP security weakened (AllowEncryptionOracle): attackers do this to enable or simplify RDP access,
+        sometimes for pass-the-hash. Look for inbound RDP logons (4624 type 10) afterwards.'
+      false_positives: Rare; such changes should be planned and documented.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 9e1971af-63ff-4ecb-943b-9d526348d2d6
+    name: Disable Remote Desktop Anti-Alias Setting Through Registry
+    description: A modification registry to disable RDP anti-alias settings. This technique was seen in DarkGate malware
+      as part of its installation
+    source:
+      type: art
+      art_guid: 61d35188-f113-4334-8245-8c6556d43909
+      art_name: Disable Remote Desktop Anti-Alias Setting Through Registry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Policies\Microsoft\Windows NT\Terminal Services
+        value: DisableRemoteDesktopAntiAlias
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_LOCAL_MACHINE\Software\Policies\Microsoft\Windows NT\Terminal Services" /v "DisableRemoteDesktopAntiAlias" /t REG_DWORD /d 1 /f
+    success_criteria: The command writes DisableRemoteDesktopAntiAlias and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Terminal Services or RDP settings (DisableRemoteDesktopAntiAlias) changed by reg.exe or a script. Check
+        whether RDP use or new sessions follow.
+      false_positives: Administrators enabling remote support; check change records.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: da690f47-59b3-4403-bfef-d0ecbf09b72c
+    name: Disable Remote Desktop Security Settings Through Registry
+    description: A modification registry to disable RDP security settings. This technique was seen in DarkGate malware
+      as part of its installation
+    source:
+      type: art
+      art_guid: 4b81bcfa-fb0a-45e9-90c2-e3efe5160140
+      art_name: Disable Remote Desktop Security Settings Through Registry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Policies\Microsoft\Windows NT\Terminal Services
+        value: DisableSecuritySettings
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_LOCAL_MACHINE\Software\Policies\Microsoft\Windows NT\Terminal Services" /v "DisableSecuritySettings" /t REG_DWORD /d 1 /f
+    success_criteria: The command writes DisableSecuritySettings and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: 'RDP security weakened (DisableSecuritySettings): attackers do this to enable or simplify RDP access,
+        sometimes for pass-the-hash. Look for inbound RDP logons (4624 type 10) afterwards.'
+      false_positives: Rare; such changes should be planned and documented.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 45b75db7-f00c-4373-9d56-d9203be05182
+    name: Disabling ShowUI Settings of Windows Error Reporting (WER)
+    description: A modification registry to disable ShowUI settings of Windows Error Report. This registry setting
+      can influence the behavior of error reporting dialogs or prompt box. This technique was seen in DarkGate malware
+      as part of its installation.
+    source:
+      type: art
+      art_guid: 09147b61-40f6-4b2a-b6fb-9e73a3437c96
+      art_name: Disabling ShowUI Settings of Windows Error Reporting (WER)
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\Windows Error Reporting
+        value: DontShowUI
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKCU\Software\Microsoft\Windows\Windows Error Reporting" /v DontShowUI /t REG_DWORD /d 1 /f
+    success_criteria: The command writes DontShowUI and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Windows Error Reporting settings (DontShowUI) changed to hide crash dialogs, often to hide crashing
+        malware or exploits.
+      false_positives: Some kiosk images and developers set DontShowUI.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 015926be-bc64-4a9d-a839-4ef1df4a0d6c
+    name: Enable Proxy Settings
+    description: A modification registry to enable proxy settings. This technique was seen in DarkGate malware as
+      part of its installation.
+    source:
+      type: art
+      art_guid: eb0ba433-63e5-4a8c-a9f0-27c4192e1336
+      art_name: Enable Proxy Settings
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings
+        value: ProxyEnable
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyEnable /t REG_DWORD /d 1 /f
+    success_criteria: The command writes ProxyEnable and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Internet Settings values (ProxyEnable) changed by a script, for example a proxy or zone change that
+        lets an attacker intercept or loosen security.
+      false_positives: Proxy auto-configuration and browser management tools.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 37324038-34e8-42e7-9c22-e91100227da5
+    name: Set-Up Proxy Server
+    description: A modification registry to setup proxy server. This technique was seen in DarkGate malware as part
+      of its installation.
+    source:
+      type: art
+      art_guid: d88a3d3b-d016-4939-a745-03638aafd21b
+      art_name: Set-Up Proxy Server
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings
+        value: ProxyServer
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxyServer /t REG_SZ /d "proxy.atomic-test.com:8080" /f
+    success_criteria: The command writes ProxyServer and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Internet Settings values (ProxyServer) changed by a script, for example a proxy or zone change that
+        lets an attacker intercept or loosen security.
+      false_positives: Proxy auto-configuration and browser management tools.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: af8ec655-282a-4ff5-8828-b1d6e081e698
+    name: RDP Authentication Level Override
+    description: A modification registry to override RDP Authentication Level. This technique was seen in DarkGate
+      malware as part of its installation.
+    source:
+      type: art
+      art_guid: 7e7b62e9-5f83-477d-8935-48600f38a3c6
+      art_name: RDP Authentication Level Override
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Terminal Server Client
+        value: AuthenticationLevelOverride
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKCU\Software\Microsoft\Terminal Server Client" /v AuthenticationLevelOverride /t REG_DWORD /d 0 /f
+    success_criteria: The command writes AuthenticationLevelOverride and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Terminal Services or RDP settings (AuthenticationLevelOverride) changed by reg.exe or a script. Check
+        whether RDP use or new sessions follow.
+      false_positives: Administrators enabling remote support; check change records.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: f0926ff2-f7bd-44c0-bfe9-718682f5ad2c
+    name: Enable RDP via Registry (fDenyTSConnections)
+    description: Modify the registry value of fDenyTSConnections to allow incoming RDP connections. This activity
+      has been observed by multiple ransomware groups, including Hive ransomware. [Reference](https://www.rapid7.com/blog/post/2023/01/11/increasing-the-sting-of-hive-ransomware/)
+    source:
+      type: art
+      art_guid: 16bdbe52-371c-4ccf-b708-79fba61f1db4
+      art_name: Enable RDP via Registry (fDenyTSConnections)
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked; drops ART's remove_rdp_access_during_cleanup
+        input, since the runner restores the exact previous value.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server
+        value: fDenyTSConnections
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f
+    success_criteria: The command writes fDenyTSConnections and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: 'RDP security weakened (fDenyTSConnections): attackers do this to enable or simplify RDP access, sometimes
+        for pass-the-hash. Look for inbound RDP logons (4624 type 10) afterwards.'
+      false_positives: Rare; such changes should be planned and documented.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: a4a6bf1f-caec-4ee7-983c-9c2ad66fcef4
+    name: Disable Windows Prefetch Through Registry
+    description: Modify the registry of the machine to disable prefetch. Disabling prefetch will remove one artifact
+      for evidence of application execution. Restart is required post modification
+    source:
+      type: art
+      art_guid: 7979dd41-2045-48b2-a54e-b1bc2415c9da
+      art_name: Disable Windows Prefetch Through Registry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters
+        value: EnablePrefetcher
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters" /v "EnablePrefetcher" /t REG_DWORD /d 0 /f
+    success_criteria: The command writes EnablePrefetcher and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Prefetch disabled (EnablePrefetcher) removes evidence of program execution; treat as anti-forensics.
+      false_positives: Some SSD tuning guides disable prefetch.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 8ce60844-ffe1-4688-9e75-853b79a43d15
+    name: Disable Windows Remote Desktop Protocol
+    description: Modify the registry of the machine to disable remote desktop protocol.
+    source:
+      type: art
+      art_guid: 5f8e36de-37ca-455e-b054-a2584f043c06
+      art_name: Disable Windows Remote Desktop Protocol
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\System\CurrentControlSet\Control\Terminal Server
+        value: fDenyTSConnections
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\System\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 1 /f
+    success_criteria: The command writes fDenyTSConnections and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Terminal Services or RDP settings (fDenyTSConnections) changed by reg.exe or a script. Check whether
+        RDP use or new sessions follow.
+      false_positives: Administrators enabling remote support; check change records.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 382488d2-a9d2-4ab9-87c9-d8381ac5be5f
+    name: Enforce Smart Card Authentication Through Registry
+    description: Enforce Smart Card Authentication Through Registry
+    source:
+      type: art
+      art_guid: 4c4bf587-fe7f-448f-ba8d-1ecec9db88be
+      art_name: Enforce Smart Card Authentication Through Registry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System
+        value: scforceoption
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v scforceoption /t REG_DWORD /d 1 /f
+    success_criteria: The command writes scforceoption and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: 'Smart-card logon enforced (scforceoption): on hosts without smart cards this locks users out, a disruption
+        tactic.'
+      false_positives: Smart-card rollouts set this through Group Policy.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: c5c627de-f0bb-41e9-85ce-39ddcbbffa06
+    name: Requires the BitLocker PIN for Pre-boot authentication
+    description: Requires the BitLocker PIN for Pre-boot authentication
+    source:
+      type: art
+      art_guid: 26fc7375-a551-4336-90d7-3f2817564304
+      art_name: Requires the BitLocker PIN for Pre-boot authentication
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\FVE
+        value: UseAdvancedStartup
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\FVE" /v UseAdvancedStartup /t REG_DWORD /d 1 /f
+    success_criteria: The command writes UseAdvancedStartup and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: BitLocker (FVE) policy values (UseAdvancedStartup) changed outside Group Policy; ransomware such as
+        LockBit and ShrinkLocker abuse BitLocker to encrypt drives.
+      false_positives: BitLocker deployments set these through Group Policy or Intune.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 6603c8bf-9e17-4337-ba41-e5120100431f
+    name: Modify EnableBDEWithNoTPM Registry entry
+    description: Allow BitLocker without a compatible TPM (requires a password)
+    source:
+      type: art
+      art_guid: bacb3e73-8161-43a9-8204-a69fe0e4b482
+      art_name: Modify EnableBDEWithNoTPM Registry entry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\FVE
+        value: EnableBDEWithNoTPM
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\FVE" /v EnableBDEWithNoTPM /t REG_DWORD /d 1 /f
+    success_criteria: The command writes EnableBDEWithNoTPM and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: BitLocker (FVE) policy values (EnableBDEWithNoTPM) changed outside Group Policy; ransomware such as
+        LockBit and ShrinkLocker abuse BitLocker to encrypt drives.
+      false_positives: BitLocker deployments set these through Group Policy or Intune.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: f649e474-7c2d-48cb-9da6-00c0e52df27c
+    name: Modify UseTPM Registry entry
+    description: Use Trusted Platform Module (TPM) for Bitlocker tool
+    source:
+      type: art
+      art_guid: 7c8c7bd8-0a5c-4514-a6a3-0814c5a98cf0
+      art_name: Modify UseTPM Registry entry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\FVE
+        value: UseTPM
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\FVE" /v UseTPM /t REG_DWORD /d 2 /f
+    success_criteria: The command writes UseTPM and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: BitLocker (FVE) policy values (UseTPM) changed outside Group Policy; ransomware such as LockBit and
+        ShrinkLocker abuse BitLocker to encrypt drives.
+      false_positives: BitLocker deployments set these through Group Policy or Intune.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: fdc38b9d-9745-4295-8879-dea2ae7366bd
+    name: Modify UseTPMPIN Registry entry
+    description: Allow startup PIN with TPM for Bitlocker tool
+    source:
+      type: art
+      art_guid: 10b33fb0-c58b-44cd-8599-b6da5ad6384c
+      art_name: Modify UseTPMPIN Registry entry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\FVE
+        value: UseTPMPIN
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\FVE" /v UseTPMPIN /t REG_DWORD /d 2 /f
+    success_criteria: The command writes UseTPMPIN and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: BitLocker (FVE) policy values (UseTPMPIN) changed outside Group Policy; ransomware such as LockBit and
+        ShrinkLocker abuse BitLocker to encrypt drives.
+      false_positives: BitLocker deployments set these through Group Policy or Intune.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 74c55d58-c176-4fbf-8362-0ae2d475193b
+    name: Modify UseTPMKey Registry entry
+    description: Allow startup key with TPM for Bitlocker tool
+    source:
+      type: art
+      art_guid: c8480c83-a932-446e-a919-06a1fd1e512a
+      art_name: Modify UseTPMKey Registry entry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\FVE
+        value: UseTPMKey
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\FVE" /v UseTPMKey /t REG_DWORD /d 2 /f
+    success_criteria: The command writes UseTPMKey and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: BitLocker (FVE) policy values (UseTPMKey) changed outside Group Policy; ransomware such as LockBit and
+        ShrinkLocker abuse BitLocker to encrypt drives.
+      false_positives: BitLocker deployments set these through Group Policy or Intune.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: f8516cfc-4ea5-4ec3-987f-f4fc96f0e908
+    name: Modify UseTPMKeyPIN Registry entry
+    description: Allow startup key and PIN with TPM for Bitlocker tool
+    source:
+      type: art
+      art_guid: 02d8b9f7-1a51-4011-8901-2d55cca667f9
+      art_name: Modify UseTPMKeyPIN Registry entry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\FVE
+        value: UseTPMKeyPIN
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\FVE" /v UseTPMKeyPIN /t REG_DWORD /d 2 /f
+    success_criteria: The command writes UseTPMKeyPIN and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: BitLocker (FVE) policy values (UseTPMKeyPIN) changed outside Group Policy; ransomware such as LockBit
+        and ShrinkLocker abuse BitLocker to encrypt drives.
+      false_positives: BitLocker deployments set these through Group Policy or Intune.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 07eadb77-0527-4dda-8912-0a83c52ffd23
+    name: Modify EnableNonTPM Registry entry
+    description: Allow Bitlocker without TPM for Bitlocker tool
+    source:
+      type: art
+      art_guid: e672a340-a933-447c-954c-d68db38a09b1
+      art_name: Modify EnableNonTPM Registry entry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\FVE
+        value: EnableNonTPM
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\FVE" /v EnableNonTPM /t REG_DWORD /d 1 /f
+    success_criteria: The command writes EnableNonTPM and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: BitLocker (FVE) policy values (EnableNonTPM) changed outside Group Policy; ransomware such as LockBit
+        and ShrinkLocker abuse BitLocker to encrypt drives.
+      false_positives: BitLocker deployments set these through Group Policy or Intune.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 32c45e6a-848b-4dcd-bb93-07b7b4a462a9
+    name: Modify UsePartialEncryptionKey Registry entry
+    description: Allow startup key with TPM for Bitlocker tool
+    source:
+      type: art
+      art_guid: b5169fd5-85c8-4b2c-a9b6-64cc0b9febef
+      art_name: Modify UsePartialEncryptionKey Registry entry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\FVE
+        value: UsePartialEncryptionKey
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\FVE" /v UsePartialEncryptionKey /t REG_DWORD /d 2 /f
+    success_criteria: The command writes UsePartialEncryptionKey and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: BitLocker (FVE) policy values (UsePartialEncryptionKey) changed outside Group Policy; ransomware such
+        as LockBit and ShrinkLocker abuse BitLocker to encrypt drives.
+      false_positives: BitLocker deployments set these through Group Policy or Intune.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 57a79ade-caa0-484e-9170-69a1e59f7670
+    name: Modify UsePIN Registry entry
+    description: Allow startup PIN with TPM for Bitlocker tool
+    source:
+      type: art
+      art_guid: 3ac0b30f-532f-43c6-8f01-fb657aaed7e4
+      art_name: Modify UsePIN Registry entry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\FVE
+        value: UsePIN
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\FVE" /v UsePIN /t REG_DWORD /d 2 /f
+    success_criteria: The command writes UsePIN and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: BitLocker (FVE) policy values (UsePIN) changed outside Group Policy; ransomware such as LockBit and
+        ShrinkLocker abuse BitLocker to encrypt drives.
+      false_positives: BitLocker deployments set these through Group Policy or Intune.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: ed54fa65-03fc-4589-8b92-99c1fcab9aaa
+    name: Abusing Windows TelemetryController Registry Key for Persistence
+    description: The Windows Compatibility Telemetry system makes use of the CompatTelRunner.exe binary to run a variety
+      of telemetry tasks. It relies on the registry for instructions on which commands to run. It will run any arbitrary
+      command without restriction of location or type. Blog :https://www.trustedsec.com/blog/abusing-windows-telemetry-for-persistence
+    source:
+      type: art
+      art_guid: 4469192c-2d2d-4a3a-9758-1f31d937a92b
+      art_name: Abusing Windows TelemetryController Registry Key for Persistence
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      new_key:
+        description: New Registry Key Added
+        type: string
+        default: NewKey
+      new_executable:
+        description: Custom Executable to run
+        type: string
+        default: C:\Windows\System32\notepad.exe
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\TelemetryController\#{new_key}
+        value: Command
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\TelemetryController\#{new_key}" /t REG_SZ /v Command /d #{new_executable} /f
+    success_criteria: The command writes Command and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: A registry location that names a program to launch (Command) now points somewhere else. Check the new
+        target and its signer.
+      false_positives: Rare; these values are normally set only by Windows or the owning application.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: b4e3073d-8c3e-4fa4-ac44-209a6e4b716b
+    name: Modify RDP-Tcp Initial Program Registry Entry
+    description: If the fInheritInitialProgram value is set to 1, the exe indicated in the InitialProgram value is
+      automatically started on RDP connection. Once the test commands are run, notepad will execute automatically
+      on new RDP connection
+    source:
+      type: art
+      art_guid: c691cee2-8d17-4395-b22f-00644c7f1c2d
+      art_name: Modify RDP-Tcp Initial Program Registry Entry
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp
+        value: fInheritInitialProgram
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp
+        value: InitialProgram
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v fInheritInitialProgram /t REG_DWORD /d 1 /f || exit /b 1
+        reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v InitialProgram /t REG_SZ /d "C:\Windows\System32\notepad.exe" /f || exit /b 1
+    success_criteria: The command writes fInheritInitialProgram, InitialProgram and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: A registry location that names a program to launch (fInheritInitialProgram, InitialProgram) now points
+        somewhere else. Check the new target and its signer.
+      false_positives: Rare; these values are normally set only by Windows or the owning application.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: ea1eba9f-3668-4cd5-adf6-1395687e7bbb
+    name: Abusing MyComputer Disk Cleanup Path for Persistence
+    description: Replacing the registry settings with custom executable will end up with the replacement programs
+      being executed at the time OS will decide to kick off the respective activity
+    source:
+      type: art
+      art_guid: f2915249-4485-42e2-96b7-9bf34328d497
+      art_name: Abusing MyComputer Disk Cleanup Path for Persistence
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\cleanuppath
+        value: ''
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\cleanuppath" /t REG_EXPAND_SZ /d "%systemroot%\system32\notepad.exe" /f
+    success_criteria: The command writes (default) and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: A registry location that names a program to launch ((default)) now points somewhere else. Check the
+        new target and its signer.
+      false_positives: Rare; these values are normally set only by Windows or the owning application.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 75dbe825-804a-4073-8b89-cc2498faacdc
+    name: Abusing MyComputer Disk Fragmentation Path for Persistence
+    description: Replacing the registry settings with custom executable will end up with the replacement programs
+      being executed at the time OS will decide to kick off the respective activity
+    source:
+      type: art
+      art_guid: 3235aafe-b49d-451b-a1f1-d979fa65ddaf
+      art_name: Abusing MyComputer Disk Fragmentation Path for Persistence
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\DefragPath
+        value: ''
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\DefragPath" /t REG_EXPAND_SZ /d "%systemroot%\system32\notepad.exe" /f
+    success_criteria: The command writes (default) and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: A registry location that names a program to launch ((default)) now points somewhere else. Check the
+        new target and its signer.
+      false_positives: Rare; these values are normally set only by Windows or the owning application.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 5e96cf10-76e2-4333-b3ab-c47c1832f947
+    name: Abusing MyComputer Disk Backup Path for Persistence
+    description: Replacing the registry settings with custom executable will end up with the replacement programs
+      being executed at the time OS will decide to kick off the respective activity
+    source:
+      type: art
+      art_guid: 599f3b5c-0323-44ed-bb63-4551623bf675
+      art_name: Abusing MyComputer Disk Backup Path for Persistence
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART resets
+        them to assumed default values); success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\BackupPath
+        value: ''
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\BackupPath" /t REG_EXPAND_SZ /d "%systemroot%\system32\notepad.exe" /f
+    success_criteria: The command writes (default) and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: A registry location that names a program to launch ((default)) now points somewhere else. Check the
+        new target and its signer.
+      false_positives: Rare; these values are normally set only by Windows or the owning application.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 8581284f-2b7f-4e99-a2aa-5c6ff5c16ba4
+    name: Adding custom paths for application execution
+    description: As per Microsoft,the entries found under App Paths are used primarily to map an application’s executable
+      file name to that file’s fully qualified path and to pre-pend information to the PATH environment variable on
+      a per-application, per-process basis. The path can be modified to load a custom application of choice. Post
+      the registry changes of this test, when someone tries to manually run msedge.exe via StartMenu/Run window ,
+      notepad will be launched.
+    source:
+      type: art
+      art_guid: 573d15da-c34e-4c59-a7d2-18f20d92dfa3
+      art_name: Adding custom paths for application execution
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); The new path is quoted so paths with spaces
+        work.; success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      app_name:
+        description: path of application to be modified
+        type: string
+        default: msedge.exe
+      new_path:
+        description: New App Path Added
+        type: string
+        default: C:\Windows\System32\notepad.exe
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\#{app_name}
+        value: ''
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\#{app_name}" /t REG_SZ /d "#{new_path}" /f
+    success_criteria: The command writes (default) and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: A registry location that names a program to launch ((default)) now points somewhere else. Check the
+        new target and its signer.
+      false_positives: Rare; these values are normally set only by Windows or the owning application.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 26c992b9-34d5-482d-8a4f-2c99cbc37d43
+    name: Disable UAC remote restrictions via LocalAccountTokenFilterPolicy
+    description: Sets the LocalAccountTokenFilterPolicy registry value to 1 under HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System.
+      This disables UAC remote restrictions (token filtering) so that local administrator accounts receive a full
+      (non-filtered) high-integrity token when authenticating over the network, enabling remote administrative actions
+      such as Pass-the-Hash and remote WMI/SMB admin access.
+    source:
+      type: art
+      art_guid: e8c7c404-b669-4cf9-bafd-fdad89a5bbb1
+      art_name: Disable UAC remote restrictions via LocalAccountTokenFilterPolicy
+      changes: The runner records the registry values first and restores exactly what was there afterwards (ART deletes
+        the values, which also removes any setting the host already had); Replaces ART's backup-file prerequisite
+        with the runner's registry save and restore; success is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System
+        value: LocalAccountTokenFilterPolicy
+    execute:
+      shell: powershell
+      command: |
+        Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" -Name "LocalAccountTokenFilterPolicy" -Type DWord -Value 1 -Force
+        if ($null -eq (Get-ItemProperty -LiteralPath 'Registry::HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'LocalAccountTokenFilterPolicy' -ErrorAction SilentlyContinue)) { Write-Error "LocalAccountTokenFilterPolicy was not written"; exit 1 }
+    success_criteria: The values (LocalAccountTokenFilterPolicy) exist after the command runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Changes to LocalAccountTokenFilterPolicy under Policies\System weaken remote UAC and enable lateral
+        movement with local accounts; seen with BlackByte.
+      false_positives: Some management tools set LocalAccountTokenFilterPolicy; it should be rare and documented.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 410269c8-1b63-4c55-8f49-47527001676b
+    name: Domain added to the Trusted Sites zone
+    description: |
+      Adds a domain (and a subdomain) to the current user's Internet Explorer / Windows Trusted Sites zone for http, https and all protocols, so content from it runs with fewer restrictions. Attackers do this before delivering payloads from that domain.
+    source:
+      type: art
+      art_guid: cf447677-5a4e-4937-a82c-e47d254afd57
+      art_name: Add domain to Trusted sites Zone
+      changes: The runner records the zone values and removes the keys it created afterwards; success checks all three
+        values were written.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      bad_domain:
+        description: Domain added to the Trusted Sites zone.
+        type: string
+        default: bad-domain.com
+    registry:
+      - key: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\Domains\#{bad_domain}\bad-subdomain
+        value: https
+      - key: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\Domains\#{bad_domain}\bad-subdomain
+        value: http
+      - key: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\Domains\#{bad_domain}\bad-subdomain
+        value: '*'
+    execute:
+      shell: powershell
+      command: |
+        $key = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\Domains\#{bad_domain}\"
+        $name = "bad-subdomain"
+        New-Item $key -Name $name -Force | Out-Null
+        New-ItemProperty $key$name -Name https -Value 2 -Type DWORD | Out-Null
+        New-ItemProperty $key$name -Name http  -Value 2 -Type DWORD | Out-Null
+        New-ItemProperty $key$name -Name *     -Value 2 -Type DWORD | Out-Null
+        $p = Get-ItemProperty -LiteralPath "$key$name" -ErrorAction SilentlyContinue
+        if (-not $p -or $p.https -ne 2 -or $p.http -ne 2 -or $p.'*' -ne 2) { Write-Error "the zone values were not written"; exit 1 }
+    success_criteria: The subdomain key exists under the domain with http, https and * all set to zone 2 (Trusted
+      Sites).
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values and removes the keys it created"
+    analyst_notes:
+      triage: New keys under ZoneMap\Domains written by PowerShell or reg.exe rather than Group Policy; check the
+        domain against threat intelligence.
+      false_positives: IT adding intranet or SaaS domains, normally through Group Policy.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 2913bc72-b65d-4170-b203-c14f4dc08950
+    name: PowerShell execution policy set to Bypass for the machine
+    description: |
+      Sets the LocalMachine PowerShell execution policy to Bypass with Set-ExecutionPolicy, so unsigned scripts run without warnings. The policy is stored in the registry. If Group Policy sets an execution policy, it still takes precedence and the cmdlet reports so.
+    source:
+      type: art
+      art_guid: f3a6cceb-06c9-48e5-8df8-8867a6814245
+      art_name: Change Powershell Execution Policy to Bypass
+      changes: Adds -Force so the cmdlet does not wait for a confirmation that never comes in an unattended run; the
+        runner restores the exact previous policy value instead of setting 'Default'; success checks the stored policy.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell
+        value: ExecutionPolicy
+    execute:
+      shell: powershell
+      command: |
+        Set-ExecutionPolicy -ExecutionPolicy Bypass -Scope LocalMachine -Force -ErrorAction SilentlyContinue
+        if ((Get-ExecutionPolicy -Scope LocalMachine) -ne 'Bypass') { Write-Error "the LocalMachine execution policy is not Bypass"; exit 1 }
+    success_criteria: Get-ExecutionPolicy -Scope LocalMachine returns Bypass.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry value"
+    analyst_notes:
+      triage: Writes to the ExecutionPolicy value under ShellIds\Microsoft.PowerShell, or Set-ExecutionPolicy in script
+        block logs, outside software installs.
+      false_positives: Developers and some installers change the execution policy.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 0f3e90bb-0c8c-4745-81e7-722db9d0f089
+    name: Remote Desktop connection history cleared
+    description: |
+      Deletes the current user's Remote Desktop client history (the MRU list under Terminal Server Client\Default and the saved Servers entries), as attackers do to hide lateral movement. The test first backs up the whole Terminal Server Client key and adds one placeholder entry so there is always something to delete; cleanup restores the backup exactly.
+    source:
+      type: art
+      art_guid: 3448824b-3c35-4a9e-a8f5-f887f68bea21
+      art_name: Terminal Server Client Connection History Cleared
+      changes: ART permanently deletes the user's real RDP history and has no cleanup; this version backs the key
+        up with reg export first and restores it with reg import. Instead of ART's prerequisite that fakes history
+        only when none exists, it always adds one placeholder entry so the deletion is visible.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      backup_folder:
+        description: Folder that holds the backup of the Terminal Server Client key.
+        type: path
+        default: '%TEMP%\simtest-tsclient'
+    execute:
+      shell: cmd
+      command: |
+        mkdir "#{backup_folder}" 2>nul
+        reg query "HKCU\Software\Microsoft\Terminal Server Client" >nul 2>&1 && (reg export "HKCU\Software\Microsoft\Terminal Server Client" "#{backup_folder}\tsclient.reg" /y >nul || exit /b 1)
+        reg add "HKCU\Software\Microsoft\Terminal Server Client\Default" /v MR9 /t REG_SZ /d simtest.invalid /f >nul || exit /b 1
+        reg add "HKCU\Software\Microsoft\Terminal Server Client\Servers\simtest.invalid" /v UsernameHint /t REG_SZ /d simtest /f >nul || exit /b 1
+        reg delete "HKEY_CURRENT_USER\Software\Microsoft\Terminal Server Client\Default" /va /f || exit /b 1
+        reg delete "HKEY_CURRENT_USER\Software\Microsoft\Terminal Server Client\Servers" /f || exit /b 1
+    success_criteria: 'Both reg delete commands succeed: the Default MRU values and the Servers key are gone.'
+    cleanup:
+      shell: cmd
+      command: |
+        reg delete "HKCU\Software\Microsoft\Terminal Server Client" /f >nul 2>&1
+        if exist "#{backup_folder}\tsclient.reg" reg import "#{backup_folder}\tsclient.reg" >nul 2>&1
+        rmdir /s /q "#{backup_folder}" 2>nul
+      verify: |
+        if exist "#{backup_folder}" exit /b 1
+        reg query "HKCU\Software\Microsoft\Terminal Server Client\Servers\simtest.invalid" >nul 2>&1 && exit /b 1
+        reg query "HKCU\Software\Microsoft\Terminal Server Client\Default" /v MR9 2>nul | findstr /c:"simtest.invalid" >nul && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: reg delete against Terminal Server Client\Default or \Servers soon after RDP use is classic anti-forensics;
+        check for outbound RDP (mstsc.exe) before it.
+      false_positives: Privacy cleanup tools.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://attack.mitre.org/techniques/T1070/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 19c730b8-5a44-4666-bf79-9267b1dcba62
+    name: Snake malware style binary blob stored in the registry
+    description: |
+      Writes a 4 KB random binary value under HKLM\SOFTWARE\Classes\.wav\OpenWithProgIds, the way Turla's Snake malware hides encrypted configuration and payloads in innocuous-looking registry locations.
+    source:
+      type: art
+      art_guid: 8318ad20-0488-4a64-98f4-72525a012f6b
+      art_name: Snake Malware Registry Blob
+      changes: The value is named SimTestSnake instead of AtomicSnake; the runner records it first and restores the
+        previous state; success checks a 4096-byte value exists.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    threat_actors:
+      - G0010
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Classes\.wav\OpenWithProgIds
+        value: SimTestSnake
+    execute:
+      shell: powershell
+      command: |
+        $typicalPath = "HKLM:\SOFTWARE\Classes\.wav\OpenWithProgIds"; $randomBytes = New-Object Byte[] 0x1000; (New-Object Random).NextBytes($randomBytes); New-ItemProperty -Path $typicalPath -Name "SimTestSnake" -Value $randomBytes -PropertyType Binary -Force | Out-Null
+        $v = (Get-ItemProperty -Path $typicalPath -Name "SimTestSnake" -ErrorAction SilentlyContinue).SimTestSnake
+        if (-not $v -or $v.Length -ne 4096) { Write-Error "the binary value was not written"; exit 1 }
+    success_criteria: A 4096-byte binary value named SimTestSnake exists under .wav\OpenWithProgIds.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry value"
+    analyst_notes:
+      triage: Large binary values (kilobytes) written to file-association keys such as OpenWithProgIds are not normal;
+        hunt for high-entropy registry data.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://attack.mitre.org/software/S0650/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 612cdaf4-9ae7-4de0-88d6-2b0853d45d4d
+    name: RDP shadowing enabled through WMI (firewall rule and Shadow policy)
+    description: |
+      Over a DCOM CIM session to the local host, enables the "Remote Desktop - Shadow (TCP-In)" firewall rule and sets the Terminal Services Shadow policy to 2 (full control without user consent) with StdRegProv, letting an attacker silently watch and control RDP sessions. Cleanup puts the firewall rule back to its previous state and the runner restores the policy value.
+    source:
+      type: art
+      art_guid: ac494fe5-81a4-4897-af42-e774cf005ecb
+      art_name: Setting Shadow key in Registry for RDP Shadowing
+      changes: Runs against the local host only, so the registry can be saved and restored (ART's server_name input
+        is dropped); records the firewall rule's previous state and restores it (ART leaves the rule enabled); success
+        checks the Shadow value.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      state_file:
+        description: File that records the firewall rule's previous state.
+        type: path
+        default: $env:TEMP\simtest-shadow-rule.txt
+    registry:
+      - key: HKLM\Software\Policies\Microsoft\Windows NT\Terminal Services
+        value: Shadow
+    execute:
+      shell: powershell
+      command: |
+        $s = New-CimSession -ComputerName localhost -SessionOption (New-CimSessionOption -Protocol Dcom)
+        $rules = @(Get-CimInstance -Namespace ROOT\StandardCimv2 -ClassName MSFT_NetFirewallRule -Filter 'DisplayName="Remote Desktop - Shadow (TCP-In)"' -CimSession $s)
+        $rules | ForEach-Object { "$($_.InstanceID)|$($_.Enabled)" } | Set-Content -Path "#{state_file}"
+        $rules | Invoke-CimMethod -MethodName Enable | Out-Null
+        Invoke-CimMethod -ClassName StdRegProv -MethodName SetDWORDValue -Arguments @{hDefKey=[uint32]2147483650; sSubKeyName="Software\Policies\Microsoft\Windows NT\Terminal Services"; sValueName="Shadow"; uValue=[uint32]2} -CimSession $s | Out-Null
+        Remove-CimSession $s
+        if ((Get-ItemProperty "HKLM:\Software\Policies\Microsoft\Windows NT\Terminal Services" -Name Shadow -ErrorAction SilentlyContinue).Shadow -ne 2) { Write-Error "the Shadow policy was not set"; exit 1 }
+    success_criteria: The Shadow policy value is 2 and the shadowing firewall rule (where present) is enabled.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "#{state_file}") {
+            foreach ($line in Get-Content "#{state_file}") {
+                $id, $enabled = $line -split '\|'
+                # MSFT_NetFirewallRule.Enabled: 1 = enabled, 2 = disabled
+                if ($enabled -eq '2') { Disable-NetFirewallRule -Name $id -ErrorAction SilentlyContinue }
+            }
+        }
+      verify: |
+        if (Test-Path "#{state_file}") {
+            foreach ($line in Get-Content "#{state_file}") {
+                $id, $enabled = $line -split '\|'
+                $now = (Get-NetFirewallRule -Name $id -ErrorAction SilentlyContinue).Enabled
+                if ($enabled -eq '2' -and "$now" -eq 'True') { exit 1 }
+            }
+            Remove-Item "#{state_file}" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: StdRegProv SetDWORDValue calls over WMI and the Shadow value set to 2, especially together with the
+        shadow firewall rule being enabled; review mstsc /shadow use afterwards.
+      false_positives: Helpdesk environments that use RDP shadowing, normally configured by Group Policy.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 6ccbc09a-a09f-4f56-88be-541de49dd1f2
+    name: Application compatibility (Shim) cache flushed
+    description: |
+      Calls ShimFlushCache in apphelp.dll through rundll32, which clears the Application Compatibility (ShimCache) data that investigators use as evidence of program execution. It cannot be undone, so run only on lab hosts.
+    source:
+      type: art
+      art_guid: ecbd533e-b45d-4239-aeff-b857c6f6d68b
+      art_name: Flush Shimcache
+      changes: Marked destructive because the cleared cache cannot be restored; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: Rundll32.exe apphelp.dll,ShimFlushCache
+    success_criteria: rundll32 runs ShimFlushCache and exits 0.
+    cleanup:
+      shell: cmd
+      command: echo The flushed ShimCache cannot be restored
+    analyst_notes:
+      triage: rundll32.exe with apphelp.dll,ShimFlushCache on its command line is anti-forensics; treat the host as
+        compromised.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://attack.mitre.org/techniques/T1070/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml
+
+  - id: 7a44dd43-d76a-49b3-82ed-63d5b9dd16f6
+    name: Turla Mosquito backdoor path stored in a fake OneDriveUpdate key
+    description: |
+      Emulates Turla's Mosquito backdoor, which hides its persistence details in HKCU\Software\Microsoft\Windows\OneDriveUpdate: an "explorer.exe" value naming a DLL and CLSID, and a default value pointing at a disguised file. New-Item -Force replaces the whole key, so an existing key is backed up first (run with --install-prereqs) and restored by cleanup.
+    source:
+      type: art
+      art_guid: b6a03947-452c-4137-afaa-112b3c924fd6
+      art_name: Turla Mosquito - Store Backdoor Path in OneDriveUpdate Registry Key
+      changes: Backup file renamed to start with simtest; success checks both values; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    threat_actors:
+      - G0010
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |
+          $backupFile = "$env:TEMP\simtest_onedriveupdate_backup.reg"
+          if ((Test-Path $backupFile) -or (-not (Test-Path "HKCU:\Software\Microsoft\Windows\OneDriveUpdate"))) { exit 0 } else { exit 1 }
+        install: |
+          $backupFile = "$env:TEMP\simtest_onedriveupdate_backup.reg"
+          reg export "HKCU\Software\Microsoft\Windows\OneDriveUpdate" "$backupFile" /y | Out-Null
+        shell: powershell
+        description: An existing OneDriveUpdate key is backed up first (use --install-prereqs)
+    execute:
+      shell: powershell
+      command: |
+        $updateKey = "HKCU:\Software\Microsoft\Windows\OneDriveUpdate"
+        New-Item -Path $updateKey -Force | Out-Null
+        Set-ItemProperty -Path $updateKey -Name 'explorer.exe' -Value '%SystemRoot%\system32\EhStorShell.dll;{d9144dcd-e998-4eca-ab6a-dcd83ccba16d};new'
+        Set-Item -Path $updateKey -Value '%APPDATA%\Adobe\Acrobat\9.0\AdobeSysFnt09.pdb'
+        $k = Get-Item -Path $updateKey -ErrorAction SilentlyContinue
+        if (-not $k -or $k.GetValue('') -ne '%APPDATA%\Adobe\Acrobat\9.0\AdobeSysFnt09.pdb' -or -not $k.GetValue('explorer.exe')) { Write-Error "the Mosquito values were not written"; exit 1 }
+    success_criteria: The OneDriveUpdate key holds the explorer.exe value and the disguised default value.
+    cleanup:
+      shell: powershell
+      command: |
+        $backupFile = "$env:TEMP\simtest_onedriveupdate_backup.reg"
+        reg delete "HKCU\Software\Microsoft\Windows\OneDriveUpdate" /f 2>&1 | Out-Null
+        if (Test-Path $backupFile) {
+            reg import "$backupFile" 2>&1 | Out-Null
+            Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
+        }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest_onedriveupdate_backup.reg") { exit 1 }
+        $k = Get-Item -Path "HKCU:\Software\Microsoft\Windows\OneDriveUpdate" -ErrorAction SilentlyContinue
+        if ($k -and $k.GetValue('') -eq '%APPDATA%\Adobe\Acrobat\9.0\AdobeSysFnt09.pdb') { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: A OneDriveUpdate key under HKCU\Software\Microsoft\Windows (OneDrive does not use it) holding DLL or
+        CLSID data.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1112/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1112/T1112.yaml

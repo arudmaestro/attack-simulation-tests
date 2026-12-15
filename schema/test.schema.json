@@ -1,0 +1,480 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.local/simtest/test.schema.json",
+  "title": "SimTest simulation file",
+  "description": "One ATT&CK technique or sub-technique with one or more curated simulation tests. This is the quality bar a test must meet to live in simulations/. Imported drafts in drafts/ are checked against it by 'simtest drafts check'.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "attack_technique",
+    "display_name",
+    "tactics",
+    "description",
+    "tests"
+  ],
+  "properties": {
+    "attack_technique": {
+      "type": "string",
+      "pattern": "^T\\d{4}(\\.\\d{3})?$"
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 3
+    },
+    "tactics": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/tactic"
+      }
+    },
+    "description": {
+      "description": "Overview of the technique in plain language (Markdown). Used at the top of the generated documentation.",
+      "type": "string",
+      "minLength": 50
+    },
+    "defenses": {
+      "description": "Controls that block or limit the technique, one per item. Listed in the generated documentation.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "tests": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/test"
+      }
+    }
+  },
+  "$defs": {
+    "tactic": {
+      "enum": [
+        "reconnaissance",
+        "resource-development",
+        "initial-access",
+        "execution",
+        "persistence",
+        "privilege-escalation",
+        "stealth",
+        "defense-impairment",
+        "defense-evasion",
+        "credential-access",
+        "discovery",
+        "lateral-movement",
+        "collection",
+        "command-and-control",
+        "exfiltration",
+        "impact"
+      ]
+    },
+    "platform": {
+      "enum": [
+        "windows",
+        "linux",
+        "macos",
+        "aws",
+        "azure",
+        "gcp",
+        "entra-id",
+        "m365",
+        "google-workspace",
+        "kubernetes",
+        "containers"
+      ]
+    },
+    "shell": {
+      "enum": [
+        "powershell",
+        "cmd",
+        "bash",
+        "sh",
+        "manual"
+      ]
+    },
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "description",
+        "source",
+        "platforms",
+        "privilege",
+        "safety",
+        "execute",
+        "success_criteria",
+        "cleanup",
+        "analyst_notes"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 5
+        },
+        "description": {
+          "type": "string",
+          "minLength": 20
+        },
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "platforms": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/platform"
+          }
+        },
+        "privilege": {
+          "enum": [
+            "user",
+            "admin"
+          ]
+        },
+        "safety": {
+          "$ref": "#/$defs/safety"
+        },
+        "prevalence": {
+          "description": "How often this technique is seen in the wild. Used to prioritise test runs.",
+          "enum": [
+            "very-common",
+            "common",
+            "uncommon",
+            "rare"
+          ]
+        },
+        "threat_actors": {
+          "description": "ATT&CK group IDs (G####) known to use this procedure.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^G\\d{4}$"
+          }
+        },
+        "input_arguments": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/input_argument"
+          }
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dependency"
+          }
+        },
+        "registry": {
+          "description": "Windows registry values the test changes. The runner records them before the test and restores the exact previous state in cleanup, then verifies it.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "value"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^(HKLM|HKCU|HKU|HKCR)\\\\[^\\\\].*[^\\\\]$"
+              },
+              "value": {
+                "description": "Value name; empty string for the key's default value.",
+                "type": "string"
+              }
+            }
+          }
+        },
+        "execute": {
+          "$ref": "#/$defs/execute"
+        },
+        "sensitive_output": {
+          "description": "The test prints credential material (passwords, hashes, tickets). The runner never stores or prints its output.",
+          "type": "boolean"
+        },
+        "success_criteria": {
+          "description": "What a successful run looks like, in plain language. The execute command must fail when this is not met.",
+          "type": "string",
+          "minLength": 15
+        },
+        "cleanup": {
+          "$ref": "#/$defs/cleanup"
+        },
+        "analyst_notes": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "triage": {
+              "type": "string"
+            },
+            "false_positives": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "triage",
+            "false_positives"
+          ]
+        },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "safety": {
+                "properties": {
+                  "destructive": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "safety": {
+                "properties": {
+                  "prod_safe": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "safety": {
+                "properties": {
+                  "risk": {
+                    "const": "high"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "safety": {
+                "properties": {
+                  "prod_safe": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "safety": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "risk",
+        "prod_safe",
+        "destructive",
+        "av_trigger_likely",
+        "network_activity"
+      ],
+      "properties": {
+        "risk": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ]
+        },
+        "prod_safe": {
+          "type": "boolean"
+        },
+        "destructive": {
+          "type": "boolean"
+        },
+        "av_trigger_likely": {
+          "type": "boolean"
+        },
+        "network_activity": {
+          "enum": [
+            "none",
+            "internal",
+            "internet"
+          ]
+        }
+      }
+    },
+    "input_argument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "description",
+        "type",
+        "default"
+      ],
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "string",
+            "path",
+            "integer",
+            "float",
+            "url"
+          ]
+        },
+        "default": {
+          "type": [
+            "string",
+            "integer",
+            "number"
+          ]
+        }
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "tool"
+          ]
+        },
+        {
+          "required": [
+            "check",
+            "description"
+          ]
+        }
+      ],
+      "properties": {
+        "tool": {
+          "description": "Name of a tool in deps/manifest.yaml. The runner fetches, verifies and stages it.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_.-]*$"
+        },
+        "check": {
+          "description": "Command that exits 0 when the condition is already met.",
+          "type": "string"
+        },
+        "shell": {
+          "$ref": "#/$defs/shell"
+        },
+        "description": {
+          "type": "string"
+        },
+        "install": {
+          "description": "Command that makes a 'check' condition true (e.g. enable a feature). Runs only with --install-prereqs, then the check runs again. Tools must come from deps/manifest.yaml, not be downloaded here.",
+          "type": "string"
+        }
+      }
+    },
+    "execute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shell",
+        "command"
+      ],
+      "properties": {
+        "shell": {
+          "$ref": "#/$defs/shell"
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        }
+      }
+    },
+    "cleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command"
+      ],
+      "properties": {
+        "shell": {
+          "$ref": "#/$defs/shell"
+        },
+        "command": {
+          "type": "string"
+        },
+        "after_restore": {
+          "description": "Runs after the runner puts the saved registry values back (for example to restart a service so the restored values take effect). Only for tests with registry entries.",
+          "type": "string"
+        },
+        "verify": {
+          "description": "Command that exits 0 only when every artifact of the test is gone.",
+          "type": "string"
+        }
+      }
+    },
+    "source": {
+      "description": "Where the test came from. ART-derived tests keep the ART GUID so coverage of every ART test can be proven.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "art",
+            "original"
+          ]
+        },
+        "art_guid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "art_name": {
+          "type": "string"
+        },
+        "changes": {
+          "description": "How this test differs from the ART original.",
+          "type": "string"
+        }
+      },
+      "if": {
+        "properties": {
+          "type": {
+            "const": "art"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "type",
+          "art_guid",
+          "art_name"
+        ]
+      }
+    }
+  }
+}

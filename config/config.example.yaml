@@ -1,0 +1,32 @@
+# Copy to config/config.yaml (git-ignored) and edit.
+# Secrets are read from environment variables named here. Never put them in this file.
+
+runner:
+  results_dir: results
+  max_risk: medium           # low | medium | high. Tests above this are skipped. --max-risk overrides it.
+                             # Set to high on dedicated lab hosts to include tests like Mimikatz by default.
+
+deps:
+  cache_dir: ~/.simtest/cache
+  mirror: ""                 # e.g. /Volumes/secops/simtest-mirror or https://artifacts.corp.local/simtest
+  allow_internet: false      # same as --allow-internet
+
+# Remote hosts the runner can drive. "local" always exists and needs no entry.
+targets:
+  win10-lab:
+    transport: winrm         # needs: pip install "simtest[winrm]"
+    host: win10.lab.local
+    port: 5986
+    ssl: true
+    cert_validation: true
+    username_env: SIMTEST_WINRM_USER
+    password_env: SIMTEST_WINRM_PASS
+    tools_dir: C:\ProgramData\SimTest\tools
+  ubuntu-lab:
+    transport: ssh           # needs: pip install "simtest[ssh]"
+    host: ubuntu.lab.local
+    port: 22
+    username: purple
+    key_file: ~/.ssh/purple_lab
+    sudo: true               # admin tests run through "sudo -n" (needs passwordless sudo for this user)
+    tools_dir: /var/tmp/simtest/tools   # must be writable by the SSH user

@@ -1,0 +1,915 @@
+attack_technique: T1053.005
+display_name: "Scheduled Task/Job: Scheduled Task"
+tactics: [execution, persistence, privilege-escalation]
+description: |
+  Adversaries use the Windows Task Scheduler to run their code at a set time,
+  at logon or at startup. Scheduled tasks give persistence across reboots,
+  and tasks created to run as SYSTEM give privilege escalation. They can be
+  created with schtasks.exe, PowerShell (Register-ScheduledTask), the Task
+  Scheduler COM API, or remotely against another host.
+defenses:
+  - Auditing task creation (event 4698, "Audit Other Object Access Events") and the TaskScheduler operational log.
+  - Restricting who can create tasks that run as SYSTEM or other privileged accounts.
+  - Regularly reviewing tasks whose actions run from user-writable folders.
+tests:
+  - id: aec19d2d-7341-437f-97fd-73f9a1f539f4
+    name: Create a scheduled task with schtasks.exe
+    description: >
+      Creates a one-time scheduled task for the current user that would run
+      a harmless echo command. The task is set far enough ahead that it does
+      not fire before cleanup deletes it.
+    source:
+      type: art
+      art_guid: 42f53695-ad4a-4546-abb6-7d837f644a71
+      art_name: "Scheduled task Local"
+      changes: "The task echoes the run ID instead of opening cmd.exe, and is set for 23:59 so it does not fire during the test; /F avoids a prompt if it exists; success and cleanup are checked."
+    platforms: [windows]
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      task_name:
+        description: Name of the task to create.
+        type: string
+        default: SimTest-Persistence
+    execute:
+      shell: cmd
+      command: |
+        schtasks /Create /TN "#{task_name}" /TR "cmd.exe /c echo SimTest #{run_id}" /SC ONCE /ST 23:59 /F
+        schtasks /Query /TN "#{task_name}" >nul 2>&1 || (echo task was not created 1>&2 & exit /b 1)
+    success_criteria: "schtasks creates the task and it can be queried by name afterwards."
+    cleanup:
+      shell: cmd
+      command: schtasks /Delete /TN "#{task_name}" /F
+      verify: schtasks /Query /TN "#{task_name}" >nul 2>&1 && exit /b 1 || exit /b 0
+    analyst_notes:
+      triage: Review the task action (/TR), who created it, and whether it runs from a user-writable path.
+      false_positives: Software installers and admin scripts. Tune by parent process and task path.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+
+  - id: 427f07e3-9802-4521-98c4-c2ff5238eecf
+    name: Scheduled tasks that run at logon and at startup as SYSTEM
+    description: |
+      Creates two tasks with schtasks.exe: one that runs at user logon, and one that runs at system startup as SYSTEM. Both launch calc.exe as a stand-in payload. Nothing runs during the test; the tasks are removed before any logon or reboot.
+    source:
+      type: art
+      art_guid: fec27f65-db86-4c2d-b66c-61945aee87c2
+      art_name: Scheduled Task Startup Script
+      changes: Task names are inputs; /F avoids an interactive prompt if a task exists; success and cleanup are checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      logon_task:
+        description: Name of the logon task.
+        type: string
+        default: SimTest_OnLogon
+      startup_task:
+        description: Name of the startup task.
+        type: string
+        default: SimTest_OnStartup
+    execute:
+      shell: cmd
+      command: |
+        schtasks /create /tn "#{logon_task}" /sc onlogon /tr "cmd.exe /c calc.exe" /f
+        schtasks /create /tn "#{startup_task}" /sc onstart /ru system /tr "cmd.exe /c calc.exe" /f
+        schtasks /query /tn "#{logon_task}" >nul 2>&1 || (echo logon task was not created 1>&2 & exit /b 1)
+        schtasks /query /tn "#{startup_task}" >nul 2>&1 || (echo startup task was not created 1>&2 & exit /b 1)
+    success_criteria: Both tasks are registered and can be queried by name.
+    cleanup:
+      shell: cmd
+      command: |
+        schtasks /delete /tn "#{logon_task}" /f >nul 2>&1
+        schtasks /delete /tn "#{startup_task}" /f >nul 2>&1
+      verify: |
+        schtasks /query /tn "#{logon_task}" >nul 2>&1 && exit /b 1
+        schtasks /query /tn "#{startup_task}" >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Event 4698 for tasks with ONLOGON or ONSTART triggers, especially those running as SYSTEM. Review the
+        action path.
+      false_positives: Software updaters and agents register logon and startup tasks; baseline by task name and action.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+
+  - id: 61142a2c-5759-46e7-a040-39289ddfdad7
+    name: Scheduled task created on a remote host
+    description: |
+      Creates a daily scheduled task on another Windows host with schtasks /S, as attackers do for lateral movement and remote execution. Set the remote host with --arg target=<host> and put the credentials in the environment variables SIMTEST_REMOTE_USER (DOMAIN\user) and SIMTEST_REMOTE_PASSWORD.
+    source:
+      type: art
+      art_guid: 2e5eac3e-327b-4a88-a0c0-c4057039a8dd
+      art_name: Scheduled task Remote
+      changes: Credentials come from environment variables instead of placeholder inputs, and are also used to authenticate
+        (/U /P) so the test runs unattended; the test is skipped until a target and credentials are set; /F avoids
+        a prompt; success and cleanup are checked on the remote host.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      target:
+        description: Remote host to create the task on. Required.
+        type: string
+        default: ''
+      task_name:
+        description: Name of the remote task.
+        type: string
+        default: SimTest_Remote
+      task_command:
+        description: What the task runs.
+        type: string
+        default: C:\Windows\System32\cmd.exe
+      time:
+        description: Daily start time (24-hour HH:MM).
+        type: string
+        default: '20:10'
+    dependencies:
+      - check: |
+          if "#{target}"=="" exit /b 1
+          if not defined SIMTEST_REMOTE_USER exit /b 1
+          if not defined SIMTEST_REMOTE_PASSWORD exit /b 1
+          exit /b 0
+        shell: cmd
+        description: A target (--arg target=<host>) and SIMTEST_REMOTE_USER / SIMTEST_REMOTE_PASSWORD are set
+    execute:
+      shell: cmd
+      command: |
+        schtasks /Create /S #{target} /U "%SIMTEST_REMOTE_USER%" /P "%SIMTEST_REMOTE_PASSWORD%" /RU "%SIMTEST_REMOTE_USER%" /RP "%SIMTEST_REMOTE_PASSWORD%" /TN "#{task_name}" /TR "#{task_command}" /SC daily /ST #{time} /F
+        schtasks /Query /S #{target} /U "%SIMTEST_REMOTE_USER%" /P "%SIMTEST_REMOTE_PASSWORD%" /TN "#{task_name}" >nul 2>&1 || (echo remote task was not created 1>&2 & exit /b 1)
+    success_criteria: The task is registered on the remote host and can be queried there.
+    cleanup:
+      shell: cmd
+      command: schtasks /Delete /S
+      verify: schtasks /Query /S
+    analyst_notes:
+      triage: On the remote host, event 4698 with a network logon (4624 type 3) from the source host just before it.
+        Check the source user.
+      false_positives: Remote administration tools and deployment scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+
+  - id: 3971a7ad-c4bc-4ff5-9f4f-b26e86ed77f6
+    name: Scheduled task created with PowerShell cmdlets
+    description: |
+      Registers a logon task that runs as the Administrators group at the highest run level, using the ScheduledTasks PowerShell cmdlets instead of schtasks.exe. The task launches calc.exe as a stand-in payload.
+    source:
+      type: art
+      art_guid: af9fd58f-c4ac-4bf2-a9ba-224b71ff25fd
+      art_name: Powershell Cmdlet Scheduled Task
+      changes: Marked as needing admin (a highest-privilege Administrators principal requires it); task name is an
+        input; success and cleanup are checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      task_name:
+        description: Name of the task.
+        type: string
+        default: SimTest_PSCmdlet
+    execute:
+      shell: powershell
+      command: |
+        $action = New-ScheduledTaskAction -Execute "calc.exe"
+        $trigger = New-ScheduledTaskTrigger -AtLogon
+        $principal = New-ScheduledTaskPrincipal -GroupId "BUILTIN\Administrators" -RunLevel Highest
+        $settings = New-ScheduledTaskSettingsSet
+        $task = New-ScheduledTask -Action $action -Principal $principal -Trigger $trigger -Settings $settings
+        Register-ScheduledTask -TaskName "#{task_name}" -InputObject $task | Out-Null
+        if (-not (Get-ScheduledTask -TaskName "#{task_name}" -ErrorAction SilentlyContinue)) { Write-Error "task was not registered"; exit 1 }
+    success_criteria: The task is registered and Get-ScheduledTask finds it.
+    cleanup:
+      shell: powershell
+      command: Unregister-ScheduledTask -TaskName "#{task_name}" -Confirm:$false -ErrorAction SilentlyContinue
+      verify: if (Get-ScheduledTask -TaskName "#{task_name}" -ErrorAction SilentlyContinue) { exit 1 } else { exit
+        0 }
+    analyst_notes:
+      triage: Event 4698 with no schtasks.exe process; script block logging (4104) shows Register-ScheduledTask.
+      false_positives: Configuration management and software installers using PowerShell.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+
+  - id: 90934d0a-61cf-4aef-9e45-09a904085071
+    name: Scheduled task created by an Office macro (Schedule.Service COM)
+    description: |
+      Opens Word (or Excel) through COM, temporarily allows access to the VBA project, adds a macro, and runs it. The macro uses the Schedule.Service COM object to register a task named "Run Notepad" that starts notepad.exe about 10 seconds later, as malicious documents do. Needs Microsoft Office.
+    source:
+      type: art
+      art_guid: ecd3fa21-7792-41a2-8726-2c5c673414d3
+      art_name: Task Scheduler via VBA
+      changes: ART's Invoke-MalDoc.ps1 and macro file are inlined, so nothing is downloaded; VBA access (AccessVBOM)
+        is always turned off again, even on errors; skipped if AccessVBOM is already on, so a user's setting is never
+        removed; success and cleanup are checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      ms_product:
+        description: Office application to use, Word or Excel.
+        type: string
+        default: Word
+    dependencies:
+      - check: |
+          try { $app = New-Object -ComObject "#{ms_product}.Application"; $app.Quit(); exit 0 } catch { exit 1 }
+        shell: powershell
+        description: Microsoft Office (#{ms_product}) is installed
+      - check: |
+          $on = Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | Where-Object {
+              (Get-ItemProperty -Path "$($_.PSPath)\#{ms_product}\Security" -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM -eq 1 }
+          if ($on) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Trust access to the VBA project object model (AccessVBOM) is not already enabled
+    execute:
+      shell: powershell
+      command: |
+        $product = "#{ms_product}"
+        $app = New-Object -ComObject "$product.Application"
+        $key = "HKCU:\Software\Microsoft\Office\$($app.Version)\$product\Security"
+        if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+        Set-ItemProperty -Path $key -Name AccessVBOM -Value 1
+        try {
+            if ($product -eq "Word") { $doc = $app.Documents.Add() } else { $doc = $app.Workbooks.Add() }
+            $module = $doc.VBProject.VBComponents.Add(1)
+            $module.CodeModule.AddFromString(@'
+        Sub Scheduler()
+        Const TASK_ACTION_EXEC = 0
+        Const TASK_CREATE_OR_UPDATE = 6
+        Const TASK_LOGON_INTERACTIVE_TOKEN = 3
+        Const TASK_TRIGGER_TIME = 1
+        Set service = CreateObject("Schedule.Service")
+        Call service.Connect
+        Set rootFolder = service.GetFolder("\")
+        Set taskDefinition = service.NewTask(0)
+        taskDefinition.RegistrationInfo.Description = "Start Notepad without UAC"
+        taskDefinition.RegistrationInfo.Author = "Administrator"
+        taskDefinition.Principal.LogonType = TASK_LOGON_INTERACTIVE_TOKEN
+        taskDefinition.Settings.Enabled = True
+        taskDefinition.Settings.StartWhenAvailable = True
+        taskDefinition.Settings.Hidden = False
+        Set trigger = taskDefinition.Triggers.Create(TASK_TRIGGER_TIME)
+        trigger.StartBoundary = XmlTime(DateAdd("s", 10, Now))
+        trigger.EndBoundary = XmlTime(DateAdd("n", 2, Now))
+        trigger.ExecutionTimeLimit = "PT5M"
+        trigger.ID = "TimeTriggerId"
+        trigger.Enabled = True
+        Set action = taskDefinition.Actions.Create(TASK_ACTION_EXEC)
+        action.Path = "C:\Windows\System32\notepad.exe"
+        Call rootFolder.RegisterTaskDefinition("Run Notepad", taskDefinition, TASK_CREATE_OR_UPDATE, , , TASK_LOGON_INTERACTIVE_TOKEN)
+        End Sub
+        Function XmlTime(t)
+        XmlTime = Year(t) & "-" & Right("0" & Month(t), 2) & "-" & Right("0" & Day(t), 2) & "T" & _
+            Right("0" & Hour(t), 2) & ":" & Right("0" & Minute(t), 2) & ":" & Right("0" & Second(t), 2)
+        End Function
+        '@)
+            $app.Run("Scheduler")
+            $doc.Close(0)
+        } finally {
+            $app.Quit()
+            Remove-ItemProperty -Path $key -Name AccessVBOM -ErrorAction SilentlyContinue
+        }
+        if (-not (Get-ScheduledTask -TaskName "Run Notepad" -ErrorAction SilentlyContinue)) { Write-Error "the macro did not register the task"; exit 1 }
+    success_criteria: The macro runs inside Office and the "Run Notepad" task is registered; AccessVBOM is turned
+      off again afterwards.
+    cleanup:
+      shell: powershell
+      command: |
+        Unregister-ScheduledTask -TaskName "Run Notepad" -Confirm:$false -ErrorAction SilentlyContinue
+        Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | ForEach-Object {
+            Remove-ItemProperty -Path "$($_.PSPath)\#{ms_product}\Security" -Name AccessVBOM -ErrorAction SilentlyContinue }
+      verify: |
+        if (Get-ScheduledTask -TaskName "Run Notepad" -ErrorAction SilentlyContinue) { exit 1 }
+        $on = Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | Where-Object {
+            (Get-ItemProperty -Path "$($_.PSPath)\#{ms_product}\Security" -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM -eq 1 }
+        if ($on) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: An Office process (winword.exe, excel.exe) registering a task (4698) or loading taskschd.dll is high
+        fidelity. Also watch AccessVBOM being set.
+      false_positives: Rare. A few line-of-business macros schedule tasks.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+
+  - id: 6020b9af-a641-4194-b801-2058377f3ed1
+    name: Scheduled task registered from XML through WMI (PS_ScheduledTask)
+    description: |
+      Registers a logon task from task XML by calling the RegisterByXml method of the WMI class PS_ScheduledTask, the same interface the ScheduledTasks cmdlets use internally. No schtasks.exe or Register-ScheduledTask appears. The task runs notepad.exe for members of the Users group.
+    source:
+      type: art
+      art_guid: e16b3b75-dc9e-4cde-a23d-dfa2d0507b3b
+      art_name: WMI Invoke-CimMethod Scheduled Task
+      changes: ART's task XML is embedded instead of downloaded; task name is an input; success and cleanup are checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      task_name:
+        description: Name of the task (set in the XML URI).
+        type: string
+        default: SimTest_WMI
+    execute:
+      shell: powershell
+      command: |
+        $xml = @'
+        <?xml version="1.0" encoding="UTF-16"?>
+        <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+          <RegistrationInfo>
+            <Author>SimTest</Author>
+            <URI>\#{task_name}</URI>
+          </RegistrationInfo>
+          <Triggers>
+            <LogonTrigger>
+              <StartBoundary>2021-04-22T12:29:00</StartBoundary>
+              <Enabled>true</Enabled>
+            </LogonTrigger>
+          </Triggers>
+          <Principals>
+            <Principal id="Author">
+              <GroupId>S-1-5-32-545</GroupId>
+              <RunLevel>LeastPrivilege</RunLevel>
+            </Principal>
+          </Principals>
+          <Settings>
+            <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+            <DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries>
+            <StopIfGoingOnBatteries>true</StopIfGoingOnBatteries>
+            <AllowHardTerminate>true</AllowHardTerminate>
+            <StartWhenAvailable>false</StartWhenAvailable>
+            <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+            <IdleSettings>
+              <StopOnIdleEnd>true</StopOnIdleEnd>
+              <RestartOnIdle>false</RestartOnIdle>
+            </IdleSettings>
+            <AllowStartOnDemand>true</AllowStartOnDemand>
+            <Enabled>true</Enabled>
+            <Hidden>false</Hidden>
+            <RunOnlyIfIdle>false</RunOnlyIfIdle>
+            <WakeToRun>false</WakeToRun>
+            <ExecutionTimeLimit>PT72H</ExecutionTimeLimit>
+            <Priority>7</Priority>
+          </Settings>
+          <Actions Context="Author">
+            <Exec>
+              <Command>notepad.exe</Command>
+            </Exec>
+          </Actions>
+        </Task>
+        '@
+        Invoke-CimMethod -ClassName PS_ScheduledTask -Namespace "Root\Microsoft\Windows\TaskScheduler" -MethodName RegisterByXml -Arguments @{ Force = $true; Xml = $xml } | Out-Null
+        if (-not (Get-ScheduledTask -TaskName "#{task_name}" -ErrorAction SilentlyContinue)) { Write-Error "task was not registered"; exit 1 }
+    success_criteria: RegisterByXml succeeds and Get-ScheduledTask finds the task.
+    cleanup:
+      shell: powershell
+      command: Unregister-ScheduledTask -TaskName "#{task_name}" -Confirm:$false -ErrorAction SilentlyContinue
+      verify: if (Get-ScheduledTask -TaskName "#{task_name}" -ErrorAction SilentlyContinue) { exit 1 } else { exit
+        0 }
+    analyst_notes:
+      triage: Event 4698 created by wmiprvse.exe, or WMI-Activity events calling PS_ScheduledTask, with no schtasks.exe.
+      false_positives: The ScheduledTasks PowerShell module uses this class too; check what started PowerShell.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+
+  - id: 035b40c0-f197-4ece-9b14-90d11096b395
+    name: Scheduled task running a Base64 command stored in the registry
+    description: |
+      Stores a Base64-encoded command (ping 127.0.0.1) in a registry value, then creates a daily task that starts PowerShell to read, decode and run it. Keeping the payload in the registry keeps it off the task's command line, a persistence method seen with Qakbot.
+    source:
+      type: art
+      art_guid: e895677d-4f06-49ab-91b6-ae3742d0a2ba
+      art_name: Scheduled Task Executing Base64 Encoded Commands From Registry
+      changes: Registry key and task name start with SimTest; success checks both the task and the registry value;
+        cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      task_name:
+        description: Name of the task and of the registry key under HKCU\SOFTWARE.
+        type: string
+        default: SimTest-T1053.005
+      time:
+        description: Daily start time (24-hour HH:MM).
+        type: string
+        default: 07:45
+    execute:
+      shell: cmd
+      command: |
+        reg add HKCU\SOFTWARE\#{task_name} /v test /t REG_SZ /d cGluZyAxMjcuMC4wLjE= /f
+        schtasks.exe /Create /F /TN "#{task_name}" /TR "cmd /c start /min \"\" powershell.exe -Command IEX([System.Text.Encoding]::ASCII.GetString([System.Convert]::FromBase64String((Get-ItemProperty -Path HKCU:\\SOFTWARE\\#{task_name}).test)))" /sc daily /st #{time}
+        schtasks /Query /TN "#{task_name}" >nul 2>&1 || (echo task was not created 1>&2 & exit /b 1)
+        reg query HKCU\SOFTWARE\#{task_name} /v test >nul 2>&1 || (echo registry value was not written 1>&2 & exit /b 1)
+    success_criteria: The registry value holds the encoded command and the daily task that decodes it is registered.
+    cleanup:
+      shell: cmd
+      command: |
+        schtasks /delete /tn "#{task_name}" /F >nul 2>&1
+        reg delete HKCU\SOFTWARE\#{task_name} /F >nul 2>&1
+      verify: |
+        schtasks /Query /TN "#{task_name}" >nul 2>&1 && exit /b 1
+        reg query HKCU\SOFTWARE\#{task_name} >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: A task action combining powershell, FromBase64String and Get-ItemProperty is malicious. Decode the registry
+        value.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+      - https://thedfirreport.com/2022/02/07/qbot-likes-to-move-it-move-it/
+
+  - id: 93cce459-5379-47d8-9f35-9a74cde4f5cd
+    name: Hidden scheduled task registered from XML
+    description: |
+      Registers a logon task from XML with the Hidden setting turned on, so it does not appear in Task Scheduler's default view. Seen with TrickBot and in the Industroyer2 attack. The task runs calc.exe as a stand-in payload.
+    source:
+      type: art
+      art_guid: cd925593-fbb4-486d-8def-16cbdf944bf4
+      art_name: Import XML Schedule Task with Hidden Attribute
+      changes: ART's task XML is embedded instead of downloaded, fixing a stray quote in its command path; task name
+        is an input; success checks the task is hidden; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      task_name:
+        description: Name of the task (set in the XML URI).
+        type: string
+        default: SimTest Hidden Task
+    execute:
+      shell: powershell
+      command: |
+        $xml = @'
+        <?xml version="1.0" encoding="UTF-16"?>
+        <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+          <RegistrationInfo>
+            <Version>1.1.1</Version>
+            <Author>SimTest</Author>
+            <Description>SimTest scheduled task with the hidden attribute</Description>
+            <URI>\#{task_name}</URI>
+          </RegistrationInfo>
+          <Triggers>
+            <LogonTrigger>
+              <Enabled>true</Enabled>
+            </LogonTrigger>
+          </Triggers>
+          <Principals>
+            <Principal id="Author">
+              <RunLevel>LeastPrivilege</RunLevel>
+              <LogonType>InteractiveToken</LogonType>
+            </Principal>
+          </Principals>
+          <Settings>
+            <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+            <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+            <StopIfGoingOnBatteries>true</StopIfGoingOnBatteries>
+            <AllowHardTerminate>true</AllowHardTerminate>
+            <StartWhenAvailable>true</StartWhenAvailable>
+            <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+            <IdleSettings>
+              <StopOnIdleEnd>true</StopOnIdleEnd>
+              <RestartOnIdle>false</RestartOnIdle>
+            </IdleSettings>
+            <AllowStartOnDemand>true</AllowStartOnDemand>
+            <Enabled>true</Enabled>
+            <Hidden>true</Hidden>
+            <RunOnlyIfIdle>false</RunOnlyIfIdle>
+            <WakeToRun>false</WakeToRun>
+            <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+            <Priority>6</Priority>
+          </Settings>
+          <Actions Context="Author">
+            <Exec>
+              <Command>C:\Windows\system32\calc.exe</Command>
+            </Exec>
+          </Actions>
+        </Task>
+        '@
+        Invoke-CimMethod -ClassName PS_ScheduledTask -Namespace "Root\Microsoft\Windows\TaskScheduler" -MethodName RegisterByXml -Arguments @{ Force = $true; Xml = $xml } | Out-Null
+        $task = Get-ScheduledTask -TaskName "#{task_name}" -ErrorAction SilentlyContinue
+        if (-not $task) { Write-Error "task was not registered"; exit 1 }
+        if (-not $task.Settings.Hidden) { Write-Error "task is registered but not hidden"; exit 1 }
+    success_criteria: The task is registered and its Hidden setting is true.
+    cleanup:
+      shell: powershell
+      command: Unregister-ScheduledTask -TaskName "#{task_name}" -Confirm:$false -ErrorAction SilentlyContinue
+      verify: if (Get-ScheduledTask -TaskName "#{task_name}" -ErrorAction SilentlyContinue) { exit 1 } else { exit
+        0 }
+    analyst_notes:
+      triage: Event 4698 whose task XML contains <Hidden>true</Hidden>. Hidden tasks are rare in legitimate software.
+      false_positives: A few vendor maintenance tasks are hidden; baseline them.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+
+  - id: 27e641b7-7b89-4d9d-8392-037662d27e44
+    name: Scheduled task whose action is modified after registration
+    description: |
+      Registers a logon task that runs cmd.exe, then changes its action to notepad.exe with Set-ScheduledTask. Attackers modify existing tasks to hide among legitimate ones; detections that only watch task creation miss it.
+    source:
+      type: art
+      art_guid: dda6fc7b-c9a6-4c18-b98d-95ec6542af6d
+      art_name: PowerShell Modify A Scheduled Task
+      changes: Marked as needing admin (a highest-privilege Administrators principal requires it); task name is an
+        input; success checks the action really changed; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      task_name:
+        description: Name of the task.
+        type: string
+        default: SimTest_Modified
+    execute:
+      shell: powershell
+      command: |
+        $action = New-ScheduledTaskAction -Execute "cmd.exe"
+        $trigger = New-ScheduledTaskTrigger -AtLogon
+        $principal = New-ScheduledTaskPrincipal -GroupId "BUILTIN\Administrators" -RunLevel Highest
+        $settings = New-ScheduledTaskSettingsSet
+        $task = New-ScheduledTask -Action $action -Principal $principal -Trigger $trigger -Settings $settings
+        Register-ScheduledTask -TaskName "#{task_name}" -InputObject $task | Out-Null
+        Set-ScheduledTask -TaskName "#{task_name}" -Action (New-ScheduledTaskAction -Execute "Notepad.exe") | Out-Null
+        $now = (Get-ScheduledTask -TaskName "#{task_name}" -ErrorAction SilentlyContinue).Actions[0].Execute
+        if ($now -ne "Notepad.exe") { Write-Error "task action was not changed (now: $now)"; exit 1 }
+    success_criteria: The task exists and its action is now Notepad.exe instead of cmd.exe.
+    cleanup:
+      shell: powershell
+      command: Unregister-ScheduledTask -TaskName "#{task_name}" -Confirm:$false -ErrorAction SilentlyContinue
+      verify: if (Get-ScheduledTask -TaskName "#{task_name}" -ErrorAction SilentlyContinue) { exit 1 } else { exit
+        0 }
+    analyst_notes:
+      triage: Event 4702 (task updated) and TaskScheduler operational event 140. Compare the old and new actions.
+      false_positives: Software updates that rewrite their own tasks.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+
+  - id: f61a2dc6-e5b7-4c20-a656-6bfdfdaa0f05
+    name: Hidden "ghost" scheduled task written to the registry (GhostTask)
+    description: |
+      Uses GhostTask, run as SYSTEM through PsExec, to create a logon task by writing the Task Scheduler cache in the registry (HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache) directly. No event 4698 is logged, and the task becomes active only after the Schedule service restarts or the host reboots. Run only on lab hosts.
+    source:
+      type: art
+      art_guid: 704333ca-cc12-4bcf-9916-101844881f54
+      art_name: Scheduled Task ("Ghost Task") via Registry Key Manipulation
+      changes: GhostTask itself now runs as SYSTEM (ART opens an interactive SYSTEM cmd.exe that blocks, then runs
+        GhostTask as the normal user); the account is taken from %USERDOMAIN%\%USERNAME% (ART's default is a PowerShell
+        expression inside a cmd test); tools come from the hash-pinned manifest; success and cleanup are checked in
+        the registry.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      task_name:
+        description: Name of the ghost task.
+        type: string
+        default: simtest_ghost
+      task_command:
+        description: Command the task runs (after cmd.exe /c).
+        type: string
+        default: notepad.exe
+      target:
+        description: Host to write the task on.
+        type: string
+        default: localhost
+    dependencies:
+      - tool: psexec
+      - tool: ghosttask
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:psexec}" -accepteula -nobanner -s "#{tool:ghosttask}" \\#{target} add #{task_name} "cmd.exe" "/c #{task_command}" "%USERDOMAIN%\%USERNAME%" logon
+        reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\#{task_name}" >nul 2>&1 || (echo ghost task was not written 1>&2 & exit /b 1)
+    success_criteria: GhostTask writes the task into the TaskCache\Tree registry key.
+    cleanup:
+      shell: cmd
+      command: |
+        "#{tool:psexec}" -accepteula -nobanner -s "#{tool:ghosttask}" \\#{target} delete #{task_name} >nul 2>&1
+      verify: reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\#{task_name}" >nul
+        2>&1 && exit /b 1 || exit /b 0
+    analyst_notes:
+      triage: Writes to Schedule\TaskCache by anything other than svchost (Schedule service), especially by SYSTEM
+        processes started via PsExec, with no 4698.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://github.com/netero1010/GhostTask
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+
+  - id: 39df9e7d-2df8-4a13-af94-1a313d4e318a
+    name: Scheduled task with an mscfile hijack (Computer Management)
+    description: |
+      Points the current user's .msc file association at a payload (calc.exe), creates a logon task that opens compmgmt.msc at the highest run level, and opens compmgmt.msc once, which launches the payload instead of the console. Skipped if the user already has their own mscfile association, so cleanup never removes a real setting.
+    source:
+      type: art
+      art_guid: 8fcfa3d5-ea7d-4e1c-bd3e-3c4ed315b7d2
+      art_name: Scheduled Task Persistence via CompMgmt.msc
+      changes: Skipped if HKCU\Software\Classes\mscfile already exists, and cleanup removes the whole key it created;
+        the console is opened without blocking; success and cleanup are checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      task_name:
+        description: Name of the task.
+        type: string
+        default: SimTest_CompMgmt
+      payload:
+        description: Program in System32 that the hijack launches.
+        type: string
+        default: calc.exe
+    dependencies:
+      - check: reg query "HKCU\Software\Classes\mscfile" >nul 2>&1 && exit /b 1 || exit /b 0
+        shell: cmd
+        description: The user has no mscfile association of their own (HKCU\Software\Classes\mscfile)
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKCU\Software\Classes\mscfile\shell\open\command" /ve /t REG_EXPAND_SZ /d "%SystemRoot%\System32\#{payload}" /f
+        schtasks /Create /TN "#{task_name}" /TR "compmgmt.msc" /SC ONLOGON /RL HIGHEST /F
+        schtasks /Query /TN "#{task_name}" >nul 2>&1 || (echo task was not created 1>&2 & exit /b 1)
+        reg query "HKCU\Software\Classes\mscfile\shell\open\command" /ve >nul 2>&1 || (echo hijack was not written 1>&2 & exit /b 1)
+        start "" compmgmt.msc
+    success_criteria: The mscfile hijack is written and the logon task that opens compmgmt.msc is registered.
+    cleanup:
+      shell: cmd
+      command: |
+        reg delete "HKCU\Software\Classes\mscfile" /f >nul 2>&1
+        schtasks /Delete /TN "#{task_name}" /F >nul 2>&1
+      verify: |
+        reg query "HKCU\Software\Classes\mscfile" >nul 2>&1 && exit /b 1
+        schtasks /Query /TN "#{task_name}" >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Writes to HKCU\Software\Classes\mscfile\shell\open\command, and mmc-related .msc launches spawning unexpected
+        children.
+      false_positives: None expected; users almost never override the mscfile association.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://attack.mitre.org/techniques/T1548/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+
+  - id: 34d0e2b2-804b-411a-a924-042778ceca7b
+    name: Scheduled task with an mscfile hijack (Event Viewer)
+    description: |
+      Points the current user's .msc file association at a payload (calc.exe), creates a logon task that opens eventvwr.msc at the highest run level, and runs that task once, which launches the payload instead of Event Viewer. Skipped if the user already has their own mscfile association.
+    source:
+      type: art
+      art_guid: 02124c37-767e-4b76-9383-c9fc366d9d4c
+      art_name: Scheduled Task Persistence via Eventviewer.msc
+      changes: Fixes ART running a hard-coded task name instead of the task_name input; skipped if HKCU\Software\Classes\mscfile
+        already exists, and cleanup removes the whole key it created; success and cleanup are checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      task_name:
+        description: Name of the task.
+        type: string
+        default: SimTest_EventViewer
+      payload:
+        description: Program in System32 that the hijack launches.
+        type: string
+        default: calc.exe
+    dependencies:
+      - check: reg query "HKCU\Software\Classes\mscfile" >nul 2>&1 && exit /b 1 || exit /b 0
+        shell: cmd
+        description: The user has no mscfile association of their own (HKCU\Software\Classes\mscfile)
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKCU\Software\Classes\mscfile\shell\open\command" /ve /t REG_EXPAND_SZ /d "%SystemRoot%\System32\#{payload}" /f
+        schtasks /Create /TN "#{task_name}" /TR "eventvwr.msc" /SC ONLOGON /RL HIGHEST /F
+        schtasks /Query /TN "#{task_name}" >nul 2>&1 || (echo task was not created 1>&2 & exit /b 1)
+        reg query "HKCU\Software\Classes\mscfile\shell\open\command" /ve >nul 2>&1 || (echo hijack was not written 1>&2 & exit /b 1)
+        schtasks /Run /TN "#{task_name}"
+    success_criteria: The mscfile hijack is written and the logon task that opens eventvwr.msc is registered and started.
+    cleanup:
+      shell: cmd
+      command: |
+        reg delete "HKCU\Software\Classes\mscfile" /f >nul 2>&1
+        schtasks /Delete /TN "#{task_name}" /F >nul 2>&1
+      verify: |
+        reg query "HKCU\Software\Classes\mscfile" >nul 2>&1 && exit /b 1
+        schtasks /Query /TN "#{task_name}" >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Writes to HKCU\Software\Classes\mscfile\shell\open\command, and eventvwr.exe spawning anything other
+        than mmc.exe.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://attack.mitre.org/techniques/T1548/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+
+  - id: c9d1ed19-cd71-4efc-b19c-00284243a301
+    name: Turla Topinambour dropper with scheduled task persistence
+    description: |
+      Emulates Turla's Topinambour dropper with C# compiled at run time by Add-Type: it drops a stand-in executable (a copy of hostname.exe) to %LOCALAPPDATA%\VirtualStore\certcheck.exe and creates a task named VerifiedPublisherCertCheck that runs it every 30 minutes.
+    source:
+      type: art
+      art_guid: 1a73e89e-a5de-404d-9784-5c2aa0b38a29
+      art_name: Turla Topinambour Dropper and Scheduled Task Persistence
+      changes: Backup file renamed to start with simtest; success checks the dropped file and the task; cleanup restores
+        any backed-up certcheck.exe and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    threat_actors:
+      - G0010
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      benign_exe:
+        description: Harmless executable copied as the stand-in payload.
+        type: path
+        default: C:\Windows\System32\hostname.exe
+    dependencies:
+      - check: |
+          $drop = "$env:LOCALAPPDATA\VirtualStore\certcheck.exe"
+          if ((Test-Path "$env:TEMP\simtest_certcheck_backup.exe") -or -not (Test-Path $drop)) { exit 0 } else { exit 1 }
+        install: Copy-Item "$env:LOCALAPPDATA\VirtualStore\certcheck.exe" "$env:TEMP\simtest_certcheck_backup.exe"
+          -Force
+        shell: powershell
+        description: Any existing certcheck.exe in VirtualStore is backed up first (use --install-prereqs)
+    execute:
+      shell: powershell
+      command: |
+        Add-Type @'
+        using System;
+        using System.Diagnostics;
+        using System.IO;
+
+        public class TopinambourDropper {
+            public static void unpack_p(string sourceExe) {
+                string dropPath = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "VirtualStore", "certcheck.exe");
+                Directory.CreateDirectory(Path.GetDirectoryName(dropPath));
+                File.Copy(sourceExe, dropPath, true);
+            }
+
+            public static void make_some_noise() {
+                ProcessStartInfo startInfo = new ProcessStartInfo("cmd", "/c schtasks /create /SC MINUTE /MO 30 /TR %%localappdata%%\\VirtualStore\\certcheck.exe /TN VerifiedPublisherCertCheck /F")
+                {
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                };
+                Process.Start(startInfo).WaitForExit();
+            }
+        }
+        '@
+        [TopinambourDropper]::unpack_p("#{benign_exe}")
+        [TopinambourDropper]::make_some_noise()
+        if (-not (Test-Path "$env:LOCALAPPDATA\VirtualStore\certcheck.exe")) { Write-Error "payload was not dropped"; exit 1 }
+        if (-not (Get-ScheduledTask -TaskName "VerifiedPublisherCertCheck" -ErrorAction SilentlyContinue)) { Write-Error "task was not created"; exit 1 }
+    success_criteria: certcheck.exe is dropped in VirtualStore and the VerifiedPublisherCertCheck task is registered.
+    cleanup:
+      shell: powershell
+      command: |
+        schtasks /Delete /TN "VerifiedPublisherCertCheck" /F 2>&1 | Out-Null
+        if (Test-Path "$env:TEMP\simtest_certcheck_backup.exe") {
+            Move-Item "$env:TEMP\simtest_certcheck_backup.exe" "$env:LOCALAPPDATA\VirtualStore\certcheck.exe" -Force
+        } else {
+            Remove-Item "$env:LOCALAPPDATA\VirtualStore\certcheck.exe" -Force -ErrorAction SilentlyContinue
+        }
+      verify: |
+        if (Get-ScheduledTask -TaskName "VerifiedPublisherCertCheck" -ErrorAction SilentlyContinue) { exit 1 }
+        if (Test-Path "$env:TEMP\simtest_certcheck_backup.exe") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: csc.exe spawned by powershell.exe (Add-Type), then an executable written to AppData\Local\VirtualStore
+        and a 30-minute task pointing at it.
+      false_positives: None expected for executables in VirtualStore.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://securelist.com/turla-renews-its-arsenal-with-topinambour/91687/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml
+
+  - id: c7727bdb-e4f0-4fe8-9b0b-25323b004f5d
+    name: Turla KopiLuwak logon task for a JavaScript stager
+    description: |
+      Emulates KopiLuwak's persistence: a logon task named ProactiveScan that runs Chkdsk.js from %APPDATA%\Microsoft with wscript.exe and passes an RC4 key as -scan. Chkdsk.js does not need to exist for the task to be created.
+    source:
+      type: art
+      art_guid: 6731e8a0-5aeb-4180-8a90-4f8852e56de6
+      art_name: Turla KopiLuwak Scheduled Task for JavaScript Stager
+      changes: Success and cleanup are checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    threat_actors:
+      - G0010
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        schtasks /create /TN "ProactiveScan" /TR "wscript.exe \"%APPDATA%\Microsoft\Chkdsk.js\" -scan Kdw6gG7cpOSZsBeH" /SC ONLOGON /F
+        schtasks /Query /TN "ProactiveScan" >nul 2>&1 || (echo task was not created 1>&2 & exit /b 1)
+    success_criteria: The ProactiveScan logon task is registered.
+    cleanup:
+      shell: cmd
+      command: schtasks /Delete /TN "ProactiveScan" /F >nul 2>&1
+      verify: schtasks /Query /TN "ProactiveScan" >nul 2>&1 && exit /b 1 || exit /b 0
+    analyst_notes:
+      triage: A task running wscript.exe or cscript.exe against a .js file in AppData is a strong signal.
+      false_positives: Very rare.
+    references:
+      - https://attack.mitre.org/techniques/T1053/005/
+      - https://securelist.com/turla-renews-its-arsenal-with-topinambour/91687/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.005/T1053.005.yaml

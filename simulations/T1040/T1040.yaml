@@ -1,0 +1,902 @@
+attack_technique: T1040
+display_name: Network Sniffing
+tactics:
+  - credential-access
+  - discovery
+description: |
+  Adversaries capture network traffic to collect credentials sent in clear text, learn about the network and its services, or watch for opportunities. They use common tools (tcpdump, tshark), built-in Windows features (netsh trace, pktmon, NetEventSession) that need no extra driver, or small custom programs that open raw sockets or BPF devices directly.
+defenses:
+  - Encrypting protocols end to end so captures reveal little.
+  - Alerting on capture tools and raw socket use on servers and workstations where they are not expected.
+tests:
+  - id: 38a17c9a-5e6e-4019-9a24-e19d9b13fce6
+    name: Packets captured with tcpdump or tshark (Linux)
+    description: Captures a few packets on a network interface with tcpdump and tshark, whichever are installed.
+    source:
+      type: art
+      art_guid: 7fe741f7-b265-4951-a7c7-320889083b3e
+      art_name: Packet Capture Linux using tshark or tcpdump
+      changes: The interface is found from the default route when not given (ART's defaults, such as ens33 or the
+        misspelled en0A, rarely exist); each capture stops after 20 seconds even on a quiet network (ART waits for
+        five packets and can hang); whichever of tcpdump and tshark is installed is used; success checks the capture
+        started.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      interface:
+        description: Interface to capture on; empty means the default route's interface.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v tcpdump >/dev/null 2>&1 || command -v tshark >/dev/null 2>&1
+        shell: sh
+        description: tcpdump or tshark is installed
+    execute:
+      shell: bash
+      command: |
+        IF="#{interface}"
+        [ -n "$IF" ] || IF=$(ip route show default 2>/dev/null | awk '{print $5; exit}')
+        [ -n "$IF" ] || { echo "no interface given and no default route found" >&2; exit 1; }
+        cap() {
+          "$@" > /tmp/simtest-cap.out 2>&1 &
+          pid=$!
+          ( sleep 20; kill $pid 2>/dev/null ) &
+          wait $pid
+          cat /tmp/simtest-cap.out
+        }
+        ran=0
+        if command -v tcpdump >/dev/null 2>&1; then cap tcpdump -c 5 -nnni "$IF"; ran=1; fi
+        if command -v tshark >/dev/null 2>&1; then cap tshark -c 5 -i "$IF"; ran=1; fi
+        [ $ran -eq 1 ] || exit 1
+        grep -Eq "listening on|Capturing on|packets captured" /tmp/simtest-cap.out || { echo "the capture did not start" >&2; exit 1; }
+      timeout_seconds: 120
+    success_criteria: tcpdump or tshark starts capturing on the interface.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-cap.out"
+      verify: '[ ! -e "/tmp/simtest-cap.out" ]'
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Network and support teams capture traffic for troubleshooting; check who ran it and whether
+        a ticket exists.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: 8935c244-934b-4aa9-9e03-1474980ebf34
+    name: Packets captured with tcpdump or tshark (FreeBSD-style)
+    description: Captures a few packets with tcpdump and tshark on a FreeBSD-style host (ART files this under Linux).
+    source:
+      type: art
+      art_guid: c93f2492-9ebe-44b5-8b45-36574cccfe67
+      art_name: Packet Capture FreeBSD using tshark or tcpdump
+      changes: The interface is found from the default route when not given (ART's defaults, such as ens33 or the
+        misspelled en0A, rarely exist); each capture stops after 20 seconds even on a quiet network (ART waits for
+        five packets and can hang); whichever of tcpdump and tshark is installed is used; success checks the capture
+        started.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      interface:
+        description: Interface to capture on; empty means the default route's interface.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v tcpdump >/dev/null 2>&1 || command -v tshark >/dev/null 2>&1
+        shell: sh
+        description: tcpdump or tshark is installed
+    execute:
+      shell: bash
+      command: |
+        IF="#{interface}"
+        [ -n "$IF" ] || IF=$(ip route show default 2>/dev/null | awk '{print $5; exit}')
+        [ -n "$IF" ] || { echo "no interface given and no default route found" >&2; exit 1; }
+        cap() {
+          "$@" > /tmp/simtest-cap.out 2>&1 &
+          pid=$!
+          ( sleep 20; kill $pid 2>/dev/null ) &
+          wait $pid
+          cat /tmp/simtest-cap.out
+        }
+        ran=0
+        if command -v tcpdump >/dev/null 2>&1; then cap tcpdump -c 5 -nnni "$IF"; ran=1; fi
+        if command -v tshark >/dev/null 2>&1; then cap tshark -c 5 -i "$IF"; ran=1; fi
+        [ $ran -eq 1 ] || exit 1
+        grep -Eq "listening on|Capturing on|packets captured" /tmp/simtest-cap.out || { echo "the capture did not start" >&2; exit 1; }
+      timeout_seconds: 120
+    success_criteria: tcpdump or tshark starts capturing on the interface.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-cap.out"
+      verify: '[ ! -e "/tmp/simtest-cap.out" ]'
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Network and support teams capture traffic for troubleshooting; check who ran it and whether
+        a ticket exists.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: f5fcbc6f-e24d-4c4c-9d59-ce3aa49c83f2
+    name: Packets captured with tcpdump or tshark (macOS)
+    description: Captures a few packets on a network interface with tcpdump and tshark, whichever are installed.
+    source:
+      type: art
+      art_guid: 9d04efee-eff5-4240-b8d2-07792b873608
+      art_name: Packet Capture macOS using tcpdump or tshark
+      changes: The interface is found from the default route when not given (ART's defaults, such as ens33 or the
+        misspelled en0A, rarely exist); each capture stops after 20 seconds even on a quiet network (ART waits for
+        five packets and can hang); whichever of tcpdump and tshark is installed is used; success checks the capture
+        started.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      interface:
+        description: Interface to capture on; empty means the default route's interface.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v tcpdump >/dev/null 2>&1 || command -v tshark >/dev/null 2>&1
+        shell: sh
+        description: tcpdump or tshark is installed
+    execute:
+      shell: bash
+      command: |
+        IF="#{interface}"
+        [ -n "$IF" ] || IF=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
+        [ -n "$IF" ] || { echo "no interface given and no default route found" >&2; exit 1; }
+        cap() {
+          "$@" > /tmp/simtest-cap.out 2>&1 &
+          pid=$!
+          ( sleep 20; kill $pid 2>/dev/null ) &
+          wait $pid
+          cat /tmp/simtest-cap.out
+        }
+        ran=0
+        if command -v tcpdump >/dev/null 2>&1; then cap sudo tcpdump -c 5 -nnni "$IF"; ran=1; fi
+        if command -v tshark >/dev/null 2>&1; then cap sudo tshark -c 5 -i "$IF"; ran=1; fi
+        [ $ran -eq 1 ] || exit 1
+        grep -Eq "listening on|Capturing on|packets captured" /tmp/simtest-cap.out || { echo "the capture did not start" >&2; exit 1; }
+      timeout_seconds: 120
+    success_criteria: tcpdump or tshark starts capturing on the interface.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-cap.out"
+      verify: '[ ! -e "/tmp/simtest-cap.out" ]'
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Network and support teams capture traffic for troubleshooting; check who ran it and whether
+        a ticket exists.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: b42ee270-0e17-494b-814f-c77fe2bc5911
+    name: Packets captured with tshark (Windows)
+    description: Captures a few packets with Wireshark's tshark.
+    source:
+      type: art
+      art_guid: a5b2f6a0-24b4-493e-9590-c699f75723ca
+      art_name: Packet Capture Windows Command Prompt
+      changes: Skipped unless Wireshark and Npcap are installed (ART downloads the latest Wireshark and an old Npcap);
+        the interface is found from the default route when not given; the capture stops after 20 seconds (ART waits
+        for five packets); success checks tshark started capturing.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      interface:
+        description: Interface name; empty means the default route's interface.
+        type: string
+        default: ''
+      tshark_path:
+        description: Path to tshark.exe.
+        type: path
+        default: C:\Program Files\Wireshark\tshark.exe
+    dependencies:
+      - check: if ((Test-Path "#{tshark_path}") -and (Test-Path "$env:SystemRoot\System32\drivers\npcap.sys")) { exit
+          0 } else { exit 1 }
+        shell: powershell
+        description: Wireshark (tshark) and Npcap are installed
+    execute:
+      shell: powershell
+      command: |
+        $if = "#{interface}"
+        if (-not $if) { $if = (Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1).InterfaceAlias }
+        $out = & "#{tshark_path}" -i $if -c 5 -a duration:20 2>&1 | Out-String
+        $out
+        if ($out -notmatch "Capturing on|packets captured") { Write-Error "tshark did not start capturing"; exit 1 }
+      timeout_seconds: 120
+    success_criteria: tshark starts capturing on the interface.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Network and support teams capture traffic for troubleshooting; check who ran it and whether
+        a ticket exists.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: 5a4c103c-25c6-475a-b4eb-3e9020787192
+    name: Packet capture started with netsh trace
+    description: Starts a packet capture with the built-in netsh trace, which needs no third-party driver. The capture
+      keeps running until cleanup stops it.
+    source:
+      type: art
+      art_guid: b5656f67-d67f-4de8-8e62-b5581630f528
+      art_name: Windows Internal Packet Capture
+      changes: The trace file is named simtest; success checks netsh reports a running trace; cleanup stops it, deletes
+        the files and checks no trace is running.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        netsh trace start capture=yes tracefile=%temp%\simtest-trace.etl maxsize=10 || exit /b 1
+        netsh trace show status | findstr /i /c:"Running" >nul || exit /b 1
+      timeout_seconds: 300
+    success_criteria: netsh reports the trace is running.
+    cleanup:
+      shell: cmd
+      command: |
+        netsh trace stop >nul 2>&1
+        ping -n 6 127.0.0.1 >nul
+        del %temp%\simtest-trace.etl >nul 2>&1
+        del %temp%\simtest-trace.cab >nul 2>&1
+      verify: |
+        netsh trace show status | findstr /i /c:"Running" >nul && exit /b 1
+        if exist %temp%\simtest-trace.etl exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Network and support teams capture traffic for troubleshooting; check who ran it and whether
+        a ticket exists.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: 13560da3-9683-4c2e-9917-3a2c899d7a1c
+    name: Packet capture taken with pktmon
+    description: Captures packets for five seconds with the built-in pktmon and writes them to an .etl file.
+    source:
+      type: art
+      art_guid: c67ba807-f48b-446e-b955-e4928cd1bf91
+      art_name: Windows Internal pktmon capture
+      changes: Uses current pktmon syntax (start --capture --file-name), falling back to ART's older --etw -f form
+        on older Windows; success checks the .etl file was written; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        pktmon.exe start --capture --file-name "%TEMP%\simtest-t1040.etl" >nul 2>&1 || pktmon.exe start --etw -f "%TEMP%\simtest-t1040.etl" || exit /b 1
+        ping -n 6 127.0.0.1 >nul
+        pktmon.exe stop
+        if not exist "%TEMP%\simtest-t1040.etl" exit /b 1
+    success_criteria: pktmon writes the .etl capture.
+    cleanup:
+      shell: cmd
+      command: |
+        pktmon.exe stop >nul 2>&1
+        del "%TEMP%\simtest-t1040.etl" >nul 2>&1
+      verify: if exist "%TEMP%\simtest-t1040.etl" (exit /b 1) else (exit /b 0)
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Network and support teams capture traffic for troubleshooting; check who ran it and whether
+        a ticket exists.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: 54b6e9e1-96da-495f-af27-f0ec463966a7
+    name: pktmon packet filter added for SMB
+    description: Adds a pktmon packet filter for port 445 (SMB), preparing a capture of file-sharing traffic.
+    source:
+      type: art
+      art_guid: 855fb8b4-b8ab-4785-ae77-09f5df7bff55
+      art_name: Windows Internal pktmon set filter
+      changes: Skipped if pktmon already has filters, because pktmon can only remove all filters at once and ART's
+        cleanup would delete someone else's; success checks the filter is listed; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((pktmon.exe filter list | Out-String) -match "There are no packet filters") { exit 0 } else { exit
+          1 }
+        shell: powershell
+        description: pktmon has no filters configured yet
+    execute:
+      shell: cmd
+      command: |
+        pktmon.exe filter add -p 445 || exit /b 1
+        pktmon.exe filter list | findstr "445" >nul || exit /b 1
+    success_criteria: pktmon lists the port 445 filter.
+    cleanup:
+      shell: cmd
+      command: pktmon.exe filter remove
+      verify: |
+        pktmon.exe filter list | findstr /c:"445" >nul && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Network and support teams capture traffic for troubleshooting; check who ran it and whether
+        a ticket exists.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: e378ddbf-998d-4f37-851d-ae38ce2dfa2e
+    name: Packets captured through /dev/bpf by a small C program (macOS)
+    description: Captures packets for three seconds by opening a /dev/bpf device directly, the way custom sniffers
+      avoid tcpdump. The program is compiled from ART's C source on the target and removed afterwards.
+    source:
+      type: art
+      art_guid: e6fe5095-545d-4c8b-a0ae-e863914be3aa
+      art_name: Packet Capture macOS using /dev/bpfN with sudo
+      changes: The C source comes from the hash-pinned manifest and is compiled during the test (ART compiles from
+        its own folder in a prerequisite); the interface is found from the default route when not given; the program
+        is stopped after 30 seconds if the network is quiet (the macOS and FreeBSD versions only stop after a packet
+        arrives); success checks the program printed its packet counts; cleanup removes the binary and is verified.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      interface:
+        description: Interface; empty means the default route's interface.
+        type: string
+        default: ''
+    dependencies:
+      - tool: art-pcapdemo-macos
+      - check: command -v cc >/dev/null 2>&1
+        shell: sh
+        description: A C compiler (cc) is installed
+    execute:
+      shell: bash
+      command: |
+        IF="#{interface}"
+        [ -n "$IF" ] || IF=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
+        [ -n "$IF" ] || { echo "no interface given and no default route found" >&2; exit 1; }
+        cc "#{tool:art-pcapdemo-macos}" -o /tmp/simtest-macos-pcapdemo || exit 1
+        sudo /tmp/simtest-macos-pcapdemo -i "$IF" -t 3 > /tmp/simtest-pcapdemo.out 2>&1 &
+        pid=$!
+        ( sleep 30; sudo kill $pid 2>/dev/null ) &
+        wait $pid
+        cat /tmp/simtest-pcapdemo.out
+        grep -qE "Finished|Total|TCP ?:" /tmp/simtest-pcapdemo.out || exit 1
+      timeout_seconds: 120
+    success_criteria: The program opens its capture and reports what it saw.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-macos-pcapdemo" "/tmp/simtest-pcapdemo.out"
+      verify: '[ ! -e "/tmp/simtest-macos-pcapdemo" ] && [ ! -e "/tmp/simtest-pcapdemo.out" ]'
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Developers testing network code.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: da5a45b3-247b-45bd-85ca-89467f63919e
+    name: Filtered packets captured through /dev/bpf by a small C program (macOS)
+    description: Same as the /dev/bpf capture, with a BPF filter applied. The program is compiled from ART's C source
+      on the target and removed afterwards.
+    source:
+      type: art
+      art_guid: e2480aee-23f3-4f34-80ce-de221e27cd19
+      art_name: Filtered Packet Capture macOS using /dev/bpfN with sudo
+      changes: The C source comes from the hash-pinned manifest and is compiled during the test (ART compiles from
+        its own folder in a prerequisite); the interface is found from the default route when not given; the program
+        is stopped after 30 seconds if the network is quiet (the macOS and FreeBSD versions only stop after a packet
+        arrives); success checks the program printed its packet counts; cleanup removes the binary and is verified.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      interface:
+        description: Interface; empty means the default route's interface.
+        type: string
+        default: ''
+    dependencies:
+      - tool: art-pcapdemo-macos
+      - check: command -v cc >/dev/null 2>&1
+        shell: sh
+        description: A C compiler (cc) is installed
+    execute:
+      shell: bash
+      command: |
+        IF="#{interface}"
+        [ -n "$IF" ] || IF=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
+        [ -n "$IF" ] || { echo "no interface given and no default route found" >&2; exit 1; }
+        cc "#{tool:art-pcapdemo-macos}" -o /tmp/simtest-macos-pcapdemo || exit 1
+        sudo /tmp/simtest-macos-pcapdemo -f -i "$IF" -t 3 > /tmp/simtest-pcapdemo.out 2>&1 &
+        pid=$!
+        ( sleep 30; sudo kill $pid 2>/dev/null ) &
+        wait $pid
+        cat /tmp/simtest-pcapdemo.out
+        grep -qE "Finished|Total|TCP ?:" /tmp/simtest-pcapdemo.out || exit 1
+      timeout_seconds: 120
+    success_criteria: The program opens its capture and reports what it saw.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-macos-pcapdemo" "/tmp/simtest-pcapdemo.out"
+      verify: '[ ! -e "/tmp/simtest-macos-pcapdemo" ] && [ ! -e "/tmp/simtest-pcapdemo.out" ]'
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Developers testing network code.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: b27c3b52-4e3b-4a20-95e1-8658efa7a5ab
+    name: Packets captured through /dev/bpf by a small C program (FreeBSD-style)
+    description: Captures packets for three seconds by opening a /dev/bpf device directly (FreeBSD-style; ART lists
+      it under Linux, where it is skipped unless /dev/bpf exists). The program is compiled from ART's C source on
+      the target and removed afterwards.
+    source:
+      type: art
+      art_guid: e2028771-1bfb-48f5-b5e6-e50ee0942a14
+      art_name: Packet Capture FreeBSD using /dev/bpfN with sudo
+      changes: The C source comes from the hash-pinned manifest and is compiled during the test (ART compiles from
+        its own folder in a prerequisite); the interface is found from the default route when not given; the program
+        is stopped after 30 seconds if the network is quiet (the macOS and FreeBSD versions only stop after a packet
+        arrives); success checks the program printed its packet counts; cleanup removes the binary and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      interface:
+        description: Interface; empty means the default route's interface.
+        type: string
+        default: ''
+    dependencies:
+      - tool: art-pcapdemo-freebsd
+      - check: command -v cc >/dev/null 2>&1
+        shell: sh
+        description: A C compiler (cc) is installed
+      - check: '[ -e /dev/bpf ] || [ -e /dev/bpf0 ]'
+        shell: sh
+        description: BPF devices exist (FreeBSD or macOS)
+    execute:
+      shell: bash
+      command: |
+        IF="#{interface}"
+        [ -n "$IF" ] || IF=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
+        [ -n "$IF" ] || exit 1
+        cc "#{tool:art-pcapdemo-freebsd}" -o /tmp/simtest-freebsd-pcapdemo || exit 1
+        sudo /tmp/simtest-freebsd-pcapdemo -i "$IF" -t 3 > /tmp/simtest-pcapdemo.out 2>&1 &
+        pid=$!
+        ( sleep 30; sudo kill $pid 2>/dev/null ) &
+        wait $pid
+        cat /tmp/simtest-pcapdemo.out
+        grep -qE "Finished|Total|TCP ?:" /tmp/simtest-pcapdemo.out || exit 1
+      timeout_seconds: 120
+    success_criteria: The program opens its capture and reports what it saw.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-freebsd-pcapdemo" "/tmp/simtest-pcapdemo.out"
+      verify: '[ ! -e "/tmp/simtest-freebsd-pcapdemo" ] && [ ! -e "/tmp/simtest-pcapdemo.out" ]'
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Developers testing network code.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: a0afb2e7-9254-4788-a35d-dfd1999956e2
+    name: Filtered packets captured through /dev/bpf by a small C program (FreeBSD-style)
+    description: Captures packets for three seconds by opening a /dev/bpf device directly (FreeBSD-style; ART lists
+      it under Linux, where it is skipped unless /dev/bpf exists). The program is compiled from ART's C source on
+      the target and removed afterwards.
+    source:
+      type: art
+      art_guid: a3a0d4c9-c068-4563-a08d-583bd05b884c
+      art_name: Filtered Packet Capture FreeBSD using /dev/bpfN with sudo
+      changes: The C source comes from the hash-pinned manifest and is compiled during the test (ART compiles from
+        its own folder in a prerequisite); the interface is found from the default route when not given; the program
+        is stopped after 30 seconds if the network is quiet (the macOS and FreeBSD versions only stop after a packet
+        arrives); success checks the program printed its packet counts; cleanup removes the binary and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      interface:
+        description: Interface; empty means the default route's interface.
+        type: string
+        default: ''
+    dependencies:
+      - tool: art-pcapdemo-freebsd
+      - check: command -v cc >/dev/null 2>&1
+        shell: sh
+        description: A C compiler (cc) is installed
+      - check: '[ -e /dev/bpf ] || [ -e /dev/bpf0 ]'
+        shell: sh
+        description: BPF devices exist (FreeBSD or macOS)
+    execute:
+      shell: bash
+      command: |
+        IF="#{interface}"
+        [ -n "$IF" ] || IF=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
+        [ -n "$IF" ] || exit 1
+        cc "#{tool:art-pcapdemo-freebsd}" -o /tmp/simtest-freebsd-pcapdemo || exit 1
+        sudo /tmp/simtest-freebsd-pcapdemo -f -i "$IF" -t 3 > /tmp/simtest-pcapdemo.out 2>&1 &
+        pid=$!
+        ( sleep 30; sudo kill $pid 2>/dev/null ) &
+        wait $pid
+        cat /tmp/simtest-pcapdemo.out
+        grep -qE "Finished|Total|TCP ?:" /tmp/simtest-pcapdemo.out || exit 1
+      timeout_seconds: 120
+    success_criteria: The program opens its capture and reports what it saw.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-freebsd-pcapdemo" "/tmp/simtest-pcapdemo.out"
+      verify: '[ ! -e "/tmp/simtest-freebsd-pcapdemo" ] && [ ! -e "/tmp/simtest-pcapdemo.out" ]'
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Developers testing network code.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: 18cefa74-deeb-4df9-842b-2ac871ff2bbc
+    name: Packets captured with an AF_PACKET raw socket (Linux)
+    description: Captures packets for three seconds with an AF_PACKET, SOCK_RAW socket, which sees every frame on
+      the host. The program is compiled from ART's C source on the target and removed afterwards.
+    source:
+      type: art
+      art_guid: 10c710c9-9104-4d5f-8829-5b65391e2a29
+      art_name: Packet Capture Linux socket AF_PACKET,SOCK_RAW with sudo
+      changes: The C source comes from the hash-pinned manifest and is compiled during the test (ART compiles from
+        its own folder in a prerequisite); the program is stopped after 30 seconds if the network is quiet (the macOS
+        and FreeBSD versions only stop after a packet arrives); success checks the program printed its packet counts;
+        cleanup removes the binary and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-pcapdemo-linux
+      - check: command -v cc >/dev/null 2>&1
+        shell: sh
+        description: A C compiler (cc) is installed
+    execute:
+      shell: bash
+      command: |
+        cc "#{tool:art-pcapdemo-linux}" -o /tmp/simtest-linux-pcapdemo || exit 1
+        sudo /tmp/simtest-linux-pcapdemo -a -t 3 > /tmp/simtest-pcapdemo.out 2>&1 &
+        pid=$!
+        ( sleep 30; sudo kill $pid 2>/dev/null ) &
+        wait $pid
+        cat /tmp/simtest-pcapdemo.out
+        grep -qE "Finished|Total|TCP ?:" /tmp/simtest-pcapdemo.out || exit 1
+      timeout_seconds: 120
+    success_criteria: The program opens its capture and reports what it saw.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-linux-pcapdemo" "/tmp/simtest-pcapdemo.out"
+      verify: '[ ! -e "/tmp/simtest-linux-pcapdemo" ] && [ ! -e "/tmp/simtest-pcapdemo.out" ]'
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Developers testing network code.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: ef2ccc32-dd26-4fb7-8807-b77fa269191c
+    name: TCP packets captured with an AF_INET raw socket (Linux)
+    description: Captures TCP packets for three seconds with an AF_INET, SOCK_RAW socket. The program is compiled
+      from ART's C source on the target and removed afterwards.
+    source:
+      type: art
+      art_guid: 7a0895f0-84c1-4adf-8491-a21510b1d4c1
+      art_name: Packet Capture Linux socket AF_INET,SOCK_RAW,TCP with sudo
+      changes: The C source comes from the hash-pinned manifest and is compiled during the test (ART compiles from
+        its own folder in a prerequisite); the program is stopped after 30 seconds if the network is quiet (the macOS
+        and FreeBSD versions only stop after a packet arrives); success checks the program printed its packet counts;
+        cleanup removes the binary and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-pcapdemo-linux
+      - check: command -v cc >/dev/null 2>&1
+        shell: sh
+        description: A C compiler (cc) is installed
+    execute:
+      shell: bash
+      command: |
+        cc "#{tool:art-pcapdemo-linux}" -o /tmp/simtest-linux-pcapdemo || exit 1
+        sudo /tmp/simtest-linux-pcapdemo -4 -p 6 -t 3 > /tmp/simtest-pcapdemo.out 2>&1 &
+        pid=$!
+        ( sleep 30; sudo kill $pid 2>/dev/null ) &
+        wait $pid
+        cat /tmp/simtest-pcapdemo.out
+        grep -qE "Finished|Total|TCP ?:" /tmp/simtest-pcapdemo.out || exit 1
+      timeout_seconds: 120
+    success_criteria: The program opens its capture and reports what it saw.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-linux-pcapdemo" "/tmp/simtest-pcapdemo.out"
+      verify: '[ ! -e "/tmp/simtest-linux-pcapdemo" ] && [ ! -e "/tmp/simtest-pcapdemo.out" ]'
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Developers testing network code.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: ca37673a-9621-48aa-8182-fc1065ea08bc
+    name: UDP packets captured with an AF_INET SOCK_PACKET socket (Linux)
+    description: Captures UDP packets for three seconds with the legacy SOCK_PACKET socket type. The program is compiled
+      from ART's C source on the target and removed afterwards.
+    source:
+      type: art
+      art_guid: 515575ab-d213-42b1-aa64-ef6a2dd4641b
+      art_name: Packet Capture Linux socket AF_INET,SOCK_PACKET,UDP with sudo
+      changes: The C source comes from the hash-pinned manifest and is compiled during the test (ART compiles from
+        its own folder in a prerequisite); the program is stopped after 30 seconds if the network is quiet (the macOS
+        and FreeBSD versions only stop after a packet arrives); success checks the program printed its packet counts;
+        cleanup removes the binary and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-pcapdemo-linux
+      - check: command -v cc >/dev/null 2>&1
+        shell: sh
+        description: A C compiler (cc) is installed
+    execute:
+      shell: bash
+      command: |
+        cc "#{tool:art-pcapdemo-linux}" -o /tmp/simtest-linux-pcapdemo || exit 1
+        sudo /tmp/simtest-linux-pcapdemo -4 -P -p 17 -t 3 > /tmp/simtest-pcapdemo.out 2>&1 &
+        pid=$!
+        ( sleep 30; sudo kill $pid 2>/dev/null ) &
+        wait $pid
+        cat /tmp/simtest-pcapdemo.out
+        grep -qE "Finished|Total|TCP ?:" /tmp/simtest-pcapdemo.out || exit 1
+      timeout_seconds: 120
+    success_criteria: The program opens its capture and reports what it saw.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-linux-pcapdemo" "/tmp/simtest-pcapdemo.out"
+      verify: '[ ! -e "/tmp/simtest-linux-pcapdemo" ] && [ ! -e "/tmp/simtest-pcapdemo.out" ]'
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Developers testing network code.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: 76ba6b96-a00b-4810-ad7a-c533159e46c7
+    name: UDP packets captured with a filtered AF_PACKET raw socket (Linux)
+    description: Captures UDP packets for three seconds with an AF_PACKET socket and a BPF filter. The program is
+      compiled from ART's C source on the target and removed afterwards.
+    source:
+      type: art
+      art_guid: b1cbdf8b-6078-48f5-a890-11ea19d7f8e9
+      art_name: Packet Capture Linux socket AF_PACKET,SOCK_RAW with BPF filter for UDP with sudo
+      changes: The C source comes from the hash-pinned manifest and is compiled during the test (ART compiles from
+        its own folder in a prerequisite); the program is stopped after 30 seconds if the network is quiet (the macOS
+        and FreeBSD versions only stop after a packet arrives); success checks the program printed its packet counts;
+        cleanup removes the binary and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-pcapdemo-linux
+      - check: command -v cc >/dev/null 2>&1
+        shell: sh
+        description: A C compiler (cc) is installed
+    execute:
+      shell: bash
+      command: |
+        cc "#{tool:art-pcapdemo-linux}" -o /tmp/simtest-linux-pcapdemo || exit 1
+        sudo /tmp/simtest-linux-pcapdemo -a -f -t 3 > /tmp/simtest-pcapdemo.out 2>&1 &
+        pid=$!
+        ( sleep 30; sudo kill $pid 2>/dev/null ) &
+        wait $pid
+        cat /tmp/simtest-pcapdemo.out
+        grep -qE "Finished|Total|TCP ?:" /tmp/simtest-pcapdemo.out || exit 1
+      timeout_seconds: 120
+    success_criteria: The program opens its capture and reports what it saw.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-linux-pcapdemo" "/tmp/simtest-pcapdemo.out"
+      verify: '[ ! -e "/tmp/simtest-linux-pcapdemo" ] && [ ! -e "/tmp/simtest-pcapdemo.out" ]'
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files.'
+      false_positives: Developers testing network code.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml
+
+  - id: 30be98f0-dd41-4c0a-97e7-f32ff70d6d58
+    name: Packets captured with a NetEventSession
+    description: Creates a network event session with a packet capture provider using the NetEventPacketCapture cmdlets,
+      starts it, generates a little traffic, then stops and removes it.
+    source:
+      type: art
+      art_guid: 9c15a7de-de14-46c3-bc2a-6d94130986ae
+      art_name: PowerShell Network Sniffing
+      changes: The session is named SimTestCapture and its file simtest-sniff.etl; a short pause and a DNS lookup
+        between start and stop give the capture something to record (ART stops immediately); success checks the .etl
+        file; cleanup removes the session if left and the file, and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        New-NetEventSession -Name SimTestCapture -LocalFilePath "$env:TEMP\simtest-sniff.etl" | Out-Null
+        Add-NetEventPacketCaptureProvider -SessionName SimTestCapture -TruncationLength 100 | Out-Null
+        Start-NetEventSession -Name SimTestCapture
+        Resolve-DnsName example.com -ErrorAction SilentlyContinue | Out-Null
+        Start-Sleep -Seconds 3
+        Stop-NetEventSession -Name SimTestCapture
+        Remove-NetEventSession -Name SimTestCapture
+        if (-not (Test-Path "$env:TEMP\simtest-sniff.etl")) { Write-Error "no capture file was written"; exit 1 }
+    success_criteria: The session captures to simtest-sniff.etl.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Get-NetEventSession -Name SimTestCapture -ErrorAction SilentlyContinue) { Stop-NetEventSession -Name SimTestCapture -ErrorAction SilentlyContinue; Remove-NetEventSession -Name SimTestCapture }
+        Remove-Item "$env:TEMP\simtest-sniff.etl" -Force -ErrorAction SilentlyContinue
+      verify: if ((Get-NetEventSession -Name SimTestCapture -ErrorAction SilentlyContinue) -or (Test-Path "$env:TEMP\simtest-sniff.etl"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Packet capture tools and raw sockets: tcpdump, tshark, netsh trace, pktmon, NetEventSession (process
+        telemetry), interfaces entering promiscuous mode (kernel log ''entered promiscuous mode''), AF_PACKET or raw
+        socket creation by unusual processes, and new .etl or .pcap files. PowerShell 4104 with New-NetEventSession.'
+      false_positives: Network and support teams capture traffic for troubleshooting; check who ran it and whether
+        a ticket exists.
+    references:
+      - https://attack.mitre.org/techniques/T1040/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1040/T1040.yaml

@@ -1,0 +1,511 @@
+attack_technique: T1136.001
+display_name: "Create Account: Local Account"
+tactics: [persistence]
+description: |
+  Adversaries create local accounts to keep access to a system after their
+  initial foothold is removed. A local account needs no domain access, survives
+  password resets of existing users, and is easy to miss among service
+  accounts. On Linux it is usually done with useradd or adduser, on Windows
+  with net user or New-LocalUser, and on macOS with dscl or sysadminctl.
+defenses:
+  - Auditing account creation (auditd ADD_USER on Linux, event 4720 on Windows).
+  - Regular reviews of local accounts against an approved baseline.
+  - Limiting who has root or local administrator rights.
+tests:
+  - id: 32e889f3-589f-4523-92dd-7e98a7851db8
+    name: Create a local Linux account with useradd
+    description: >
+      Creates a local system account (-r) with no home directory, no user
+      group (-N), a bash login shell and a comment, then deletes it during
+      cleanup. Attackers add local accounts to keep access after their initial
+      foothold is removed.
+    source:
+      type: art
+      art_guid: 40d8eabd-e394-46f6-8785-b9bfa1d011d2
+      art_name: "Create a user account on a Linux system"
+      changes: "Same useradd flags; username prefixed simtest_ so test accounts are easy to spot; success and cleanup are checked."
+    platforms: [linux]
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      username:
+        description: Account to create.
+        type: string
+        default: simtest_user
+    execute:
+      shell: sh
+      command: |
+        useradd -M -N -r -s /bin/bash -c simtest_account "#{username}"
+        id "#{username}" >/dev/null 2>&1 || { echo "account was not created" >&2; exit 1; }
+    success_criteria: "useradd creates the account and id finds it afterwards."
+    cleanup:
+      shell: sh
+      command: userdel "#{username}" 2>/dev/null || true
+      verify: "! id \"#{username}\" >/dev/null 2>&1"
+    analyst_notes:
+      triage: Check who ran useradd (auid), the account's groups, and any SSH keys added for it.
+      false_positives: Configuration management (Ansible, Puppet) and package installs that create service accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1136/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.001/T1136.001.yaml
+
+  - id: 1b0b96de-63a4-428c-91ec-debd999ea8ca
+    name: Create a local FreeBSD account with pw
+    description: |
+      Creates a local account with FreeBSD's pw utility, with no login shell and no home directory. Skipped on hosts without pw (most Linux distributions).
+    source:
+      type: art
+      art_guid: a39ee1bc-b8c1-4331-8e5f-1859eb408518
+      art_name: Create a user account on a FreeBSD system
+      changes: Skipped cleanly where pw is missing; username prefixed simtest_; success and cleanup are checked.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      username:
+        description: Account to create.
+        type: string
+        default: simtest_pw_user
+    dependencies:
+      - check: command -v pw >/dev/null 2>&1
+        shell: sh
+        description: The FreeBSD pw utility is available
+    execute:
+      shell: sh
+      command: |
+        pw useradd "#{username}" -s /usr/sbin/nologin -d /nonexistent -c simtest_account
+        pw usershow "#{username}" >/dev/null 2>&1 || { echo "account was not created" >&2; exit 1; }
+    success_criteria: pw creates the account and pw usershow finds it afterwards.
+    cleanup:
+      shell: sh
+      command: rmuser -y "#{username}" 2>/dev/null || pw userdel "#{username}" 2>/dev/null || true
+      verify: '! pw usershow "#{username}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: Check who ran pw useradd and whether the account later gained a shell, password or SSH key.
+      false_positives: Package installs and configuration management creating service accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1136/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.001/T1136.001.yaml
+
+  - id: 1d53283e-3fa5-416b-a09d-f5960a9b2df6
+    name: Create a local macOS account with dscl
+    description: |
+      Creates a local account through Directory Service (dscl) with a shell, real name, UID, primary group and home path, as an attacker would to avoid the GUI. The UID must not already be in use; the test is skipped if it is.
+    source:
+      type: art
+      art_guid: 01993ba5-1da3-4e15-a719-b690d4f0f0b2
+      art_name: Create a user account on a MacOS system
+      changes: UID is an input and checked to be free first (ART hard-codes 1010); success and cleanup are checked.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      username:
+        description: Account to create.
+        type: string
+        default: simtest_mac_user
+      realname:
+        description: Real name recorded on the account.
+        type: string
+        default: SimTest Account
+      uid:
+        description: UniqueID for the account. Must not already be used.
+        type: integer
+        default: 1010
+    dependencies:
+      - check: '! dscl . -list /Users UniqueID | awk ''{print $2}'' | grep -qx "#{uid}"'
+        shell: sh
+        description: No existing account uses the chosen UID
+    execute:
+      shell: bash
+      command: |
+        set -e
+        dscl . -create "/Users/#{username}"
+        dscl . -create "/Users/#{username}" UserShell /bin/zsh
+        dscl . -create "/Users/#{username}" RealName "#{realname}"
+        dscl . -create "/Users/#{username}" UniqueID "#{uid}"
+        dscl . -create "/Users/#{username}" PrimaryGroupID 80
+        dscl . -create "/Users/#{username}" NFSHomeDirectory "/Users/#{username}"
+        dscl . -read "/Users/#{username}" UniqueID
+    success_criteria: dscl creates the account record and can read its UniqueID back.
+    cleanup:
+      shell: bash
+      command: dscl . -delete "/Users/#{username}" 2>/dev/null || true
+      verify: '! dscl . -read "/Users/#{username}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: dscl creating users outside an MDM or admin workflow is suspicious. PrimaryGroupID 80 is the admin group.
+      false_positives: MDM enrolment scripts and IT provisioning tools.
+    references:
+      - https://attack.mitre.org/techniques/T1136/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.001/T1136.001.yaml
+
+  - id: eba97104-ffc4-448e-8a2a-191ebeac121e
+    name: Create a local Windows account with net user
+    description: |
+      Creates a local Windows account with net.exe from a command prompt, the most common way attackers add a local account.
+    source:
+      type: art
+      art_guid: 6657864e-0323-4206-9344-ac9cd7265a4f
+      art_name: Create a new user in a command prompt
+      changes: Username prefixed SimTest; success and cleanup are checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      username:
+        description: Account to create (20 characters at most).
+        type: string
+        default: SimTest_CMD
+      password:
+        description: Password for the account. Must meet the host's password policy.
+        type: string
+        default: SimTest_CMD!2026
+    execute:
+      shell: cmd
+      command: |
+        net user /add "#{username}" "#{password}"
+        net user "#{username}" >nul 2>&1 || (echo account was not created 1>&2 & exit /b 1)
+    success_criteria: net user reports the command completed and the account can be queried afterwards.
+    cleanup:
+      shell: cmd
+      command: net user /del "#{username}" >nul 2>&1
+      verify: net user "#{username}" >nul 2>&1 && exit /b 1 || exit /b 0
+    analyst_notes:
+      triage: Event 4720 (account created). Check the creating user and parent of net.exe, and whether the account
+        logs on later.
+      false_positives: Help desk and provisioning scripts on workstations.
+    references:
+      - https://attack.mitre.org/techniques/T1136/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.001/T1136.001.yaml
+
+  - id: 233bf058-27a6-4033-971a-218b83837912
+    name: Create a local Windows account with New-LocalUser
+    description: |
+      Creates a local Windows account with the PowerShell New-LocalUser cmdlet and no password, which avoids net.exe command-line detections.
+    source:
+      type: art
+      art_guid: bc8be0ac-475c-4fbf-9b1d-9fffd77afbde
+      art_name: Create a new user in PowerShell
+      changes: Username prefixed SimTest; success and cleanup are checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      username:
+        description: Account to create (20 characters at most).
+        type: string
+        default: SimTest_PowerShell
+    execute:
+      shell: powershell
+      command: |
+        New-LocalUser -Name "#{username}" -NoPassword | Out-Null
+        if (-not (Get-LocalUser -Name "#{username}" -ErrorAction SilentlyContinue)) { Write-Error "account was not created"; exit 1 }
+    success_criteria: New-LocalUser creates the account and Get-LocalUser finds it afterwards.
+    cleanup:
+      shell: powershell
+      command: Remove-LocalUser -Name "#{username}" -ErrorAction SilentlyContinue
+      verify: if (Get-LocalUser -Name "#{username}" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Event 4720 plus script block logging (4104) showing New-LocalUser. Check who ran PowerShell.
+      false_positives: Provisioning and lab automation scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1136/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.001/T1136.001.yaml
+
+  - id: c39ce949-5f97-4aa1-b7f1-a5403d5988d4
+    name: Create a Linux account in the root group with a password
+    description: |
+      Creates a Linux account whose primary group is root (GID 0), with /root as its home and a known password, as seen in the "Butter" campaign. While it exists the account is a real backdoor, so run only on lab hosts.
+    source:
+      type: art
+      art_guid: a1040a30-d28b-4eda-bd99-bb2861a4616c
+      art_name: Create a new user in Linux with `root` UID and GID.
+      changes: 'Renamed: ART''s command sets the root GID only, not the UID. Uses chpasswd on every distribution,
+        replacing ART''s broken Ubuntu detection; success and cleanup are checked.'
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      username:
+        description: Account to create.
+        type: string
+        default: simtest_butter
+      password:
+        description: Password set on the account.
+        type: string
+        default: SimTest-Butter-2026
+    execute:
+      shell: bash
+      command: |
+        set -e
+        useradd -g 0 -M -d /root -s /bin/bash "#{username}"
+        echo "#{username}:#{password}" | chpasswd
+        [ "$(id -g "#{username}")" = "0" ] || { echo "account is not in the root group" >&2; exit 1; }
+    success_criteria: The account exists, its primary group is GID 0, and its password is set.
+    cleanup:
+      shell: bash
+      command: userdel "#{username}" 2>/dev/null || true
+      verify: '! id "#{username}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: A new account with GID 0 or home /root is a strong backdoor signal. Check auth logs for logons with
+        it.
+      false_positives: Very rare. Legitimate accounts almost never get GID 0.
+    references:
+      - https://attack.mitre.org/techniques/T1136/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.001/T1136.001.yaml
+
+  - id: 94cbaee2-687b-47cc-9fe2-7a8e1e4373d4
+    name: Create a FreeBSD account in the root group with a password
+    description: |
+      Creates a FreeBSD account whose primary group is root (GID 0), with /root as its home, and sets a known password with pw. Skipped on hosts without pw. While it exists the account is a real backdoor, so run only on lab hosts.
+    source:
+      type: art
+      art_guid: d141afeb-d2bc-4934-8dd5-b7dba0f9f67a
+      art_name: Create a new user in FreeBSD with `root` GID.
+      changes: Skipped cleanly where pw is missing; success and cleanup are checked.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      username:
+        description: Account to create.
+        type: string
+        default: simtest_butter_bsd
+      password:
+        description: Password set on the account.
+        type: string
+        default: SimTest-Butter-2026
+    dependencies:
+      - check: command -v pw >/dev/null 2>&1
+        shell: sh
+        description: The FreeBSD pw utility is available
+    execute:
+      shell: sh
+      command: |
+        set -e
+        pw useradd "#{username}" -g 0 -d /root -s /bin/sh
+        echo "#{password}" | pw usermod "#{username}" -h 0
+        [ "$(id -g "#{username}")" = "0" ] || { echo "account is not in the root group" >&2; exit 1; }
+    success_criteria: The account exists, its primary group is GID 0, and its password is set.
+    cleanup:
+      shell: sh
+      command: pw userdel "#{username}" 2>/dev/null || true
+      verify: '! pw usershow "#{username}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: A new account with GID 0 or home /root is a strong backdoor signal. Check auth logs for logons with
+        it.
+      false_positives: Very rare.
+    references:
+      - https://attack.mitre.org/techniques/T1136/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.001/T1136.001.yaml
+
+  - id: 84a5b8fd-adbe-4eee-a9cc-84f618644322
+    name: Create a local Windows administrator with net user
+    description: |
+      Creates a local account with net.exe and adds it to the local Administrators group, giving the attacker a privileged backdoor account. On non-English Windows the group has a different name; set admin_group.
+    source:
+      type: art
+      art_guid: fda74566-a604-4581-a4cc-fbbe21d66559
+      art_name: Create a new Windows admin user
+      changes: Administrators group name is an input for non-English Windows; success checks group membership; cleanup
+        is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      username:
+        description: Account to create (20 characters at most).
+        type: string
+        default: SimTest_Admin
+      password:
+        description: Password for the account. Must meet the host's password policy.
+        type: string
+        default: SimTest_Admin!2026
+      admin_group:
+        description: Name of the local Administrators group on this Windows language.
+        type: string
+        default: Administrators
+    execute:
+      shell: cmd
+      command: |
+        net user /add "#{username}" "#{password}"
+        net localgroup "#{admin_group}" "#{username}" /add
+        net localgroup "#{admin_group}" | findstr /i /r /c:"^#{username} *$" >nul || (echo account is not an administrator 1>&2 & exit /b 1)
+    success_criteria: The account exists and is listed as a member of the local Administrators group.
+    cleanup:
+      shell: cmd
+      command: net user /del "#{username}" >nul 2>&1
+      verify: net user "#{username}" >nul 2>&1 && exit /b 1 || exit /b 0
+    analyst_notes:
+      triage: Events 4720 (created) and 4732 (added to a security-enabled local group) close together are high fidelity.
+      false_positives: Rare on servers. Some provisioning scripts create local admin accounts on new workstations.
+    references:
+      - https://attack.mitre.org/techniques/T1136/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.001/T1136.001.yaml
+
+  - id: e13792e4-cb22-45f3-9fc9-7685019ddcb5
+    name: Create a local Windows administrator through .NET (no net.exe)
+    description: |
+      Creates a local account and adds it to the Administrators group with the .NET System.DirectoryServices.AccountManagement classes from PowerShell, so no net.exe or LocalAccounts cmdlets appear. The group is found by its well-known SID, so this works on any Windows language.
+    source:
+      type: art
+      art_guid: 2170d9b5-bacd-4819-a952-da76dae0815f
+      art_name: Create a new Windows admin user via .NET
+      changes: Reimplemented inline with the same .NET approach instead of downloading and running a third-party script
+        from GitHub; adds cleanup, which ART lacks; success and cleanup are checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      username:
+        description: Account to create (20 characters at most).
+        type: string
+        default: SimTest_DotNet
+      password:
+        description: Password for the account. Must meet the host's password policy.
+        type: string
+        default: SimTest_DotNet!2026
+    execute:
+      shell: powershell
+      command: |
+        Add-Type -AssemblyName System.DirectoryServices.AccountManagement
+        $ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)
+        $user = New-Object System.DirectoryServices.AccountManagement.UserPrincipal($ctx)
+        $user.SamAccountName = "#{username}"
+        $user.SetPassword("#{password}")
+        $user.Enabled = $true
+        $user.Save()
+        $admins = [System.DirectoryServices.AccountManagement.GroupPrincipal]::FindByIdentity($ctx, [System.DirectoryServices.AccountManagement.IdentityType]::Sid, "S-1-5-32-544")
+        $admins.Members.Add($user)
+        $admins.Save()
+        # Get-LocalGroupMember fails on groups holding orphaned SIDs, so ask .NET directly.
+        if (-not $user.IsMemberOf($admins)) { Write-Error "account was not added to Administrators"; exit 1 }
+    success_criteria: The account exists and is a member of the Administrators group (S-1-5-32-544).
+    cleanup:
+      shell: powershell
+      command: Remove-LocalUser -Name "#{username}" -ErrorAction SilentlyContinue
+      verify: if (Get-LocalUser -Name "#{username}" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Events 4720 and 4732 with no net.exe process. Script block logging (4104) shows the AccountManagement
+        calls.
+      false_positives: Rare. Some deployment tools use these .NET classes.
+    references:
+      - https://attack.mitre.org/techniques/T1136/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.001/T1136.001.yaml
+
+  - id: cc3a50ec-2c3c-4bd7-847e-0e0f1a9230a5
+    name: Create a Linux account inside a Kubernetes pod with kubectl
+    description: |
+      Starts a short-lived Alpine pod with kubectl and creates a local account inside it. Runs from the operator machine against the cluster in the current kubectl context.
+    source:
+      type: art
+      art_guid: d9efa6c7-6518-42b2-809a-4f2a8e242b9b
+      art_name: Create a Linux user via kubectl in a Pod
+      changes: Runs without a TTY so it works unattended; checks permission to create pods first; success is checked
+        in the output; cleanup deletes the pod if it was left behind.
+    platforms:
+      - containers
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      pod_name:
+        description: Name of the temporary pod.
+        type: string
+        default: simtest-linux-useradd
+      username:
+        description: Account to create inside the pod.
+        type: string
+        default: simtest_pod_user
+      image_name:
+        description: Container image to run (must provide adduser).
+        type: string
+        default: alpine
+    dependencies:
+      - check: command -v kubectl >/dev/null 2>&1 && kubectl auth can-i create pods >/dev/null 2>&1
+        shell: bash
+        description: kubectl is installed and the current context may create pods
+    execute:
+      shell: bash
+      command: |
+        out=$(kubectl run "#{pod_name}" --image="#{image_name}" --restart=Never --rm -i --quiet -- sh -c 'adduser -D "#{username}" && id "#{username}"' 2>&1)
+        echo "$out"
+        echo "$out" | grep -q "uid=" || { echo "account was not created in the pod" >&2; exit 1; }
+    success_criteria: The pod runs, adduser succeeds, and id prints the new account's uid.
+    cleanup:
+      shell: bash
+      command: kubectl delete pod "#{pod_name}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+      verify: '! kubectl get pod "#{pod_name}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: Kubernetes audit logs show the pod create and exec. Check which identity created it and from where.
+      false_positives: Developers running throwaway pods; account creation inside them is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1136/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.001/T1136.001.yaml

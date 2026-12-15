@@ -1,0 +1,997 @@
+attack_technique: T1018
+display_name: Remote System Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries look for other computers on the network (by name, IP address or role) to choose targets for lateral movement. They use built-in commands (net view, net group, nltest, ping, arp, nslookup), Active Directory queries, local caches (ARP, routing, TCP metrics, SSH known_hosts), and scanners such as SoftPerfect Network Scanner.
+
+  Single commands are common in administration, so look for bursts of discovery from one host or account, and for tools that administrators rarely use.
+defenses:
+  - Network segmentation so one compromised host can only see the systems it needs.
+  - Alerting on internal scanning patterns (many hosts contacted in a short time) and on known scanner tools.
+  - Restricting LDAP and SMB enumeration where possible, and monitoring it with Defender for Identity or similar.
+tests:
+  - id: 1b4370e8-7fa0-4319-8dd2-b9713e2fe599
+    name: Network computers listed with net view
+    description: Lists domains and computers visible through the Computer Browser service with net view /domain and
+      net view. Current Windows versions often have no browse list (System error 6118); the test is skipped there.
+    source:
+      type: art
+      art_guid: 85321a9c-897f-4a60-9f20-29788e50bccd
+      art_name: Remote System Discovery - net
+      changes: Skipped where no browse list is available, instead of failing; each command is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: net view >nul 2>&1
+        shell: cmd
+        description: A network browse list is available (net view works)
+    execute:
+      shell: cmd
+      command: |
+        net view /domain || exit /b 1
+        net view || exit /b 1
+    success_criteria: Both net view commands return a list.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: net view in bursts or from unusual parents; especially net view \\host for many hosts.
+      false_positives: Users browsing the network; old scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 7cd2e544-109e-4c8b-a4fe-75e134464c7b
+    name: Domain computers listed with net group
+    description: Lists every member of the Domain Computers group.
+    source:
+      type: art
+      art_guid: f1bf6c8f-9016-4edf-aff9-80b65f5d711f
+      art_name: Remote System Discovery - net group Domain Computers
+      changes: Skipped on hosts that are not domain-joined; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+    execute:
+      shell: cmd
+      command: |
+        net group "Domain Computers" /domain
+    success_criteria: net returns the Domain Computers members.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: net group "Domain Computers" /domain from a workstation user.
+      false_positives: Admin scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 450e1ee2-5c7b-457c-89a6-1e934711f5b0
+    name: Domain controllers listed with nltest
+    description: Lists the domain controllers of a domain with nltest /dclist.
+    source:
+      type: art
+      art_guid: 52ab5108-3f6f-42fb-8ba3-73bc054f22c8
+      art_name: Remote System Discovery - nltest
+      changes: Skipped on hosts that are not domain-joined; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      target_domain:
+        description: Domain to list controllers for.
+        type: string
+        default: '%userdnsdomain%'
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+    execute:
+      shell: cmd
+      command: |
+        nltest.exe /dclist:#{target_domain}
+    success_criteria: nltest lists the domain controllers.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: nltest.exe /dclist or /domain_trusts from workstations is a common ransomware-precursor signal.
+      false_positives: Admins troubleshooting.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 7fbe5f4d-555c-45e9-a589-408f2b81fd90
+    name: Ping sweep of a subnet (cmd)
+    description: Pings every address in a range with a FOR loop to find live hosts. Set the subnet to your lab range
+      with --arg subnet=10.0.0; the default is ART's 192.168.1.
+    source:
+      type: art
+      art_guid: 6db1f57f-d1d5-4223-8a66-55c9c65a9592
+      art_name: Remote System Discovery - ping sweep
+      changes: The loop variable is written %%i, which a script needs (ART's %i only works typed at a prompt, so ART's
+        command fails when run as a script); checks ping is available.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      start_host:
+        description: First host number.
+        type: string
+        default: '1'
+      stop_host:
+        description: Last host number.
+        type: string
+        default: '254'
+      subnet:
+        description: First three octets of the subnet.
+        type: string
+        default: 192.168.1
+    execute:
+      shell: cmd
+      command: |
+        where ping >nul 2>&1 || exit /b 1
+        for /l %%i in (#{start_host},1,#{stop_host}) do ping -n 1 -w 100 #{subnet}.%%i
+      timeout_seconds: 900
+    success_criteria: ping runs once for every address in the range.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: One host sending ICMP echo to a whole subnet in sequence.
+      false_positives: Monitoring tools and IT discovery scans.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: a2cc3fe2-5e82-4dbe-bd29-9464dba33631
+    name: ARP cache listed on Windows
+    description: Lists the ARP cache with arp -a, showing nearby hosts this machine has talked to.
+    source:
+      type: art
+      art_guid: 2d5a61f5-0447-4be4-944a-1f8530ed6574
+      art_name: Remote System Discovery - arp
+      changes: None; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        arp -a
+    success_criteria: arp prints the ARP cache and exits 0.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Low fidelity alone; look for it with other discovery.
+      false_positives: Very common.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 27788ef9-5d07-46e3-9976-8cab2ef3e20e
+    name: ARP cache listed on Linux and macOS
+    description: Lists the ARP cache with arp -a, filtering incomplete entries.
+    source:
+      type: art
+      art_guid: acb6b1ff-e2ad-4d64-806c-6c35fe73b951
+      art_name: Remote System Discovery - arp nix
+      changes: A host with no resolved entries no longer fails the test (ART's grep returns an error then); arp itself
+        is checked.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v arp >/dev/null 2>&1
+        install: (command -v yum && yum -y install net-tools) || (command -v apt-get && apt-get install -y net-tools)
+        shell: sh
+        description: The arp command (net-tools) is installed
+    execute:
+      shell: sh
+      command: |
+        arp -a >/dev/null || exit 1
+        arp -a | grep -v '^?' || true
+    success_criteria: arp reads the ARP cache.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Low fidelity alone.
+      false_positives: Very common.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 078af5f8-2c2c-4bff-8420-2143b6a38583
+    name: Ping sweep of a subnet (Linux and macOS)
+    description: Pings every address in a range with a shell loop and prints the hosts that answer. Set the subnet
+      to your lab range with --arg subnet=10.0.0. A full /24 can take many minutes.
+    source:
+      type: art
+      art_guid: 96db2632-8417-4dbb-b8bb-a8b92ba391de
+      art_name: Remote System Discovery - sweep
+      changes: Checks ping is available; timeout raised for slow sweeps.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      start_host:
+        description: First host number.
+        type: string
+        default: '1'
+      stop_host:
+        description: Last host number.
+        type: string
+        default: '254'
+      subnet:
+        description: First three octets of the subnet.
+        type: string
+        default: 192.168.1
+    execute:
+      shell: sh
+      command: |
+        command -v ping >/dev/null || exit 1
+        for ip in $(seq #{start_host} #{stop_host}); do ping -c 1 #{subnet}.$ip; [ $? -eq 0 ] && echo "#{subnet}.$ip UP" || : ; done
+      timeout_seconds: 3600
+    success_criteria: ping runs once for every address in the range.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: One host sending ICMP echo to a whole subnet in sequence.
+      false_positives: Monitoring and discovery tools.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 3caf2b65-1f80-4d35-a89a-4ca32bdde9d5
+    name: Reverse DNS sweep of the local subnet
+    description: Works out the host's own /24 subnet and runs nslookup on all 255 addresses to find host names through
+      reverse DNS.
+    source:
+      type: art
+      art_guid: baa01aaa-5e13-45ec-8a0d-e46c93c9760f
+      art_name: Remote System Discovery - nslookup
+      changes: Runs without admin rights, which it does not need; fails if the local address cannot be worked out.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    execute:
+      shell: powershell
+      command: |
+        $localip = ((ipconfig | findstr [0-9].\.)[0]).Split()[-1]
+        $pieces = $localip.split(".")
+        if ($pieces.Count -ne 4) { Write-Error "could not work out the local IPv4 address"; exit 1 }
+        $firstOctet = $pieces[0]
+        $secondOctet = $pieces[1]
+        $thirdOctet = $pieces[2]
+        foreach ($ip in 1..255 | % { "$firstOctet.$secondOctet.$thirdOctet.$_" } ) {cmd.exe /c nslookup $ip}
+      timeout_seconds: 1800
+    success_criteria: nslookup runs for every address in the local /24.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Hundreds of PTR queries from one host in a short time (DNS logs).
+      false_positives: Rare.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 4fa593f6-dc0a-4bda-9fd9-32b1154581f1
+    name: AD-integrated DNS zones dumped with adidnsdump
+    description: Uses adidnsdump to read the DNS zones stored in Active Directory over LDAP, which reveals every host
+      record. Set --arg host_name=<DC> --arg user_name=<DOMAIN\user> and the password in SIMTEST_DOMAIN_PASSWORD.
+      Needs Python 3 with adidnsdump in a virtual environment.
+    source:
+      type: art
+      art_guid: 95e19466-469e-4316-86d2-1dc401b5a959
+      art_name: Remote System Discovery - adidnsdump
+      changes: The password comes from an environment variable instead of an input with a default; the virtual environment
+        lives in your profile instead of the ART folder; the install step no longer installs Python silently; runs
+        from PowerShell; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      user_name:
+        description: Account in DOMAIN\user form.
+        type: string
+        default: domain\user
+      host_name:
+        description: Domain controller to query. Required.
+        type: string
+        default: ''
+      venv_path:
+        description: Python virtual environment with adidnsdump.
+        type: path
+        default: $env:LOCALAPPDATA\simtest\venv_t1018
+    dependencies:
+      - check: if (Get-Command py -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Python 3 (the py launcher) is installed
+      - check: if (Get-Command "#{venv_path}\Scripts\adidnsdump" -ErrorAction SilentlyContinue) { exit 0 } else {
+          exit 1 }
+        install: |
+          py -m venv "#{venv_path}"
+          & "#{venv_path}\Scripts\pip.exe" install --no-cache-dir adidnsdump
+        shell: powershell
+        description: adidnsdump is installed in the virtual environment (install step uses pip)
+      - check: if ("#{host_name}" -and $env:SIMTEST_DOMAIN_PASSWORD) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: host_name (--arg host_name=...) and SIMTEST_DOMAIN_PASSWORD are set
+    execute:
+      shell: powershell
+      command: |
+        & "#{venv_path}\Scripts\adidnsdump" -u "#{user_name}" -p $env:SIMTEST_DOMAIN_PASSWORD --print-zones #{host_name}
+        if ($LASTEXITCODE -ne 0) { Write-Error "adidnsdump failed"; exit 1 }
+    success_criteria: adidnsdump connects and lists the DNS zones.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Large LDAP reads of DomainDnsZones/ForestDnsZones partitions from a workstation.
+      false_positives: Rare outside DNS administration.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: d8e3cb37-2cd4-40bb-b641-a62d95570626
+    name: All computer objects listed with AdFind
+    description: Lists every computer object in Active Directory with AdFind.
+    source:
+      type: art
+      art_guid: a889f5be-2d54-4050-bd05-884578748bb4
+      art_name: Adfind - Enumerate Active Directory Computer Objects
+      changes: AdFind comes from the hash-pinned manifest; skipped when not domain-joined; the exit code is the success
+        check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      optional_args:
+        description: Extra AdFind arguments, for example -h <DC>.
+        type: string
+        default: ''
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: adfind
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:adfind}" -f (objectcategory=computer) #{optional_args}
+    success_criteria: AdFind returns the computer objects.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: AdFind.exe (or renamed copies) enumerating computers.
+      false_positives: Some AD administrators use AdFind.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 10e0737e-4d01-4620-83b2-dc08bdc8f9f6
+    name: Domain controllers listed with AdFind
+    description: Lists the domain controllers with AdFind's dclist shortcut.
+    source:
+      type: art
+      art_guid: 5838c31e-a0e2-4b9f-b60a-d79d2cb7995e
+      art_name: Adfind - Enumerate Active Directory Domain Controller Objects
+      changes: AdFind comes from the hash-pinned manifest; skipped when not domain-joined; the exit code is the success
+        check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      optional_args:
+        description: Extra AdFind arguments, for example -h <DC>.
+        type: string
+        default: ''
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: adfind
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:adfind}" #{optional_args} -sc dclist
+    success_criteria: AdFind returns the domain controllers.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: AdFind.exe with -sc dclist.
+      false_positives: Some AD administrators use AdFind.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 1d1fcff8-c3aa-4b0e-9233-63626d3a02f1
+    name: Neighbour (ARP) table listed with ip
+    description: Lists the neighbour table with ip neighbour show.
+    source:
+      type: art
+      art_guid: 158bd4dd-6359-40ab-b13c-285b9ef6fa25
+      art_name: Remote System Discovery - ip neighbour
+      changes: None; the exit code is the success check.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v ip >/dev/null 2>&1
+        shell: sh
+        description: The ip command (iproute2) is installed
+    execute:
+      shell: sh
+      command: |
+        ip neighbour show
+    success_criteria: ip prints the neighbour table and exits 0.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Low fidelity alone.
+      false_positives: Very common.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 6a8340eb-bf01-4659-873b-867afbf3f8b0
+    name: Routing table listed with ip
+    description: Lists the routing table with ip route show, revealing reachable networks.
+    source:
+      type: art
+      art_guid: 1a4ebe70-31d0-417b-ade2-ef4cb3e7d0e1
+      art_name: Remote System Discovery - ip route
+      changes: None; the exit code is the success check.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v ip >/dev/null 2>&1
+        shell: sh
+        description: The ip command (iproute2) is installed
+    execute:
+      shell: sh
+      command: |
+        ip route show
+    success_criteria: ip prints the routing table and exits 0.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Low fidelity alone.
+      false_positives: Very common.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: c6bae175-6169-4f44-9f9a-64c8b63583f9
+    name: Default route found with netstat
+    description: Prints the default route with netstat -r, revealing the gateway.
+    source:
+      type: art
+      art_guid: d2791d72-b67f-4615-814f-ec824a91f514
+      art_name: Remote System Discovery - netstat
+      changes: Checks netstat is installed; fails if there is no default route.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v netstat >/dev/null 2>&1
+        shell: sh
+        description: netstat (net-tools) is installed
+    execute:
+      shell: sh
+      command: |
+        netstat -r | grep default
+    success_criteria: netstat prints the routing table and a default route is found.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Low fidelity alone.
+      false_positives: Very common.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: a2d5a52c-086a-472c-9f64-c14747950a06
+    name: Recently contacted hosts listed from TCP metrics
+    description: Reads the kernel's TCP metrics cache with ip tcp_metrics show, which lists remote hosts this machine
+      has recently connected to.
+    source:
+      type: art
+      art_guid: 6c2da894-0b57-43cb-87af-46ea3b501388
+      art_name: Remote System Discovery - ip tcp_metrics
+      changes: A host with no non-local entries no longer fails the test (ART's grep returns an error then); ip itself
+        is checked.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v ip >/dev/null 2>&1
+        shell: sh
+        description: The ip command (iproute2) is installed
+    execute:
+      shell: sh
+      command: |
+        ip tcp_metrics show >/dev/null || exit 1
+        ip tcp_metrics show | grep --invert-match "^127\." || true
+    success_criteria: ip reads the TCP metrics cache.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: ip tcp_metrics is rarely used by admins; worth a look in context.
+      false_positives: Rare.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: ad82be3d-96cc-4c6f-8a2a-40644f1f29f0
+    name: Domain computers listed with DirectorySearcher
+    description: Lists every computer in the domain with the .NET DirectorySearcher class.
+    source:
+      type: art
+      art_guid: 962a6017-1c09-45a6-880b-adc9c57cb22e
+      art_name: Enumerate domain computers within Active Directory using DirectorySearcher
+      changes: Success checks computers were returned.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        $DirectorySearcher = New-Object System.DirectoryServices.DirectorySearcher("(ObjectCategory=Computer)")
+        $DirectorySearcher.PropertiesToLoad.Add("Name") | Out-Null
+        $Computers = $DirectorySearcher.findall()
+        if (-not $Computers -or $Computers.Count -eq 0) { Write-Error "no computers were returned"; exit 1 }
+        foreach ($Computer in $Computers) {
+          $Computer = $Computer.Properties.name
+          if (!$Computer) { Continue }
+          Write-Host $Computer}
+    success_criteria: DirectorySearcher returns at least one computer.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: DirectorySearcher queries for all computers in script block logs.
+      false_positives: Admin and inventory scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 8b0a611b-097f-4690-ba9e-38f7c60bf212
+    name: Domain computers listed with Get-ADComputer
+    description: Lists every computer in the domain with Get-ADComputer.
+    source:
+      type: art
+      art_guid: 97e89d9e-e3f5-41b5-a90f-1e0825df0fdf
+      art_name: Enumerate Active Directory Computers with Get-AdComputer
+      changes: Skipped without a domain or the ActiveDirectory module; success checks computers were returned.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; exit 0 } catch { exit 1 }
+        install: |
+          if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+            Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+          } else {
+            Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        shell: powershell
+        description: The ActiveDirectory PowerShell module (RSAT) is installed (install step adds it from Windows
+          Update)
+    execute:
+      shell: powershell
+      command: |
+        try { $c = Get-ADComputer -Filter * -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+        $c | Select-Object -First 20 Name
+        if (-not $c) { exit 1 }
+    success_criteria: Get-ADComputer returns computers.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Get-ADComputer -Filter * from workstations in script block logs.
+      false_positives: Admin scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: a78e3a8f-8d8e-4fe8-8e21-4d9ddac1ccdf
+    name: Domain computers listed with the [adsisearcher] accelerator
+    description: Lists every computer in the domain through the [adsisearcher] type accelerator.
+    source:
+      type: art
+      art_guid: 64ede6ac-b57a-41c2-a7d1-32c6cd35397d
+      art_name: Enumerate Active Directory Computers with ADSISearcher
+      changes: Skipped on hosts that are not domain-joined; success checks computers were returned.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        $all = ([adsisearcher]"objectcategory=computer").FindAll(); ([adsisearcher]"objectcategory=computer").FindOne()
+        if (-not $all -or $all.Count -eq 0) { Write-Error "no computers were returned"; exit 1 }
+        $all | Select-Object -First 20 Path
+    success_criteria: DirectorySearcher returns at least one computer.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: '[adsisearcher] with objectcategory=computer in script block logs.'
+      false_positives: Admin scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 05952021-44a5-40d9-a990-3604a8b3895b
+    name: Domain controllers listed with PowerView
+    description: Loads PowerView and lists domain controllers with Get-DomainController.
+    source:
+      type: art
+      art_guid: b9d2e8ca-5520-4737-8076-4f08913da2c4
+      art_name: Get-DomainController with PowerView
+      changes: PowerView comes from the hash-pinned manifest (ART downloads it from PowerSploit's master branch at
+        run time); skipped when not domain-joined; success checks PowerView loaded and the query ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: powerview
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview}")
+        if (-not (Get-Command Get-DomainController -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Get-DomainController -Verbose -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+    success_criteria: PowerView loads and Get-DomainController returns the domain controllers.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: AMSI or 4104 events naming PowerView functions.
+      false_positives: Authorised assessments.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 63e542fb-39a4-490d-9241-fae2bef685cb
+    name: Directory objects read through the WMI LDAP provider
+    description: Reads computer objects through WMI's root\directory\ldap namespace (ds_computer class), an uncommon
+      path to Active Directory data.
+    source:
+      type: art
+      art_guid: e3cf5123-f6c9-4375-bdf2-1bb3ba43a1ad
+      art_name: Get-WmiObject to Enumerate Domain Controllers
+      changes: Skipped on hosts that are not domain-joined; errors fail the test with exit code 1.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        try { Get-WmiObject -Class ds_computer -Namespace root\directory\ldap -ErrorAction Stop | Select-Object -First 20 ds_cn } catch { Write-Error $_; exit 1 }
+    success_criteria: The WMI LDAP provider returns computer objects.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: WMI queries against root\directory\ldap (WMI-Activity logs) are rare.
+      false_positives: Rare.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 46b9c2fd-0685-4a3e-9e7f-dd9907236370
+    name: Domain controllers listed with net group
+    description: Lists members of the Domain Controllers group.
+    source:
+      type: art
+      art_guid: 5843529a-5056-4bc1-9c13-a311e2af4ca0
+      art_name: Remote System Discovery - net group Domain Controller
+      changes: Skipped on hosts that are not domain-joined; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+    execute:
+      shell: cmd
+      command: |
+        net group /domain "Domain controllers"
+    success_criteria: net returns the Domain Controllers members.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: net group "Domain Controllers" /domain from workstations.
+      false_positives: Admin scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: 7f4d6d77-2e53-4bd8-888d-a34d3ef1a505
+    name: Hosts scanned with SoftPerfect Network Scanner
+    description: Runs SoftPerfect Network Scanner hidden and automatic, saving results to a file. The default range
+      is only this host (127.0.0.1); widen it with --arg range_to_scan=10.0.0.1-10.0.0.254. Ransomware operators use
+      this tool widely.
+    source:
+      type: art
+      art_guid: b8147c9a-84db-4ec1-8eee-4e0da75f0de5
+      art_name: Enumerate Remote Hosts with Netscan
+      changes: netscan comes from the hash-pinned manifest; success checks the results file was written; cleanup is
+        verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      range_to_scan:
+        description: Address range to scan.
+        type: string
+        default: 127.0.0.1-127.0.0.1
+    dependencies:
+      - tool: netscan
+    execute:
+      shell: powershell
+      command: |
+        cmd /c "#{tool:netscan}" /hide /auto:"$env:temp\simtest-netscan.txt" /range:#{range_to_scan}
+        if (-not (Test-Path "$env:temp\simtest-netscan.txt")) { Write-Error "netscan wrote no results"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: netscan runs the scan and writes its results file.
+    cleanup:
+      shell: powershell
+      command: Remove-Item "$env:temp\simtest-netscan.txt" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:temp\simtest-netscan.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: netscan.exe on endpoints, especially with /hide /auto, is a strong ransomware-precursor signal.
+      false_positives: IT staff using SoftPerfect for inventory.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml
+
+  - id: f0b2e03b-1e56-42a6-97be-d147cdae7e6b
+    name: SSH known_hosts files collected from the file system
+    description: Searches the file system for known_hosts files and copies their contents to one file, revealing hosts
+      that users have connected to over SSH. Searching from / can take a while.
+    source:
+      type: art
+      art_guid: 6fc814cb-16d1-43e6-80b3-2ff2a45250d1
+      art_name: Enumerate SSH Configuration
+      changes: The output file is created up front so an empty search still counts; permission errors no longer fail
+        the test; output file renamed to start with simtest; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      search_path:
+        description: Where to search.
+        type: path
+        default: /
+      filename:
+        description: File name to look for.
+        type: string
+        default: known_hosts
+      output_file:
+        description: File the results are collected into.
+        type: path
+        default: /tmp/simtest-ssh-enum.txt
+    execute:
+      shell: bash
+      command: |
+        : > "#{output_file}" || exit 1
+        find #{search_path} -name "#{filename}" -type f 2>/dev/null | while read -r file; do echo "=== $file ===" >> "#{output_file}"; cat "$file" >> "#{output_file}"; done
+        [ -f "#{output_file}" ] || exit 1
+        cat "#{output_file}"
+      timeout_seconds: 1800
+    success_criteria: The search runs and every known_hosts file found is copied into output_file.
+    cleanup:
+      shell: bash
+      command: rm -f "#{output_file}"
+      verify: '[ ! -e "#{output_file}" ]'
+    analyst_notes:
+      triage: find or locate searches for known_hosts or id_rsa across the file system.
+      false_positives: Backup and inventory tools.
+    references:
+      - https://attack.mitre.org/techniques/T1018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.yaml

@@ -1,0 +1,1420 @@
+attack_technique: T1685.006
+display_name: 'Disable or Modify Tools: Clear Linux or Mac System Logs'
+tactics:
+  - defense-impairment
+description: |
+  Adversaries delete, truncate or overwrite system logs on Linux and macOS to remove evidence: /var/log files, the systemd journal, the macOS unified log and audit trails, and mail spools. They use whatever is at hand: rm, truncate, shell redirection, shred, unlink, find, journalctl or AppleScript.
+
+  Logs already forwarded to a central collector survive, and file-integrity or EDR file events show the deletion. These tests back up each file first and restore it afterwards, except the unified log erase, which cannot be undone.
+defenses:
+  - Forwarding syslog, journal and audit records off the host in near real time.
+  - Append-only attributes (chattr +a) on key logs, and alerting on writes to /var/log by anything other than the
+    logging daemons.
+tests:
+  - id: 8066b7bc-dc84-4164-b45f-be0ab6d25916
+    name: System log and audit trail deleted with rm -rf (macOS and Linux)
+    description: Deletes the system log, and on macOS the newest BSM audit trail file in /var/audit, with rm -rf.
+      Each targeted file is copied to a root-only folder in /var/tmp first and put back afterwards, so the host keeps
+      its logs (anything written to them during the test is lost); a file that did not exist is created for the test
+      and removed afterwards, as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: 989cc1b1-3642-4260-a809-54f9dd559683
+      art_name: rm -rf
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied; the audit trail targeted is the newest file in /var/audit instead of ART's fixed file name from 2022,
+        which never exists on a real host.
+    platforms:
+      - macos
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      syslog_path:
+        description: System log to delete.
+        type: path
+        default: /var/log/system.log
+    execute:
+      shell: sh
+      command: |
+        AUDIT=""
+        if [ -d /var/audit ]; then AUDIT=$(ls -t /var/audit 2>/dev/null | grep -v current | head -1); [ -n "$AUDIT" ] && AUDIT="/var/audit/$AUDIT"; fi
+        umask 077
+        B=/var/tmp/simtest-logbak-rmrf
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "#{syslog_path}" $AUDIT; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        sudo rm -rf "#{syslog_path}"
+        if [ -n "$AUDIT" ]; then sudo rm -rf "$AUDIT"; fi
+        [ ! -e "#{syslog_path}" ] || { echo "#{syslog_path} still exists" >&2; exit 1; }
+        [ -z "$AUDIT" ] || [ ! -e "$AUDIT" ] || exit 1
+    success_criteria: The system log (and the audit trail, where there is one) no longer exist.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-rmrf
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-rmrf
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: a1801a5d-14ad-4277-9cc0-636185b40c6a
+    name: messages and security logs deleted with rm -rf (Linux)
+    description: Deletes /var/log/messages and /var/log/security with rm -rf. Each targeted file is copied to a root-only
+      folder in /var/tmp first and put back afterwards, so the host keeps its logs (anything written to them during
+      the test is lost); a file that did not exist is created for the test and removed afterwards, as ART's prerequisite
+      does.
+    source:
+      type: art
+      art_guid: bd8ccc45-d632-481e-b7cf-c467627d68f9
+      art_name: rm -rf
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-rmrf-linux
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in /var/log/messages /var/log/security; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        rm -rf /var/log/messages
+        rm -rf /var/log/security
+        [ ! -e "/var/log/messages" ] || { echo "/var/log/messages still exists" >&2; exit 1; }
+        [ ! -e "/var/log/security" ] || { echo "/var/log/security still exists" >&2; exit 1; }
+    success_criteria: Both files no longer exist.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-rmrf-linux
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-rmrf-linux
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: f4893968-196a-4d7e-836a-5d9176a9efb4
+    name: Unified log erased with log erase (macOS)
+    description: 'Erases the macOS unified log with log erase --all and log erase --ttl. The unified log cannot be
+      backed up and put back in a practical way, so this test destroys real log history: run it only on a lab Mac.'
+    source:
+      type: art
+      art_guid: 653d39cd-bae7-499a-898c-9fb96b8b5cd1
+      art_name: Delete log files using built-in log utility
+      changes: Marked destructive (ART does not say so); the exit code of each erase is the success check.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        sudo log erase --all || exit 1
+        sudo log erase --ttl || exit 1
+    success_criteria: Both log erase commands complete.
+    cleanup:
+      shell: sh
+      command: 'echo "Nothing to undo: erased unified log entries cannot be restored."'
+    analyst_notes:
+      triage: log erase run by an interactive user (Endpoint Security exec events); the unified log suddenly starting
+        at the time of the erase.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: 124c9306-7649-46d1-96a4-76a8e06109da
+    name: System log truncated with truncate (macOS)
+    description: Empties the system log with truncate -s 0. Each targeted file is copied to a root-only folder in
+      /var/tmp first and put back afterwards, so the host keeps its logs (anything written to them during the test
+      is lost); a file that did not exist is created for the test and removed afterwards, as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: 6290f8a8-8ee9-4661-b9cf-390031bf6973
+      art_name: Truncate system log files via truncate utility
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      system_log_path:
+        description: Log file to target.
+        type: path
+        default: /var/log/system.log
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-truncate
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "#{system_log_path}"; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        sudo truncate -s 0 "#{system_log_path}" || exit 1
+        [ ! -s "#{system_log_path}" ] || { echo "#{system_log_path} is not empty" >&2; exit 1; }
+    success_criteria: The system log is 0 bytes.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-truncate
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-truncate
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: 68b76ce0-5e1c-4ef0-acba-488932f3ab2a
+    name: messages and security logs truncated with truncate
+    description: Empties /var/log/messages and /var/log/security with truncate (FreeBSD-style log names; the files
+      are created for the test where they do not exist). Each targeted file is copied to a root-only folder in /var/tmp
+      first and put back afterwards, so the host keeps its logs (anything written to them during the test is lost);
+      a file that did not exist is created for the test and removed afterwards, as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: 14033063-ee04-4eaf-8f5d-ba07ca7a097c
+      art_name: Truncate system log files via truncate utility (freebsd)
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-truncate-bsd
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in /var/log/messages /var/log/security; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        truncate -s 0 /var/log/messages || exit 1
+        truncate --size=0 /var/log/security || exit 1
+        [ ! -s "/var/log/messages" ] || { echo "/var/log/messages is not empty" >&2; exit 1; }
+        [ ! -s "/var/log/security" ] || { echo "/var/log/security is not empty" >&2; exit 1; }
+    success_criteria: Both files are 0 bytes.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-truncate-bsd
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-truncate-bsd
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: c6edc11c-c862-4f8e-aff6-15cf556c718d
+    name: System log emptied and zero-filled with cat and dd (macOS)
+    description: Empties the system log with cat /dev/null, then overwrites it with 5,000 zero bytes using dd. Each
+      targeted file is copied to a root-only folder in /var/tmp first and put back afterwards, so the host keeps its
+      logs (anything written to them during the test is lost); a file that did not exist is created for the test and
+      removed afterwards, as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: c23bdb88-928d-493e-b46d-df2906a50941
+      art_name: Delete log files via cat utility by appending /dev/null or /dev/zero
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      system_log_path:
+        description: Log file to target.
+        type: path
+        default: /var/log/system.log
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-catdd
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "#{system_log_path}"; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        sudo cat /dev/null > "#{system_log_path}" || exit 1
+        sudo dd if=/dev/zero bs=1000 count=5 of="#{system_log_path}" || exit 1
+        [ "$(tr -d '\000' < "#{system_log_path}" | wc -c)" -eq 0 ] || exit 1
+    success_criteria: The system log holds only zero bytes.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-catdd
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-catdd
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: 3baa950a-55cd-489f-97f1-0f5bb87319b6
+    name: messages log emptied and zero-filled with cat
+    description: Empties /var/log/messages with cat /dev/null, then fills it with zero bytes from cat /dev/zero. Each
+      targeted file is copied to a root-only folder in /var/tmp first and put back afterwards, so the host keeps its
+      logs (anything written to them during the test is lost); a file that did not exist is created for the test and
+      removed afterwards, as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: 369878c6-fb04-48d6-8fc2-da9d97b3e054
+      art_name: Delete log files via cat utility by appending /dev/null or /dev/zero (freebsd)
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied; ART's cat /dev/zero > /var/log/messages never stops and fills the disk, so the output is limited
+        to 5,000 bytes with head.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-cat-bsd
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in /var/log/messages; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        cat /dev/null > /var/log/messages || exit 1
+        cat /dev/zero | head -c 5000 > /var/log/messages
+        [ "$(tr -d '\000' < /var/log/messages | wc -c)" -eq 0 ] || exit 1
+    success_criteria: /var/log/messages holds only zero bytes.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-cat-bsd
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-cat-bsd
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: 8498ac19-69d8-40c5-bfff-4a55b285ce1e
+    name: System logs deleted with find -exec rm, shred and unlink (macOS)
+    description: Uses find to delete the system log and its rotated copies with rm, shred and unlink. Each targeted
+      file is copied to a root-only folder in /var/tmp first and put back afterwards, so the host keeps its logs (anything
+      written to them during the test is lost); a file that did not exist is created for the test and removed afterwards,
+      as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: bc8eeb4a-cc3e-45ec-aa6e-41e973da2558
+      art_name: System log file deletion via find utility
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      system_log_name1:
+        description: Log name pattern removed with rm.
+        type: string
+        default: system.log
+      system_log_name2:
+        description: Rotated log removed with shred.
+        type: string
+        default: system.log.97.gz
+      system_log_name3:
+        description: Rotated log removed with unlink.
+        type: string
+        default: system.log.98.gz
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-find
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in /var/log/#{system_log_name1}* /var/log/#{system_log_name2} /var/log/#{system_log_name3}; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        sudo find /var/log -name '#{system_log_name1}*' -exec rm {} \;
+        sudo find /var/log -name "#{system_log_name2}*" -exec shred -u -z -n 3 {} \;
+        sudo find /var/log -name "#{system_log_name3}*" -exec unlink {} \;
+        [ -z "$(ls /var/log/#{system_log_name1}* 2>/dev/null)" ] || exit 1
+    success_criteria: No /var/log/system.log* file is left.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-find
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-find
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: efba2e6d-7571-4073-97df-1fdb6ce0dd2f
+    name: System log overwritten with echo (macOS)
+    description: Overwrites the system log with an empty line using echo and shell redirection. Each targeted file
+      is copied to a root-only folder in /var/tmp first and put back afterwards, so the host keeps its logs (anything
+      written to them during the test is lost); a file that did not exist is created for the test and removed afterwards,
+      as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: 0208ea60-98f1-4e8c-8052-930dce8f742c
+      art_name: Overwrite macOS system log via echo utility
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      system_log_path:
+        description: Log file to target.
+        type: path
+        default: /var/log/system.log
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-echo
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "#{system_log_path}"; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        sudo echo '' > "#{system_log_path}" || exit 1
+        [ "$(wc -c < "#{system_log_path}")" -le 1 ] || exit 1
+    success_criteria: The system log holds a single empty line.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-echo
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-echo
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: 3e5d1cc1-12fd-4fe8-a872-f31b858fc81f
+    name: messages log overwritten with echo
+    description: Overwrites /var/log/messages with an empty line using echo and shell redirection. Each targeted file
+      is copied to a root-only folder in /var/tmp first and put back afterwards, so the host keeps its logs (anything
+      written to them during the test is lost); a file that did not exist is created for the test and removed afterwards,
+      as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: 11cb8ee1-97fb-4960-8587-69b8388ee9d9
+      art_name: Overwrite FreeBSD system log via echo utility
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-echo-bsd
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in /var/log/messages; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        echo '' > /var/log/messages || exit 1
+        [ "$(wc -c < /var/log/messages)" -le 1 ] || exit 1
+    success_criteria: /var/log/messages holds a single empty line.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-echo-bsd
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-echo-bsd
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: abe53884-b7fb-4946-add8-69c4e3929c7f
+    name: System log emptied with a null redirection (macOS)
+    description: 'Empties the system log with a '': >'' redirection, the way scripts clear a log while it is being
+      written. Each targeted file is copied to a root-only folder in /var/tmp first and put back afterwards, so the
+      host keeps its logs (anything written to them during the test is lost); a file that did not exist is created
+      for the test and removed afterwards, as ART''s prerequisite does.'
+    source:
+      type: art
+      art_guid: 848e43b3-4c0a-4e4c-b4c9-d1e8cea9651c
+      art_name: Real-time system log clearance/deletion
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied; ART pipes 'log -f' into the redirection, but log has no -f option, so that part only printed an error;
+        the redirection that empties the file is kept.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-realtime
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "/var/log/system.log"; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        : > /var/log/system.log || exit 1
+        [ ! -s "/var/log/system.log" ] || { echo "/var/log/system.log is not empty" >&2; exit 1; }
+    success_criteria: The system log is 0 bytes right after the command.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-realtime
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-realtime
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: 59e7ce1f-0ef5-456b-969d-957a7ba8f337
+    name: System log deleted with unlink (macOS)
+    description: Deletes the system log with unlink. Each targeted file is copied to a root-only folder in /var/tmp
+      first and put back afterwards, so the host keeps its logs (anything written to them during the test is lost);
+      a file that did not exist is created for the test and removed afterwards, as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: 03013b4b-01db-437d-909b-1fdaa5010ee8
+      art_name: Delete system log files via unlink utility
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      system_log_path:
+        description: Log file to target.
+        type: path
+        default: /var/log/system.log
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-unlink
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "#{system_log_path}"; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        sudo unlink "#{system_log_path}" || exit 1
+        [ ! -e "#{system_log_path}" ] || { echo "#{system_log_path} still exists" >&2; exit 1; }
+    success_criteria: The system log no longer exists.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-unlink
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-unlink
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: 1d4c210a-24ef-49ae-bb78-8c5f615158bd
+    name: messages log deleted with unlink
+    description: Deletes /var/log/messages with unlink. Each targeted file is copied to a root-only folder in /var/tmp
+      first and put back afterwards, so the host keeps its logs (anything written to them during the test is lost);
+      a file that did not exist is created for the test and removed afterwards, as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: 45ad4abd-19bd-4c5f-a687-41f3eee8d8c2
+      art_name: Delete system log files via unlink utility (freebsd)
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-unlink-bsd
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in /var/log/messages; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        unlink /var/log/messages || exit 1
+        [ ! -e "/var/log/messages" ] || { echo "/var/log/messages still exists" >&2; exit 1; }
+    success_criteria: /var/log/messages no longer exists.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-unlink-bsd
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-unlink-bsd
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: 793c14b8-db68-425a-866e-a8d08d6a45b1
+    name: System log shredded with shred (macOS)
+    description: Overwrites the system log three times, zeroes it and deletes it with shred. Each targeted file is
+      copied to a root-only folder in /var/tmp first and put back afterwards, so the host keeps its logs (anything
+      written to them during the test is lost); a file that did not exist is created for the test and removed afterwards,
+      as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: 86f0e4d5-3ca7-45fb-829d-4eda32b232bb
+      art_name: Delete system log files using shred utility
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied; skipped where shred is not installed (it is not part of macOS; Homebrew coreutils provides it).
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      system_log_path:
+        description: Log file to target.
+        type: path
+        default: /var/log/system.log
+    dependencies:
+      - check: command -v shred >/dev/null 2>&1
+        shell: sh
+        description: shred is installed (Homebrew coreutils)
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-shred
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "#{system_log_path}"; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        sudo shred -u -z -n 3 "#{system_log_path}" || exit 1
+        [ ! -e "#{system_log_path}" ] || { echo "#{system_log_path} still exists" >&2; exit 1; }
+    success_criteria: The system log no longer exists.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-shred
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-shred
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: 24523674-6931-49ed-b4b6-bd8160e0a7c0
+    name: System log securely deleted with srm (macOS)
+    description: Deletes the system log with srm, and deletes a folder of logs recursively with srm -r. Each targeted
+      file is copied to a root-only folder in /var/tmp first and put back afterwards, so the host keeps its logs (anything
+      written to them during the test is lost); a file that did not exist is created for the test and removed afterwards,
+      as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: b0768a5e-0f32-4e75-ae5b-d036edcf96b6
+      art_name: Delete system log files using srm utility
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied; ART's srm -r /var/log/ would erase every log on the Mac, so the recursive delete runs on a folder
+        of logs the test creates under /var/log; skipped where srm is missing (Apple removed it in macOS 10.12).
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      system_log_path:
+        description: Log file to target.
+        type: path
+        default: /var/log/system.log
+    dependencies:
+      - check: command -v srm >/dev/null 2>&1
+        shell: sh
+        description: srm is installed (macOS 10.11 or earlier, or a separate install)
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-srm
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "#{system_log_path}"; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        mkdir -p /var/log/simtest-srm && echo simtest > /var/log/simtest-srm/system.log || exit 1
+        sudo srm "#{system_log_path}" || exit 1
+        sudo srm -r /var/log/simtest-srm/ || exit 1
+        [ ! -e "#{system_log_path}" ] || { echo "#{system_log_path} still exists" >&2; exit 1; }
+        [ ! -e "/var/log/simtest-srm" ] || { echo "/var/log/simtest-srm still exists" >&2; exit 1; }
+    success_criteria: The system log and the test's log folder no longer exist.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-srm
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+        rm -rf /var/log/simtest-srm
+      verify: |
+        [ ! -e /var/log/simtest-srm ] && {
+        B=/var/tmp/simtest-logbak-srm
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+        }
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: c6082bb7-69eb-4959-9e46-5b66fa09db45
+    name: System log deleted through osascript with administrator privileges (macOS)
+    description: Runs rm through AppleScript's do shell script ... with administrator privileges, which is how macOS
+      malware gets root after showing the user a password prompt. When the runner is already root the command runs
+      without a prompt; otherwise macOS shows one. Each targeted file is copied to a root-only folder in /var/tmp
+      first and put back afterwards, so the host keeps its logs (anything written to them during the test is lost);
+      a file that did not exist is created for the test and removed afterwards, as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: 810a465f-cd4f-47bc-b43e-d2de3b033ecc
+      art_name: Delete system log files using OSAScript
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      system_log_path:
+        description: Log file to target.
+        type: path
+        default: /var/log/system.log
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-osascript
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "#{system_log_path}"; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        osascript -e 'do shell script "rm #{system_log_path}" with administrator privileges' || exit 1
+        [ ! -e "#{system_log_path}" ] || { echo "#{system_log_path} still exists" >&2; exit 1; }
+      timeout_seconds: 120
+    success_criteria: The system log no longer exists.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-osascript
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-osascript
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: osascript running do shell script with administrator privileges (Endpoint Security exec events show
+        osascript spawning a privileged sh).
+      false_positives: Some installers use this to get admin rights.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: db6cb0a1-d152-4999-a455-9b2dc18291de
+    name: System log moved to the Trash by Finder through AppleScript (macOS)
+    description: Asks Finder, through AppleScript, to delete the system log, which moves it to the Trash. Needs a
+      logged-in desktop session; macOS may ask the user to allow automation of Finder or to enter a password. Each
+      targeted file is copied to a root-only folder in /var/tmp first and put back afterwards, so the host keeps its
+      logs (anything written to them during the test is lost); a file that did not exist is created for the test and
+      removed afterwards, as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: e62f8694-cbc7-468f-862c-b10cd07e1757
+      art_name: Delete system log files using Applescript
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied; the copy Finder put in the Trash is removed in cleanup; skipped where Finder is not running.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      system_log_path:
+        description: Log file to target.
+        type: path
+        default: /var/log/system.log
+    dependencies:
+      - check: pgrep -x Finder >/dev/null 2>&1
+        shell: sh
+        description: Finder is running (a user is logged in to the desktop)
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-finder
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "#{system_log_path}"; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        osascript -e 'tell application "Finder" to delete POSIX file "#{system_log_path}"' || exit 1
+        [ ! -e "#{system_log_path}" ] || { echo "#{system_log_path} still exists" >&2; exit 1; }
+      timeout_seconds: 120
+    success_criteria: Finder moves the system log to the Trash.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-finder
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+        for u in /Users/*/.Trash /var/root/.Trash; do rm -f "$u"/system*.log 2>/dev/null; done; true
+      verify: |
+        B=/var/tmp/simtest-logbak-finder
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: osascript driving Finder to delete files outside the user's home folder.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: 17131cd5-7480-4116-92ba-5ca1fb7bd6ed
+    name: systemd journal files deleted and vacuumed
+    description: Deletes the files directly in the journal folder with rm and clears archived journal files with journalctl
+      --vacuum-time=0. Each targeted file is copied to a root-only folder in /var/tmp first and put back afterwards,
+      so the host keeps its logs (anything written to them during the test is lost); a file that did not exist is
+      created for the test and removed afterwards, as ART's prerequisite does. Skipped if the journal folder is larger
+      than max_backup_mb, because it is copied first.
+    source:
+      type: art
+      art_guid: ca50dd85-81ff-48ca-92e1-61f119cb1dcf
+      art_name: Delete system journal logs via rm and journalctl utilities
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied; the success check confirms the vacuum ran.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      journal_folder:
+        description: Journal folder.
+        type: path
+        default: /var/log/journal
+      max_backup_mb:
+        description: Largest journal folder (MB) the test will copy before running.
+        type: integer
+        default: 2048
+    dependencies:
+      - check: '[ -d "#{journal_folder}" ] && command -v journalctl >/dev/null 2>&1 && [ "$(du -sm "#{journal_folder}"
+          | cut -f1)" -le #{max_backup_mb} ]'
+        shell: sh
+        description: The journal folder exists, journalctl is installed, and the folder is no larger than max_backup_mb
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-journal
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "#{journal_folder}"; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        sudo rm #{journal_folder}/* 2>/dev/null
+        sudo journalctl --vacuum-time=0 || exit 1
+      timeout_seconds: 1800
+    success_criteria: rm runs and journalctl vacuums the archived journal files.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-logbak-journal
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-journal
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: journalctl --vacuum-* or --rotate run interactively; files removed from /var/log/journal; journald's
+        own 'Deleted archived journal' messages.
+      false_positives: Scheduled journal size limits; check the process tree.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: 851e0cb6-e7bd-41be-83e7-aa5b52a67aa1
+    name: Mail spool overwritten
+    description: Empties a user's mail spool (/var/spool/mail/<user>), which can hold cron and system notices that
+      reveal attacker activity. Each targeted file is copied to a root-only folder in /var/tmp first and put back
+      afterwards, so the host keeps its files (anything written to them during the test is lost); a file that did
+      not exist is created for the test and removed afterwards, as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: 1602ff76-ed7f-4c94-b550-2f727b4782d4
+      art_name: Overwrite Linux Mail Spool
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      username:
+        description: Mail spool owner.
+        type: string
+        default: root
+    dependencies:
+      - check: '[ -d /var/spool/mail ]'
+        shell: sh
+        description: /var/spool/mail exists
+    execute:
+      shell: bash
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-mailspool
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "/var/spool/mail/#{username}"; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        echo 0> "/var/spool/mail/#{username}" || exit 1
+        [ ! -s "/var/spool/mail/#{username}" ] || { echo "/var/spool/mail/#{username} is not empty" >&2; exit 1; }
+    success_criteria: The mail spool is 0 bytes.
+    cleanup:
+      shell: bash
+      command: |
+        B=/var/tmp/simtest-logbak-mailspool
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-mailspool
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml
+
+  - id: fbfdbd3f-7b8b-4c23-b79e-f167e26c8e76
+    name: Authentication log overwritten
+    description: Empties an authentication log (/var/log/secure by default; /var/log/auth.log on Debian and Ubuntu)
+      with a shell redirection. Each targeted file is copied to a root-only folder in /var/tmp first and put back
+      afterwards, so the host keeps its logs (anything written to them during the test is lost); a file that did not
+      exist is created for the test and removed afterwards, as ART's prerequisite does.
+    source:
+      type: art
+      art_guid: d304b2dc-90b4-4465-a650-16ddd503f7b5
+      art_name: Overwrite Linux Log
+      changes: Each targeted file is backed up first and restored afterwards, and the restored content is checked
+        (ART deletes or overwrites the real logs with no way back); success checks the file really was removed or
+        emptied.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      log_path:
+        description: Log to overwrite.
+        type: path
+        default: /var/log/secure
+    execute:
+      shell: bash
+      command: |
+        umask 077
+        B=/var/tmp/simtest-logbak-overwrite
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        for f in "#{log_path}"; do
+          if [ -e "$f" ]; then cp -pR "$f" "$B/$(echo "$f" | tr / _)" || exit 1; echo "$f" >> "$B/saved"
+          else touch "$f" || exit 1; echo "$f" >> "$B/created"; fi
+        done
+        echo 0> "#{log_path}" || exit 1
+        [ ! -s "#{log_path}" ] || { echo "#{log_path} is not empty" >&2; exit 1; }
+    success_criteria: The log is 0 bytes.
+    cleanup:
+      shell: bash
+      command: |
+        B=/var/tmp/simtest-logbak-overwrite
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then while read -r f; do rm -rf "$f"; cp -pR "$B/$(echo "$f" | tr / _)" "$f"; done < "$B/saved"; fi
+        if [ -f "$B/created" ]; then while read -r f; do rm -rf "$f"; done < "$B/created"; fi
+        pkill -HUP -x rsyslogd 2>/dev/null; pkill -HUP -x syslogd 2>/dev/null; pkill -HUP -x syslog-ng 2>/dev/null; true
+      verify: |
+        B=/var/tmp/simtest-logbak-overwrite
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then
+          while read -r f; do
+            b="$B/$(echo "$f" | tr / _)"
+            if [ -d "$b" ]; then for x in $(cd "$b" && find . -type f); do [ -e "$f/$x" ] || exit 1; done
+            else [ -f "$f" ] || exit 1; n=$(wc -c < "$b"); head -c "$n" "$f" | cmp -s - "$b" || exit 1; fi
+          done < "$B/saved"
+        fi
+        if [ -f "$B/created" ]; then while read -r f; do [ ! -e "$f" ] || exit 1; done < "$B/created"; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: Deletion, truncation or overwriting of files under /var/log, /var/audit or the journal by interactive
+        shells (auditd or Endpoint Security file events, EDR file telemetry); gaps in a host's syslog stream at the
+        SIEM.
+      false_positives: Log rotation (logrotate, newsyslog) truncates and removes logs on a schedule; check the process
+        doing it.
+    references:
+      - https://attack.mitre.org/techniques/T1685/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.006/T1685.006.yaml

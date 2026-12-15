@@ -1,0 +1,1235 @@
+attack_technique: T1087.002
+display_name: 'Account Discovery: Domain Account'
+tactics:
+  - discovery
+description: |
+  Adversaries list domain user and group accounts to find targets for credential theft, privilege escalation and lateral movement: administrators, service accounts, accounts with weak settings or delegation rights, and the domain password policy.
+
+  Any domain user can read most of this from Active Directory with net.exe, PowerShell's ActiveDirectory module, ADSI, LDAP tools, or dedicated tools such as AdFind, BloodHound and ADRecon, so detection relies on volume, tooling and context rather than on any single query.
+defenses:
+  - Monitoring LDAP query volume and known reconnaissance tools (AdFind, SharpHound, ADRecon) with Defender for
+    Identity or similar.
+  - Restricting who can read sensitive attributes, such as LAPS passwords and confidential attributes.
+  - Honeypot accounts and decoy objects that alert when they are queried or used.
+tests:
+  - id: 902aaa8d-7c44-4880-bc6e-aa60bfe6c9f0
+    name: Domain users and groups listed with net.exe
+    description: Lists every domain user and group with net user /domain and net group /domain, a staple of early
+      AD reconnaissance.
+    source:
+      type: art
+      art_guid: 6fbc9e68-5ad7-444a-bd11-8bf3136c477e
+      art_name: Enumerate all accounts (Domain)
+      changes: Skipped on hosts that are not domain-joined; each command is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+    execute:
+      shell: cmd
+      command: |
+        net user /domain || exit /b 1
+        net group /domain || exit /b 1
+    success_criteria: Both net commands return the domain user and group lists.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: net.exe or net1.exe with /domain from a workstation user, especially in a burst with other discovery
+        commands.
+      false_positives: Helpdesk scripts; rare from ordinary users.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 8c072c8b-89f9-4db3-8a82-37c6fc08c752
+    name: Domain and local accounts listed from PowerShell
+    description: Lists domain users with net user /domain, members of the local Users group, and every AD user with
+      Get-ADUser.
+    source:
+      type: art
+      art_guid: 8b8a6449-be98-4f42-afd2-dedddc7453b2
+      art_name: Enumerate all accounts via PowerShell (Domain)
+      changes: Skipped without a domain or the ActiveDirectory module; each command is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; exit 0 } catch { exit 1 }
+        install: |
+          if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+            Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+          } else {
+            Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        shell: powershell
+        description: The ActiveDirectory PowerShell module (RSAT) is installed (install step adds it from Windows
+          Update)
+    execute:
+      shell: powershell
+      command: |
+        net user /domain
+        if ($LASTEXITCODE -ne 0) { Write-Error "net user /domain failed"; exit 1 }
+        Get-LocalGroupMember -Group Users
+        try { Get-ADUser -Filter * -ErrorAction Stop | Select-Object -First 20 SamAccountName, Enabled } catch { Write-Error $_; exit 1 }
+    success_criteria: net user /domain succeeds and Get-ADUser returns users.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Get-ADUser -Filter * from a non-admin workstation, often with other AD cmdlets in script block logs.
+      false_positives: Admin scripts and reporting tools.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 19780fbe-50a4-473b-ab5e-e36f762a954e
+    name: Logged-on users listed with query user
+    description: Lists the users logged on to a computer with query user (quser), which attackers use to find sessions
+      to hijack or credentials to steal.
+    source:
+      type: art
+      art_guid: 161dcd85-d014-4f5e-900c-d3eaae82a0f7
+      art_name: Enumerate logged on users via CMD (Domain)
+      changes: Runs on any Windows host; the exit code is the success check (query user fails when no sessions exist,
+        as over WinRM).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      computer_name:
+        description: Computer to query.
+        type: string
+        default: '%COMPUTERNAME%'
+    execute:
+      shell: cmd
+      command: |
+        query user /SERVER:#{computer_name}
+    success_criteria: query user lists the sessions on the computer and exits 0.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: quser/query.exe run against remote servers, or in bursts against many hosts.
+      false_positives: Administrators checking sessions.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 0956fc45-eaac-4d78-9628-b68433747c4a
+    name: Active Directory report with ADRecon
+    description: Runs ADRecon, which collects users, groups, computers, GPOs, trusts and more into a report folder.
+      It can take a long time on large domains.
+    source:
+      type: art
+      art_guid: 95018438-454a-468c-a0fa-59c800149b59
+      art_name: Automated AD Recon (ADRecon)
+      changes: ADRecon comes from the hash-pinned manifest; it runs in its own folder (ART writes the report into
+        the ART payload folder); success checks a report was produced; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      work_folder:
+        description: Folder ADRecon writes its report into.
+        type: path
+        default: $env:TEMP\simtest-adrecon
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: adrecon
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        try { Invoke-Expression "& '#{tool:adrecon}'" } catch { Write-Error $_; exit 1 }
+        if (-not (Get-ChildItem -Path "#{work_folder}" -Directory -Filter 'ADRecon-Report-*' -ErrorAction SilentlyContinue)) { Write-Error "ADRecon produced no report"; exit 1 }
+      timeout_seconds: 1800
+    success_criteria: ADRecon finishes and writes an ADRecon-Report-* folder.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Large volumes of LDAP queries from a workstation, and script block logs naming ADRecon functions.
+      false_positives: Authorised AD assessments.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: bccd415f-1689-43c7-9b42-61d4625dbcb1
+    name: Domain password policy read with AdFind
+    description: Reads the domain password and lockout policy with AdFind, so an attacker can tune password spraying
+      to stay under the lockout threshold.
+    source:
+      type: art
+      art_guid: 736b4f53-f400-4c22-855d-1a6b5a551600
+      art_name: Adfind -Listing password policy
+      changes: AdFind comes from the hash-pinned manifest; skipped on hosts that are not domain-joined; the exit code
+        is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      optional_args:
+        description: Extra AdFind arguments, for example -h <DC> to target a server.
+        type: string
+        default: ''
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: adfind
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:adfind}" #{optional_args} -default -s base lockoutduration lockoutthreshold lockoutobservationwindow maxpwdage minpwdage minpwdlength pwdhistorylength pwdproperties
+    success_criteria: AdFind returns the domain's password policy attributes.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: AdFind.exe (or renamed copies; check OriginalFileName) on any host is a strong signal; it is a favourite
+        of ransomware operators.
+      false_positives: Some AD administrators use AdFind.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: eefff416-9a85-41fc-8897-a5ff7a166b12
+    name: Protected admin accounts listed with AdFind
+    description: Uses AdFind's admincountdmp shortcut to list accounts with adminCount=1 (current and former members
+      of privileged groups).
+    source:
+      type: art
+      art_guid: b95fd967-4e62-4109-b48d-265edfd28c3a
+      art_name: Adfind - Enumerate Active Directory Admins
+      changes: AdFind comes from the hash-pinned manifest; skipped on hosts that are not domain-joined; the exit code
+        is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      optional_args:
+        description: Extra AdFind arguments, for example -h <DC> to target a server.
+        type: string
+        default: ''
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: adfind
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:adfind}" -sc admincountdmp #{optional_args}
+    success_criteria: AdFind lists the accounts with adminCount set.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: AdFind.exe with -sc admincountdmp or similar privileged-account queries.
+      false_positives: Some AD administrators use AdFind.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 2f40b156-ddb6-4bc7-b4db-5ec57c1cd887
+    name: All user objects listed with AdFind
+    description: Lists every person object in Active Directory with AdFind.
+    source:
+      type: art
+      art_guid: e1ec8d20-509a-4b9a-b820-06c9b2da8eb7
+      art_name: Adfind - Enumerate Active Directory User Objects
+      changes: AdFind comes from the hash-pinned manifest; skipped on hosts that are not domain-joined; the exit code
+        is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      optional_args:
+        description: Extra AdFind arguments, for example -h <DC> to target a server.
+        type: string
+        default: ''
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: adfind
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:adfind}" -f (objectcategory=person) #{optional_args}
+    success_criteria: AdFind returns the user objects.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: AdFind.exe dumping all person objects.
+      false_positives: Some AD administrators use AdFind.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 3e596928-e7ba-44b9-a30c-a55b9844069a
+    name: Exchange address objects listed with AdFind
+    description: Uses AdFind's exchaddresses shortcut to list Exchange-related address objects in Active Directory.
+    source:
+      type: art
+      art_guid: 5e2938fb-f919-47b6-8b29-2f6a1f718e99
+      art_name: Adfind - Enumerate Active Directory Exchange AD Objects
+      changes: AdFind comes from the hash-pinned manifest; skipped on hosts that are not domain-joined; the exit code
+        is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      optional_args:
+        description: Extra AdFind arguments, for example -h <DC> to target a server.
+        type: string
+        default: ''
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: adfind
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:adfind}" -sc exchaddresses #{optional_args}
+    success_criteria: AdFind runs the Exchange address query and exits 0.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: AdFind.exe with Exchange shortcuts, often during email-targeting reconnaissance.
+      false_positives: Some AD administrators use AdFind.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 70a6018c-0a8f-4ab6-9297-1c5821e79c39
+    name: Built-in domain Administrator account details read with net.exe
+    description: Reads the details of the domain's built-in Administrator account (last logon, password age, groups)
+      with net user administrator /domain.
+    source:
+      type: art
+      art_guid: c70ab9fd-19e2-4e02-a83c-9cfa8eaa8fef
+      art_name: Enumerate Default Domain Admin Details (Domain)
+      changes: Skipped on hosts that are not domain-joined; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+    execute:
+      shell: cmd
+      command: |
+        net user administrator /domain
+    success_criteria: net returns the Administrator account's details.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: net user administrator /domain from a workstation.
+      false_positives: Rare outside admin troubleshooting.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 2511c10d-b144-42d2-b0df-24740147d7e8
+    name: Accounts with unconstrained delegation found with Get-ADObject
+    description: Queries Active Directory for objects whose userAccountControl has TRUSTED_FOR_DELEGATION (524288),
+      which attackers abuse to capture Kerberos tickets.
+    source:
+      type: art
+      art_guid: 46f8dbe9-22a5-4770-8513-66119c5be63b
+      art_name: Enumerate Active Directory for Unconstrained Delegation
+      changes: Skipped without a domain or the ActiveDirectory module; success checks the query ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      domain:
+        description: Domain to query.
+        type: string
+        default: $env:UserDnsDomain
+      uac_prop:
+        description: userAccountControl bit to match (524288 = TRUSTED_FOR_DELEGATION).
+        type: integer
+        default: 524288
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; exit 0 } catch { exit 1 }
+        install: |
+          if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+            Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+          } else {
+            Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        shell: powershell
+        description: The ActiveDirectory PowerShell module (RSAT) is installed (install step adds it from Windows
+          Update)
+    execute:
+      shell: powershell
+      command: |
+        try { Get-ADObject -LDAPFilter '(UserAccountControl:1.2.840.113556.1.4.803:=#{uac_prop})' -Server #{domain} -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+    success_criteria: Get-ADObject runs the delegation query against the domain without error.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: LDAP filters with 1.2.840.113556.1.4.803 and 524288 (unconstrained delegation) from workstations.
+      false_positives: Security assessments and AD hygiene tools.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 7dc85580-c55f-4ffe-bee8-f56c40d99531
+    name: Domain users listed with PowerView Get-DomainUser
+    description: Loads PowerView and lists domain users with Get-DomainUser.
+    source:
+      type: art
+      art_guid: 93662494-5ed7-4454-a04c-8c8372808ac2
+      art_name: Get-DomainUser with PowerView
+      changes: PowerView comes from the hash-pinned manifest (ART downloads it from PowerSploit's master branch at
+        run time); skipped when not domain-joined; success checks PowerView loaded and the query ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: powerview
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview}")
+        if (-not (Get-Command Get-DomainUser -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Get-DomainUser -Verbose -ErrorAction Stop | Select-Object -First 20 samaccountname } catch { Write-Error $_; exit 1 }
+    success_criteria: PowerView loads and Get-DomainUser returns users.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: AMSI or 4104 events naming PowerView functions, then many LDAP queries.
+      false_positives: Authorised assessments.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 7b29f5f4-65af-4c02-b7fe-9fbc6b17e93e
+    name: Domain users listed with the [adsisearcher] accelerator
+    description: Lists domain users through the .NET DirectorySearcher type accelerator, which needs no extra modules
+      or tools.
+    source:
+      type: art
+      art_guid: 02e8be5a-3065-4e54-8cc8-a14d138834d3
+      art_name: Enumerate Active Directory Users with ADSISearcher
+      changes: Skipped on hosts that are not domain-joined; success checks users were returned.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        $all = ([adsisearcher]"objectcategory=user").FindAll(); ([adsisearcher]"objectcategory=user").FindOne()
+        if (-not $all -or $all.Count -eq 0) { Write-Error "no users were returned"; exit 1 }
+        $all | Select-Object -First 20 Path
+    success_criteria: DirectorySearcher returns at least one user object.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: '[adsisearcher] in script block logs with broad filters such as objectcategory=user.'
+      false_positives: Admin scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 548f162b-3323-455f-91d1-175c9eff937a
+    name: Group Policies linked to OUs listed with [adsisearcher]
+    description: Walks every organizational unit and prints the Group Policy objects linked to it, revealing how policy
+      is applied across the domain.
+    source:
+      type: art
+      art_guid: 7ab0205a-34e4-4a44-9b04-e1541d1a57be
+      art_name: Enumerate Linked Policies In ADSISearcher Discovery
+      changes: Skipped on hosts that are not domain-joined; errors stop the test (ART would report success); the one-liner
+        is otherwise ART's.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        $ErrorActionPreference = 'Stop'
+        try {
+            (([adsisearcher]'(objectcategory=organizationalunit)').FindAll()).Path | %{if(([ADSI]"$_").gPlink){Write-Host "[+] OU Path:"([ADSI]"$_").Path;$a=((([ADSI]"$_").gplink) -replace "[[;]" -split "]");for($i=0;$i -lt $a.length;$i++){if($a[$i]){Write-Host "Policy Path[$i]:"([ADSI]($a[$i]).Substring(0,$a[$i].length-1)).Path;Write-Host "Policy Name[$i]:"([ADSI]($a[$i]).Substring(0,$a[$i].length-1)).DisplayName} };Write-Output "`n" }}
+        } catch { Write-Error $_; exit 1 }
+    success_criteria: The OU search runs and every linked policy is printed without error.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: ADSI queries reading gPLink across all OUs from a workstation.
+      false_positives: GPO reporting tools.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 7de4e5bf-bf86-4cf1-b2db-7a3f4f67470d
+    name: Group Policies linked to the domain root listed with [adsisearcher]
+    description: Prints the Group Policy objects linked at the root of the domain.
+    source:
+      type: art
+      art_guid: 00c652e2-0750-4ca6-82ff-0204684a6fe4
+      art_name: Enumerate Root Domain linked policies Discovery
+      changes: Skipped on hosts that are not domain-joined; errors stop the test; the one-liner is otherwise ART's.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        $ErrorActionPreference = 'Stop'
+        try {
+            (([adsisearcher]'').SearchRooT).Path | %{if(([ADSI]"$_").gPlink){Write-Host "[+] Domain Path:"([ADSI]"$_").Path;$a=((([ADSI]"$_").gplink) -replace "[[;]" -split "]");for($i=0;$i -lt $a.length;$i++){if($a[$i]){Write-Host "Policy Path[$i]:"([ADSI]($a[$i]).Substring(0,$a[$i].length-1)).Path;Write-Host "Policy Name[$i]:"([ADSI]($a[$i]).Substring(0,$a[$i].length-1)).DisplayName} };Write-Output "`n" }}
+        } catch { Write-Error $_; exit 1 }
+    success_criteria: The domain root's linked policies are printed without error.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: ADSI queries reading gPLink on the domain root from a workstation.
+      false_positives: GPO reporting tools.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 394d57fd-964d-4776-b644-b8b0804616c0
+    name: General domain information (through WinPwn)
+    description: Loads WinPwn and runs generaldomaininfo, which gathers domain, trust, and policy information. WinPwn
+      downloads further scripts from GitHub while it runs, so this test is not fully repeatable and needs internet
+      access.
+    source:
+      type: art
+      art_guid: ce483c35-c74b-45a7-a670-631d1e69db3d
+      art_name: WinPwn - generaldomaininfo
+      changes: WinPwn.ps1 comes from the hash-pinned manifest; runs in its own working folder, which cleanup removes;
+        skipped without a domain or GitHub access; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-domaininfo
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command generaldomaininfo -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { generaldomaininfo -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    success_criteria: WinPwn loads and generaldomaininfo completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and 4104 show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 18afb010-a1f8-484b-9e12-7e8c31b4aeb7
+    name: Domain usernames tested with Kerbrute (Kerberos pre-authentication)
+    description: Checks which names in a short list are valid domain accounts by sending Kerberos AS-REQs without
+      pre-authentication. It does not cause account lockouts. The list is ten generic names (test, test1, ...).
+    source:
+      type: art
+      art_guid: f450461c-18d1-4452-9f0d-2c42c3f08624
+      art_name: Kerbrute - userenum
+      changes: Kerbrute comes from the hash-pinned manifest; ART's username list is written inline; runs in its own
+        folder; skipped when not domain-joined; success checks Kerbrute finished; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      Domain:
+        description: Domain name.
+        type: string
+        default: $env:USERDOMAIN
+      DomainController:
+        description: Domain controller or DNS domain to send requests to.
+        type: string
+        default: $env:UserDnsDomain
+      work_folder:
+        description: Folder for the username list.
+        type: path
+        default: $env:TEMP\simtest-kerbrute
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: kerbrute
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        "test","test1","test2","test3","test4","test5","test6","test7","test8","test9" | Set-Content -Path "#{work_folder}\username.txt"
+        $out = & "#{tool:kerbrute}" userenum -d #{Domain} --dc #{DomainController} "#{work_folder}\username.txt" 2>&1 | Out-String
+        Write-Output $out
+        if ($out -notmatch 'Tested') { Write-Error "Kerbrute did not finish (blocked?)"; exit 1 }
+    success_criteria: Kerbrute tests every name in the list against the domain controller and reports how many it
+      tested.
+    cleanup:
+      shell: powershell
+      command: Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Bursts of Kerberos AS-REQs (event 4768) for many accounts from one host, many with result 0x6 (unknown
+        principal).
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+      - https://github.com/ropnop/kerbrute
+
+  - id: b59e52a5-e514-43ab-a881-8f3160c0d653
+    name: NTLM logon events exported on the domain controller through WMIC
+    description: Uses wmic /node to start wevtutil on the logon server (a domain controller), exporting NTLM authentication
+      events (4776) to C:\ntlmusers.evtx there, which reveals active user names. It starts a process on the domain
+      controller and needs admin rights on it; run only in a lab domain.
+    source:
+      type: art
+      art_guid: b8a563d4-a836-4993-a74e-0a19b8481bfe
+      art_name: Wevtutil - Discover NTLM Users Remote
+      changes: Waits for the export to appear before checking success and cleaning up (ART's cleanup can run before
+        the file exists and leave it on the domain controller); skipped without wmic or admin access to the DC's C$
+        share; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - check: if ((Get-Command wmic -ErrorAction SilentlyContinue) -and (Test-Path ("\\" + $env:LOGONSERVER.Trim("\\")
+          + "\c$"))) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is installed and the logon server's C$ share is reachable with admin rights
+    execute:
+      shell: powershell
+      command: |
+        $target = $env:LOGONSERVER.Trim("\\")
+        $IpAddress = [System.Net.Dns]::GetHostAddresses($target) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1 -ExpandProperty IPAddressToString
+        wmic.exe /node:$IpAddress process call create 'wevtutil epl Security C:\\ntlmusers.evtx /q:\"Event[System[(EventID=4776)]]"'
+        for ($i = 0; $i -lt 60 -and -not (Test-Path "\\$IpAddress\c$\ntlmusers.evtx"); $i++) { Start-Sleep -Seconds 2 }
+        if (-not (Test-Path "\\$IpAddress\c$\ntlmusers.evtx")) { Write-Error "the export did not appear on the domain controller"; exit 1 }
+    success_criteria: wevtutil runs on the domain controller and C:\ntlmusers.evtx appears there.
+    cleanup:
+      shell: powershell
+      command: |
+        $target = $env:LOGONSERVER.Trim("\\")
+        Remove-Item -Path "\\$target\c$\ntlmusers.evtx" -Force -ErrorAction SilentlyContinue
+      verify: |
+        $target = $env:LOGONSERVER.Trim("\\")
+        if (Test-Path "\\$target\c$\ntlmusers.evtx") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'On the DC: wmiprvse.exe starting wevtutil.exe epl Security; on the source: wmic.exe /node: process
+        call create.'
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: d25a345e-d497-45de-9fac-1b9c7004f31e
+    name: Computer object read with every property (exposes LAPS passwords)
+    description: Reads a computer object with Get-ADComputer -Properties *, which returns LAPS password attributes
+      if the caller may read them. Output can contain a local admin password, so it is never stored.
+    source:
+      type: art
+      art_guid: 394012d9-2164-4d4f-b9e5-acf30ba933fe
+      art_name: Suspicious LAPS Attributes Query with Get-ADComputer all properties
+      changes: Skipped without a domain or the ActiveDirectory module; output is never stored; success checks the
+        object was returned.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      hostname:
+        description: Computer to read.
+        type: string
+        default: $env:computername
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; exit 0 } catch { exit 1 }
+        install: |
+          if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+            Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+          } else {
+            Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        shell: powershell
+        description: The ActiveDirectory PowerShell module (RSAT) is installed (install step adds it from Windows
+          Update)
+    execute:
+      shell: powershell
+      command: |
+        try { $c = Get-ADComputer #{hostname} -Properties * -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+        $c
+        if (-not $c) { exit 1 }
+    sensitive_output: true
+    success_criteria: Get-ADComputer returns the computer object with all properties.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Directory service access (4662) on LAPS attributes (ms-Mcs-AdmPwd, msLAPS-Password) by unexpected accounts.
+      false_positives: LAPS administrators and helpdesk tools.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 149c693f-94b2-409c-89be-08b1ba37990c
+    name: Legacy LAPS password attributes read with Get-ADComputer
+    description: Reads the legacy LAPS password and expiry attributes of a computer. Output can contain a local admin
+      password, so it is never stored.
+    source:
+      type: art
+      art_guid: 6e85bdf9-7bc4-4259-ac0f-f0cb39964443
+      art_name: Suspicious LAPS Attributes Query with Get-ADComputer ms-Mcs-AdmPwd property
+      changes: Skipped without a domain or the ActiveDirectory module; output is never stored; success checks the
+        query ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      hostname:
+        description: Computer to read.
+        type: string
+        default: $env:computername
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; exit 0 } catch { exit 1 }
+        install: |
+          if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+            Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+          } else {
+            Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        shell: powershell
+        description: The ActiveDirectory PowerShell module (RSAT) is installed (install step adds it from Windows
+          Update)
+    execute:
+      shell: powershell
+      command: |
+        try { $c = Get-ADComputer #{hostname} -Properties ms-Mcs-AdmPwd, ms-Mcs-AdmPwdExpirationTime -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+        $c
+        if (-not $c) { exit 1 }
+    sensitive_output: true
+    success_criteria: Get-ADComputer returns the computer object with the requested LAPS attributes.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Reads of ms-Mcs-AdmPwd (4662) by accounts that are not LAPS readers.
+      false_positives: LAPS administrators.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 310f65e8-6263-4b24-a25e-6ed64c18ab5f
+    name: Every computer object read with every property
+    description: Reads every computer in the domain with all properties, which includes LAPS passwords where readable.
+      Output can contain passwords, so it is never stored.
+    source:
+      type: art
+      art_guid: ffbcfd62-15d6-4989-a21a-80bfc8e58bb5
+      art_name: Suspicious LAPS Attributes Query with Get-ADComputer all properties and SearchScope
+      changes: Skipped without a domain or the ActiveDirectory module; output is never stored; success checks computers
+        were returned.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - check: try { Import-Module ActiveDirectory -ErrorAction Stop; exit 0 } catch { exit 1 }
+        install: |
+          if ((Get-CimInstance -ClassName Win32_OperatingSystem).ProductType -eq 1) {
+            Add-WindowsCapability -Name (Get-WindowsCapability -Name RSAT.ActiveDirectory.DS* -Online).Name -Online
+          } else {
+            Install-WindowsFeature RSAT-AD-PowerShell
+          }
+        shell: powershell
+        description: The ActiveDirectory PowerShell module (RSAT) is installed (install step adds it from Windows
+          Update)
+    execute:
+      shell: powershell
+      command: |
+        try { $c = Get-ADComputer -SearchScope Subtree -Filter "name -like '*'" -Properties * -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+        $c | Select-Object -First 5
+        if (-not $c) { exit 1 }
+    sensitive_output: true
+    success_criteria: Get-ADComputer returns computer objects with all properties.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Broad Get-ADComputer -Properties * queries and LAPS attribute reads from workstations.
+      false_positives: Inventory scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 4242b732-a844-4d54-84c5-6863de96ff4f
+    name: Every computer object read with AdFind (all attributes)
+    description: Dumps all attributes of every computer object with AdFind, which includes LAPS passwords where readable.
+      Output can contain passwords, so it is never stored.
+    source:
+      type: art
+      art_guid: abf00f6c-9983-4d9a-afbc-6b1c6c6448e1
+      art_name: Suspicious LAPS Attributes Query with adfind all properties
+      changes: AdFind comes from the hash-pinned manifest; skipped when not domain-joined; output is never stored;
+        the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      optional_args:
+        description: Extra AdFind arguments, for example -h <DC> to target a server.
+        type: string
+        default: ''
+      domain:
+        description: Domain or DC to query.
+        type: string
+        default: $env:USERDOMAIN
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: adfind
+    execute:
+      shell: powershell
+      command: |
+        & "#{tool:adfind}" #{optional_args} -h #{domain} -s subtree -f "objectclass=computer" *
+        if ($LASTEXITCODE -ne 0) { Write-Error "AdFind failed"; exit 1 }
+    sensitive_output: true
+    success_criteria: AdFind returns the computer objects and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: AdFind.exe reading all computer attributes; LAPS attribute reads (4662).
+      false_positives: Some AD administrators use AdFind.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 54bf28bc-c108-4e8e-ad04-1de7d7671b5e
+    name: Legacy LAPS password attributes read with AdFind
+    description: Reads the legacy LAPS password and expiry attributes of every computer with AdFind. Output can contain
+      passwords, so it is never stored.
+    source:
+      type: art
+      art_guid: 51a98f96-0269-4e09-a10f-e307779a8b05
+      art_name: Suspicious LAPS Attributes Query with adfind ms-Mcs-AdmPwd
+      changes: AdFind comes from the hash-pinned manifest; skipped when not domain-joined; output is never stored;
+        the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      optional_args:
+        description: Extra AdFind arguments, for example -h <DC> to target a server.
+        type: string
+        default: ''
+      domain:
+        description: Domain or DC to query.
+        type: string
+        default: $env:USERDOMAIN
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - tool: adfind
+    execute:
+      shell: powershell
+      command: |
+        & "#{tool:adfind}" #{optional_args} -h #{domain} -s subtree -f "objectclass=computer" ms-Mcs-AdmPwd, ms-Mcs-AdmPwdExpirationTime
+        if ($LASTEXITCODE -ne 0) { Write-Error "AdFind failed"; exit 1 }
+    sensitive_output: true
+    success_criteria: AdFind returns the LAPS attributes and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: AdFind.exe asking for ms-Mcs-AdmPwd is high fidelity.
+      false_positives: None expected outside LAPS administration.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: b6e8a9fd-2d1c-43a2-be35-4eaeba148223
+    name: Domain users listed from Linux with ldapsearch
+    description: Binds to a domain controller with ldapsearch and lists the distinguished names under CN=Users. Set
+      the domain with --arg domain=<name> --arg top_level_domain=<tld> --arg user=<user@domain>, and the password
+      in SIMTEST_LDAP_PASSWORD.
+    source:
+      type: art
+      art_guid: 096b6d2a-b63f-4100-8fa0-525da4cd25ca
+      art_name: Active Directory Domain Search
+      changes: The password comes from an environment variable instead of an input with a default password; skipped
+        until the domain and password are set; the exit code is the success check.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      domain:
+        description: Domain label, for example 'corp' in corp.example. Required.
+        type: string
+        default: ''
+      top_level_domain:
+        description: Top-level part of the domain, for example 'example'.
+        type: string
+        default: test
+      user:
+        description: Account to bind as (user@domain).
+        type: string
+        default: user@example.test
+    dependencies:
+      - check: command -v ldapsearch >/dev/null 2>&1
+        shell: sh
+        description: ldapsearch is installed (ldap-utils or openldap-clients)
+      - check: '[ -n "#{domain}" ] && [ -n "$SIMTEST_LDAP_PASSWORD" ]'
+        shell: sh
+        description: The domain (--arg domain=...) and SIMTEST_LDAP_PASSWORD are set
+    execute:
+      shell: sh
+      command: |
+        ldapsearch -H ldap://#{domain}.#{top_level_domain}:389 -x -D "#{user}" -w "$SIMTEST_LDAP_PASSWORD" -b "CN=Users,DC=#{domain},DC=#{top_level_domain}" -s sub -a always -z 1000 dn
+    success_criteria: ldapsearch binds and returns the user entries.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Simple (cleartext) LDAP binds from Linux hosts and broad searches of CN=Users.
+      false_positives: Linux systems integrated with AD use LDAP binds; check the source host and account.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: 942769d0-622b-49ab-9f74-435f21bbb5b4
+    name: Domain dumped from Linux with ldapdomaindump
+    description: Uses ldapdomaindump to pull users, groups, computers and policy from a domain controller into HTML,
+      JSON and grep-able files. Set --arg target_ip=<DC> --arg username=<DOMAIN\user>, and the password in SIMTEST_LDAP_PASSWORD.
+    source:
+      type: art
+      art_guid: a54d497e-8dbe-4558-9895-44944baa395f
+      art_name: Account Enumeration with LDAPDomainDump
+      changes: The password comes from an environment variable instead of an input with a default password; output
+        goes to its own folder; skipped until the target and password are set; success checks the dump files exist;
+        cleanup is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      username:
+        description: Account in DOMAIN\user form.
+        type: string
+        default: domain\user
+      target_ip:
+        description: Domain controller IP or host name. Required.
+        type: string
+        default: ''
+      output_folder:
+        description: Folder the dump is written to.
+        type: path
+        default: /tmp/simtest-ldapdomaindump
+    dependencies:
+      - check: python3 -c 'import ldapdomaindump' 2>/dev/null && command -v ldapdomaindump >/dev/null
+        install: python3 -m pip install ldapdomaindump future
+        shell: sh
+        description: Python 3 with ldapdomaindump is installed (install step uses pip)
+      - check: '[ -n "#{target_ip}" ] && [ -n "$SIMTEST_LDAP_PASSWORD" ]'
+        shell: sh
+        description: The target (--arg target_ip=...) and SIMTEST_LDAP_PASSWORD are set
+    execute:
+      shell: sh
+      command: |
+        ldapdomaindump -u "#{username}" -p "$SIMTEST_LDAP_PASSWORD" #{target_ip} -o "#{output_folder}" || exit 1
+        ls "#{output_folder}"/domain_users.* >/dev/null 2>&1 || { echo "no dump files were written" >&2; exit 1; }
+    success_criteria: ldapdomaindump writes its domain_users and related files into output_folder.
+    cleanup:
+      shell: sh
+      command: rm -rf "#{output_folder}"
+      verify: '[ ! -e "#{output_folder}" ]'
+    analyst_notes:
+      triage: One host reading the whole directory over LDAP in a short time; python processes talking to DCs on 389/636.
+      false_positives: Authorised assessments.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml
+
+  - id: d00b04fd-f7b4-44fa-9997-02c0b44c9f2f
+    name: Domain users exported to CSV with csvde
+    description: Exports all user accounts and selected attributes (name, UPN, mail, description, groups) to a CSV
+      file with csvde, a built-in tool on hosts with the AD DS tools.
+    source:
+      type: art
+      art_guid: 303d67f0-3b7a-4a27-8fc9-995239ae8c51
+      art_name: Enumerate Active Directory Users with csvde
+      changes: The CSV goes to %TEMP% instead of the current folder; skipped where csvde is not installed or the host
+        is not domain-joined; success checks the file was written; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host is joined to an Active Directory domain
+      - check: where csvde >nul 2>&1
+        shell: cmd
+        description: csvde.exe is installed (AD DS tools)
+    execute:
+      shell: cmd
+      command: |
+        csvde -f "%TEMP%\simtest-users.csv" -r "(&(objectClass=user)(objectCategory=person))" -l "DN,sAMAccountName,userPrincipalName,mail,displayName,description,memberOf" || exit /b 1
+        if not exist "%TEMP%\simtest-users.csv" exit /b 1
+    success_criteria: csvde writes the user export to %TEMP%\simtest-users.csv.
+    cleanup:
+      shell: cmd
+      command: del /q "%TEMP%\simtest-users.csv" >nul 2>&1
+      verify: if exist "%TEMP%\simtest-users.csv" (exit /b 1) else (exit /b 0)
+    analyst_notes:
+      triage: csvde.exe run outside domain controllers or admin servers.
+      false_positives: Administrators exporting users.
+    references:
+      - https://attack.mitre.org/techniques/T1087/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.002/T1087.002.yaml

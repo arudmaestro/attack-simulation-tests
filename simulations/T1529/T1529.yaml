@@ -1,0 +1,824 @@
+attack_technique: T1529
+display_name: System Shutdown/Reboot
+tactics:
+  - impact
+description: |
+  Adversaries shut down or reboot systems to disrupt availability, to finish destructive actions (wipers often reboot to make the damage take effect), or to force a reboot into a state they prepared. On hypervisors, ransomware stops every VM so their disks can be encrypted.
+
+  Tests that can be cancelled (scheduled shutdowns) are automated and cancelled in cleanup; those that take the host down at once are guided, so an operator runs them on a host they can afford to lose.
+defenses:
+  - Restricting the shutdown right (SeShutdownPrivilege) and hypervisor administration to the accounts that need
+    it.
+  - Alerting on unscheduled shutdowns and mass VM power-offs.
+tests:
+  - id: 63d9ff41-839a-4af7-b7a9-426b8e5da786
+    name: Shutdown scheduled with shutdown /s (cancelled in cleanup)
+    description: Schedules a Windows shutdown with shutdown /s, then cleanup cancels it with shutdown /a before it
+      happens.
+    source:
+      type: art
+      art_guid: ad254fa8-45c0-403b-8c77-e00b3d3e7a64
+      art_name: Shutdown System - Windows
+      changes: The shutdown is scheduled with a delay (default 60 seconds on Windows, one minute elsewhere) and cancelled
+        in cleanup, so the command and its events are produced without taking the host down (ART shuts down at once);
+        set the delay to 0 or 'now' only on a host you can afford to lose, because cleanup cannot cancel it then;
+        cleanup checks no shutdown is still pending.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      timeout:
+        description: Seconds before shutdown.
+        type: integer
+        default: 60
+    execute:
+      shell: cmd
+      command: |
+        shutdown /s /t #{timeout} || exit /b 1
+    success_criteria: shutdown accepts the scheduled shutdown (event 1074 is written).
+    cleanup:
+      shell: cmd
+      command: shutdown /a
+      verify: |
+        shutdown /a >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: c3c45c8d-ee94-4c40-9ee6-b9a188c02864
+    name: Restart scheduled with shutdown /r (cancelled in cleanup)
+    description: Schedules a Windows restart with shutdown /r, then cleanup cancels it with shutdown /a before it
+      happens.
+    source:
+      type: art
+      art_guid: f4648f0d-bf78-483c-bafc-3ec99cd1c302
+      art_name: Restart System - Windows
+      changes: The shutdown is scheduled with a delay (default 60 seconds on Windows, one minute elsewhere) and cancelled
+        in cleanup, so the command and its events are produced without taking the host down (ART shuts down at once);
+        set the delay to 0 or 'now' only on a host you can afford to lose, because cleanup cannot cancel it then;
+        cleanup checks no shutdown is still pending.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      timeout:
+        description: Seconds before restart.
+        type: integer
+        default: 60
+    execute:
+      shell: cmd
+      command: |
+        shutdown /r /t #{timeout} || exit /b 1
+    success_criteria: shutdown accepts the scheduled restart (event 1074 is written).
+    cleanup:
+      shell: cmd
+      command: shutdown /a
+      verify: |
+        shutdown /a >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: 04fe9b72-2971-40ad-a9a2-9cc648136584
+    name: Restart scheduled with shutdown -r (cancelled in cleanup)
+    description: Schedules a restart with shutdown -r, then cleanup cancels it (shutdown -c on Linux, stopping the
+      pending shutdown process on macOS).
+    source:
+      type: art
+      art_guid: 6326dbc4-444b-4c04-88f4-27e94d0327cb
+      art_name: Restart System via `shutdown` - FreeBSD/macOS/Linux
+      changes: The shutdown is scheduled with a delay (default 60 seconds on Windows, one minute elsewhere) and cancelled
+        in cleanup, so the command and its events are produced without taking the host down (ART shuts down at once);
+        set the delay to 0 or 'now' only on a host you can afford to lose, because cleanup cannot cancel it then;
+        success checks the shutdown is pending; cleanup checks it was cancelled.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      timeout:
+        description: When to shut down (shutdown time syntax).
+        type: string
+        default: '+1'
+    execute:
+      shell: sh
+      command: |
+        if [ "$(uname)" = "Darwin" ]; then sudo shutdown -r #{timeout} >/dev/null 2>&1 & else shutdown -r #{timeout} || exit 1; fi
+        sleep 2
+        if [ "$(uname)" = "Darwin" ]; then pgrep -x shutdown >/dev/null || exit 1; else [ -f /run/systemd/shutdown/scheduled ] || pgrep -x shutdown >/dev/null || exit 1; fi
+    success_criteria: The shutdown is accepted and pending.
+    cleanup:
+      shell: sh
+      command: if [ "$(uname)" = "Darwin" ]; then sudo killall shutdown 2>/dev/null; else shutdown -c 2>/dev/null
+        || pkill -x shutdown; fi; true
+      verify: if [ "$(uname)" = "Darwin" ]; then ! pgrep -x shutdown >/dev/null; else [ ! -f /run/systemd/shutdown/scheduled
+        ] && ! pgrep -x shutdown >/dev/null; fi
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: db4d5104-e664-4b56-9af9-83661fa27c3a
+    name: Shutdown scheduled with shutdown -h (cancelled in cleanup)
+    description: Schedules a shutdown with shutdown -h, then cleanup cancels it (shutdown -c on Linux, stopping the
+      pending shutdown process on macOS).
+    source:
+      type: art
+      art_guid: 4963a81e-a3ad-4f02-adda-812343b351de
+      art_name: Shutdown System via `shutdown` - FreeBSD/macOS/Linux
+      changes: The shutdown is scheduled with a delay (default 60 seconds on Windows, one minute elsewhere) and cancelled
+        in cleanup, so the command and its events are produced without taking the host down (ART shuts down at once);
+        set the delay to 0 or 'now' only on a host you can afford to lose, because cleanup cannot cancel it then;
+        success checks the shutdown is pending; cleanup checks it was cancelled.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      timeout:
+        description: When to shut down (shutdown time syntax).
+        type: string
+        default: '+1'
+    execute:
+      shell: sh
+      command: |
+        if [ "$(uname)" = "Darwin" ]; then sudo shutdown -h #{timeout} >/dev/null 2>&1 & else shutdown -h #{timeout} || exit 1; fi
+        sleep 2
+        if [ "$(uname)" = "Darwin" ]; then pgrep -x shutdown >/dev/null || exit 1; else [ -f /run/systemd/shutdown/scheduled ] || pgrep -x shutdown >/dev/null || exit 1; fi
+    success_criteria: The shutdown is accepted and pending.
+    cleanup:
+      shell: sh
+      command: if [ "$(uname)" = "Darwin" ]; then sudo killall shutdown 2>/dev/null; else shutdown -c 2>/dev/null
+        || pkill -x shutdown; fi; true
+      verify: if [ "$(uname)" = "Darwin" ]; then ! pgrep -x shutdown >/dev/null; else [ ! -f /run/systemd/shutdown/scheduled
+        ] && ! pgrep -x shutdown >/dev/null; fi
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: 3d71d6e3-ca5d-4e1b-a9fb-c8106323c84b
+    name: Host rebooted with reboot (guided)
+    description: 'Reboots the host immediately with reboot. This is a guided test: the host goes down at once, so
+      the runner cannot drive it or clean up afterwards.'
+    source:
+      type: art
+      art_guid: 47d0b042-a918-40ab-8cf9-150ffe919027
+      art_name: Restart System via `reboot` - FreeBSD/macOS/Linux
+      changes: 'Converted to a guided (manual) test: the command takes the host down immediately, so an automated
+        run would lose its connection mid-test and could never report a result.'
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        On the lab host, as root, run: reboot
+        Press Enter once the host is back, b if something blocked it, or s to skip.
+    success_criteria: The host shuts down, reboots or logs the user off as the command says.
+    cleanup:
+      shell: manual
+      command: echo When the host is back, check services and anything that was running came back up.
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: 44b00637-c4b8-40b5-96ee-d2df01b78dda
+    name: Host powered off with halt -p (guided)
+    description: 'Halts and powers off the host with halt -p. This is a guided test: the host goes down at once, so
+      the runner cannot drive it or clean up afterwards.'
+    source:
+      type: art
+      art_guid: 918f70ab-e1ef-49ff-bc57-b27021df84dd
+      art_name: Shutdown System via `halt` - FreeBSD/Linux
+      changes: 'Converted to a guided (manual) test: the command takes the host down immediately, so an automated
+        run would lose its connection mid-test and could never report a result.'
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        On the lab host, as root, run: halt -p
+        Then power the host back on.
+        Press Enter once the host is back, b if something blocked it, or s to skip.
+    success_criteria: The host shuts down, reboots or logs the user off as the command says.
+    cleanup:
+      shell: manual
+      command: echo When the host is back, check services and anything that was running came back up.
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: 1e22a950-eff5-47c2-839b-4251a0defdae
+    name: Host rebooted with halt -r (guided, FreeBSD-style)
+    description: 'Reboots the host with halt -r, as on FreeBSD. This is a guided test: the host goes down at once,
+      so the runner cannot drive it or clean up afterwards.'
+    source:
+      type: art
+      art_guid: 7b1cee42-320f-4890-b056-d65c8b884ba5
+      art_name: Reboot System via `halt` - FreeBSD
+      changes: 'Converted to a guided (manual) test: the command takes the host down immediately, so an automated
+        run would lose its connection mid-test and could never report a result.'
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        On the lab host (FreeBSD), as root, run: halt -r
+        Press Enter once the host is back, b if something blocked it, or s to skip.
+    success_criteria: The host shuts down, reboots or logs the user off as the command says.
+    cleanup:
+      shell: manual
+      command: echo When the host is back, check services and anything that was running came back up.
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: 7b626441-39a6-4893-9d74-eaafdb898416
+    name: Host rebooted with halt --reboot (guided)
+    description: 'Reboots the host with halt --reboot. This is a guided test: the host goes down at once, so the runner
+      cannot drive it or clean up afterwards.'
+    source:
+      type: art
+      art_guid: 78f92e14-f1e9-4446-b3e9-f1b921f2459e
+      art_name: Reboot System via `halt` - Linux
+      changes: 'Converted to a guided (manual) test: the command takes the host down immediately, so an automated
+        run would lose its connection mid-test and could never report a result.'
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        On the lab host, as root, run: halt --reboot
+        Press Enter once the host is back, b if something blocked it, or s to skip.
+    success_criteria: The host shuts down, reboots or logs the user off as the command says.
+    cleanup:
+      shell: manual
+      command: echo When the host is back, check services and anything that was running came back up.
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: 85324dcc-03f5-4843-ab12-cffd146ef0f5
+    name: Host powered off with poweroff (guided)
+    description: 'Powers off the host with poweroff. This is a guided test: the host goes down at once, so the runner
+      cannot drive it or clean up afterwards.'
+    source:
+      type: art
+      art_guid: 73a90cd2-48a2-4ac5-8594-2af35fa909fa
+      art_name: Shutdown System via `poweroff` - FreeBSD/Linux
+      changes: 'Converted to a guided (manual) test: the command takes the host down immediately, so an automated
+        run would lose its connection mid-test and could never report a result.'
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        On the lab host, as root, run: poweroff
+        Then power the host back on.
+        Press Enter once the host is back, b if something blocked it, or s to skip.
+    success_criteria: The host shuts down, reboots or logs the user off as the command says.
+    cleanup:
+      shell: manual
+      command: echo When the host is back, check services and anything that was running came back up.
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: 711417b0-50b0-4f89-89e2-279e41b9fa53
+    name: Host rebooted with poweroff -r (guided, FreeBSD-style)
+    description: 'Reboots the host with poweroff -r 3, as on FreeBSD. This is a guided test: the host goes down at
+      once, so the runner cannot drive it or clean up afterwards.'
+    source:
+      type: art
+      art_guid: 5a282e50-86ff-438d-8cef-8ae01c9e62e1
+      art_name: Reboot System via `poweroff` - FreeBSD
+      changes: 'Converted to a guided (manual) test: the command takes the host down immediately, so an automated
+        run would lose its connection mid-test and could never report a result.'
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        On the lab host (FreeBSD), as root, run: poweroff -r 3
+        Press Enter once the host is back, b if something blocked it, or s to skip.
+    success_criteria: The host shuts down, reboots or logs the user off as the command says.
+    cleanup:
+      shell: manual
+      command: echo When the host is back, check services and anything that was running came back up.
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: 1259461b-71ca-4bbe-a6f2-04822a2a88d9
+    name: Host rebooted with poweroff --reboot (guided)
+    description: 'Reboots the host with poweroff --reboot. This is a guided test: the host goes down at once, so the
+      runner cannot drive it or clean up afterwards.'
+    source:
+      type: art
+      art_guid: 61303105-ff60-427b-999e-efb90b314e41
+      art_name: Reboot System via `poweroff` - Linux
+      changes: 'Converted to a guided (manual) test: the command takes the host down immediately, so an automated
+        run would lose its connection mid-test and could never report a result.'
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        On the lab host, as root, run: poweroff --reboot
+        Press Enter once the host is back, b if something blocked it, or s to skip.
+    success_criteria: The host shuts down, reboots or logs the user off as the command says.
+    cleanup:
+      shell: manual
+      command: echo When the host is back, check services and anything that was running came back up.
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: df060da7-e074-4254-aa29-4057da37cd99
+    name: User logged off with shutdown /l (guided)
+    description: 'Logs off the current interactive user with shutdown /l, as ransomware does to make users leave their
+      sessions. This is a guided test: the host goes down at once, so the runner cannot drive it or clean up afterwards.'
+    source:
+      type: art
+      art_guid: 3d8c25b5-7ff5-4c9d-b21f-85ebd06654a4
+      art_name: Logoff System - Windows
+      changes: 'Converted to a guided (manual) test: the command takes the host down immediately, so an automated
+        run would lose its connection mid-test and could never report a result.'
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        In an interactive session on the lab host, from an elevated prompt, run: shutdown /l
+        Press Enter once the host is back, b if something blocked it, or s to skip.
+    success_criteria: The host shuts down, reboots or logs the user off as the command says.
+    cleanup:
+      shell: manual
+      command: echo When the host is back, check services and anything that was running came back up.
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: 1d3e825f-58ac-4a79-907f-8184d425580c
+    name: Host rebooted through /proc/sysrq-trigger (guided)
+    description: 'Writes b to /proc/sysrq-trigger, which reboots at once without syncing disks or stopping services,
+      as wipers do. This is a guided test: the host goes down at once, so the runner cannot drive it or clean up afterwards.'
+    source:
+      type: art
+      art_guid: d2a1f4bc-a064-4223-8281-a086dce5423c
+      art_name: Abuse of Linux Magic System Request Key for Reboot
+      changes: 'Converted to a guided (manual) test: the command takes the host down immediately, so an automated
+        run would lose its connection mid-test and could never report a result.'
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        1. Note the current value: cat /proc/sys/kernel/sysrq
+        2. As root run: echo 1 > /proc/sys/kernel/sysrq ; echo b > /proc/sysrq-trigger
+        3. After the reboot, set /proc/sys/kernel/sysrq back if it differs.
+        Press Enter once the host is back, b if something blocked it, or s to skip.
+    success_criteria: The host shuts down, reboots or logs the user off as the command says.
+    cleanup:
+      shell: manual
+      command: echo When the host is back, check services and anything that was running came back up.
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill).
+      false_positives: Patching and maintenance reboots; correlate with change windows and the account involved.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: bbc337a4-a47c-40f1-81a3-b3582ba879a6
+    name: ESXi virtual machines killed with pkill
+    description: Kills every VM process on an ESXi host with pkill -9 vmx-*, as ESXi ransomware does before encrypting
+      the VM files. Every running VM on the host stops, so use a lab host only.
+    source:
+      type: art
+      art_guid: 987c9b4d-a637-42db-b1cb-e9e242c3991b
+      art_name: ESXi - Terminates VMs using pkill
+      changes: The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART pipes
+        an empty line into plink and keeps the password in an input); plink comes from the hash-pinned manifest; the
+        commands are written inline; the VMs running before are recorded on the host and started again in cleanup
+        (ART leaves every VM down); the test is skipped unless you confirm with --arg confirm_stop_all_vms=yes; success
+        checks every recorded VM is off; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+      confirm_stop_all_vms:
+        description: Set to yes to confirm every running VM on this lab host may be stopped (they are started again
+          in cleanup).
+        type: string
+        default: 'no'
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          if /i not "#{confirm_stop_all_vms}"=="yes" exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host, hostkey and SIMTEST_ESXI_PASSWORD are set, and confirm_stop_all_vms is yes
+    execute:
+      shell: cmd
+      command: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo for id in $(vim-cmd vmsvc/getallvms ^| awk 'NR^>1 {print $1}'); do vim-cmd vmsvc/power.getstate $id ^| grep -q "Powered on" ^&^& echo $id; done ^> /tmp/simtest-running-vms.txt
+        >> "%TEMP%\simtest-esx.txt" echo [ -s /tmp/simtest-running-vms.txt ] ^|^| { echo no running VMs; exit 1; }
+        >> "%TEMP%\simtest-esx.txt" echo pkill -9 vmx-*
+        >> "%TEMP%\simtest-esx.txt" echo sleep 10
+        >> "%TEMP%\simtest-esx.txt" echo for id in $(cat /tmp/simtest-running-vms.txt); do vim-cmd vmsvc/power.getstate $id ^| grep -q "Powered on" ^&^& exit 1; done
+        >> "%TEMP%\simtest-esx.txt" echo exit 0
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}" || exit /b 1
+      timeout_seconds: 900
+    success_criteria: Every VM that was running is stopped.
+    cleanup:
+      shell: cmd
+      command: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo [ -f /tmp/simtest-running-vms.txt ] ^|^| exit 0
+        >> "%TEMP%\simtest-esx.txt" echo for id in $(cat /tmp/simtest-running-vms.txt); do vim-cmd vmsvc/power.on $id; done
+        >> "%TEMP%\simtest-esx.txt" echo exit 0
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}"
+      verify: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo [ -f /tmp/simtest-running-vms.txt ] ^|^| exit 0
+        >> "%TEMP%\simtest-esx.txt" echo for id in $(cat /tmp/simtest-running-vms.txt); do vim-cmd vmsvc/power.getstate $id ^| grep -q "Powered on" ^|^| exit 1; done
+        >> "%TEMP%\simtest-esx.txt" echo rm -f /tmp/simtest-running-vms.txt
+        >> "%TEMP%\simtest-esx.txt" echo exit 0
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}" || exit /b 1
+        del /q "%TEMP%\simtest-esx.txt" >nul 2>&1
+        exit /b 0
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill). vmx processes ending without a guest shutdown.
+      false_positives: Virtualisation admins during maintenance.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: fd20feca-8c20-4c82-a52f-8876f87855a2
+    name: ESXi virtual machines force-killed with esxcli (AvosLocker)
+    description: Lists running VMs with esxcli and force-kills each one, as the AvosLocker ransomware does. Every
+      running VM on the host stops, so use a lab host only.
+    source:
+      type: art
+      art_guid: 189f7d6e-9442-4160-9bc3-5e4104d93ece
+      art_name: ESXi - Avoslocker enumerates VMs and forcefully kills VMs
+      changes: The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART pipes
+        an empty line into plink and keeps the password in an input); plink comes from the hash-pinned manifest; the
+        commands are written inline; the VMs running before are recorded on the host and started again in cleanup
+        (ART leaves every VM down); the test is skipped unless you confirm with --arg confirm_stop_all_vms=yes; success
+        checks every recorded VM is off; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+      confirm_stop_all_vms:
+        description: Set to yes to confirm every running VM on this lab host may be stopped (they are started again
+          in cleanup).
+        type: string
+        default: 'no'
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          if /i not "#{confirm_stop_all_vms}"=="yes" exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host, hostkey and SIMTEST_ESXI_PASSWORD are set, and confirm_stop_all_vms is yes
+    execute:
+      shell: cmd
+      command: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo for id in $(vim-cmd vmsvc/getallvms ^| awk 'NR^>1 {print $1}'); do vim-cmd vmsvc/power.getstate $id ^| grep -q "Powered on" ^&^& echo $id; done ^> /tmp/simtest-running-vms.txt
+        >> "%TEMP%\simtest-esx.txt" echo [ -s /tmp/simtest-running-vms.txt ] ^|^| { echo no running VMs; exit 1; }
+        >> "%TEMP%\simtest-esx.txt" echo esxcli --formatter=csv --format-param=fields=="WorldID,DisplayName" vm process list ^| tail -n +2 ^| awk -F ',' '{system("esxcli vm process kill --type=force --world-id=" $1)}'
+        >> "%TEMP%\simtest-esx.txt" echo sleep 10
+        >> "%TEMP%\simtest-esx.txt" echo for id in $(cat /tmp/simtest-running-vms.txt); do vim-cmd vmsvc/power.getstate $id ^| grep -q "Powered on" ^&^& exit 1; done
+        >> "%TEMP%\simtest-esx.txt" echo exit 0
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}" || exit /b 1
+      timeout_seconds: 900
+    success_criteria: Every VM that was running is stopped.
+    cleanup:
+      shell: cmd
+      command: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo [ -f /tmp/simtest-running-vms.txt ] ^|^| exit 0
+        >> "%TEMP%\simtest-esx.txt" echo for id in $(cat /tmp/simtest-running-vms.txt); do vim-cmd vmsvc/power.on $id; done
+        >> "%TEMP%\simtest-esx.txt" echo exit 0
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}"
+      verify: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo [ -f /tmp/simtest-running-vms.txt ] ^|^| exit 0
+        >> "%TEMP%\simtest-esx.txt" echo for id in $(cat /tmp/simtest-running-vms.txt); do vim-cmd vmsvc/power.getstate $id ^| grep -q "Powered on" ^|^| exit 1; done
+        >> "%TEMP%\simtest-esx.txt" echo rm -f /tmp/simtest-running-vms.txt
+        >> "%TEMP%\simtest-esx.txt" echo exit 0
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}" || exit /b 1
+        del /q "%TEMP%\simtest-esx.txt" >nul 2>&1
+        exit /b 0
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill). esxcli vm process kill in shell.log.
+      false_positives: Virtualisation admins during maintenance.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml
+
+  - id: 2a34ac02-dda3-4f60-a224-e0399f4c46f4
+    name: ESXi virtual machines powered off with vim-cmd
+    description: Powers off every VM with vim-cmd vmsvc/power.off, as several ESXi ransomware families do. Every running
+      VM on the host stops, so use a lab host only.
+    source:
+      type: art
+      art_guid: 622cc1a0-45e7-428c-aed7-c96dd605fbe6
+      art_name: ESXi - vim-cmd Used to Power Off VMs
+      changes: The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART pipes
+        an empty line into plink and keeps the password in an input); plink comes from the hash-pinned manifest; the
+        commands are written inline; the VMs running before are recorded on the host and started again in cleanup
+        (ART leaves every VM down); the test is skipped unless you confirm with --arg confirm_stop_all_vms=yes; success
+        checks every recorded VM is off; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+      confirm_stop_all_vms:
+        description: Set to yes to confirm every running VM on this lab host may be stopped (they are started again
+          in cleanup).
+        type: string
+        default: 'no'
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          if /i not "#{confirm_stop_all_vms}"=="yes" exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host, hostkey and SIMTEST_ESXI_PASSWORD are set, and confirm_stop_all_vms is yes
+    execute:
+      shell: cmd
+      command: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo for id in $(vim-cmd vmsvc/getallvms ^| awk 'NR^>1 {print $1}'); do vim-cmd vmsvc/power.getstate $id ^| grep -q "Powered on" ^&^& echo $id; done ^> /tmp/simtest-running-vms.txt
+        >> "%TEMP%\simtest-esx.txt" echo [ -s /tmp/simtest-running-vms.txt ] ^|^| { echo no running VMs; exit 1; }
+        >> "%TEMP%\simtest-esx.txt" echo for i in `vim-cmd vmsvc/getallvms ^| awk 'NR^>1 {print $1}'`; do vim-cmd vmsvc/power.off $i ^& done
+        >> "%TEMP%\simtest-esx.txt" echo wait
+        >> "%TEMP%\simtest-esx.txt" echo sleep 10
+        >> "%TEMP%\simtest-esx.txt" echo for id in $(cat /tmp/simtest-running-vms.txt); do vim-cmd vmsvc/power.getstate $id ^| grep -q "Powered on" ^&^& exit 1; done
+        >> "%TEMP%\simtest-esx.txt" echo exit 0
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}" || exit /b 1
+      timeout_seconds: 900
+    success_criteria: Every VM that was running is stopped.
+    cleanup:
+      shell: cmd
+      command: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo [ -f /tmp/simtest-running-vms.txt ] ^|^| exit 0
+        >> "%TEMP%\simtest-esx.txt" echo for id in $(cat /tmp/simtest-running-vms.txt); do vim-cmd vmsvc/power.on $id; done
+        >> "%TEMP%\simtest-esx.txt" echo exit 0
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}"
+      verify: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo [ -f /tmp/simtest-running-vms.txt ] ^|^| exit 0
+        >> "%TEMP%\simtest-esx.txt" echo for id in $(cat /tmp/simtest-running-vms.txt); do vim-cmd vmsvc/power.getstate $id ^| grep -q "Powered on" ^|^| exit 1; done
+        >> "%TEMP%\simtest-esx.txt" echo rm -f /tmp/simtest-running-vms.txt
+        >> "%TEMP%\simtest-esx.txt" echo exit 0
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}" || exit /b 1
+        del /q "%TEMP%\simtest-esx.txt" >nul 2>&1
+        exit /b 0
+    analyst_notes:
+      triage: Shutdown and reboot commands outside maintenance windows (Windows System events 1074 and 1076, Security
+        4609; Linux journal 'System is rebooting', auth logs for shutdown/reboot/halt; ESXi hostd and vmkernel logs
+        for VM power-off or kill). vim-cmd vmsvc/power.off in shell.log.
+      false_positives: Virtualisation admins during maintenance.
+    references:
+      - https://attack.mitre.org/techniques/T1529/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1529/T1529.yaml

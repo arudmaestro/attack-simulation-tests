@@ -1,0 +1,765 @@
+attack_technique: T1685.002
+display_name: 'Disable or Modify Tools: Disable or Modify Cloud Log'
+tactics:
+  - defense-impairment
+description: |
+  Adversaries stop or reduce logging in cloud and SaaS environments: stopping or deleting CloudTrail trails, changing what they record, letting log files expire, deleting CloudWatch log groups or VPC flow logs, breaking the event hubs that stream logs to a SIEM, turning off Microsoft 365 audit ingestion or exempting accounts from mailbox auditing.
+
+  The control-plane call that does this is itself usually recorded before logging stops, so alerting on these specific calls is reliable. These tests create and remove real cloud resources; run them in dedicated lab accounts.
+defenses:
+  - Organisation-level trails and log sinks that member accounts cannot change (AWS Organizations trails, GCP aggregated
+    sinks).
+  - Service control policies or Azure Policy that deny logging changes to everyone except a break-glass role.
+  - Alerts on StopLogging, DeleteTrail, DeleteFlowLogs, Set-AdminAuditLogConfig and similar calls.
+tests:
+  - id: fa7d9380-00df-4caa-bb0d-0dd174c19e9f
+    name: AWS CloudTrail trail changed, stopped and deleted
+    description: 'Creates a CloudTrail trail and its S3 bucket, then does what attackers do to blind an account: changes
+      the trail, stops logging and deletes it. Use a dedicated lab account: the test creates and deletes real cloud
+      resources and is recorded in the account''s audit logs.'
+    source:
+      type: art
+      art_guid: 9c10dc6b-20bd-403a-8e67-50ef7d07ed4e
+      art_name: AWS - CloudTrail Changes
+      changes: ART builds the trail with Terraform files from its own folder; this version creates the trail and a
+        bucket (with the policy CloudTrail needs) with the AWS CLI, named after the account and region so cleanup
+        can find them; skipped if a trail with that name already exists, so a real trail is never touched; success
+        checks the trail is gone; cleanup deletes the bucket and is verified.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      cloudtrail_name:
+        description: Trail the test creates and deletes.
+        type: string
+        default: simtest-t1685-002-trail
+      bucket_prefix:
+        description: Prefix of the S3 bucket the test creates (account and region are appended).
+        type: string
+        default: simtest-t1685-002-ct
+      region:
+        description: AWS region.
+        type: string
+        default: us-east-1
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
+        shell: bash
+        description: The AWS CLI is installed and signed in to a lab account (aws sts get-caller-identity works)
+      - check: '! aws cloudtrail get-trail --name "#{cloudtrail_name}" --region "#{region}" >/dev/null 2>&1'
+        shell: bash
+        description: No trail named cloudtrail_name exists yet (the test never touches an existing trail)
+    execute:
+      shell: bash
+      command: |
+        acct=$(aws sts get-caller-identity --query Account --output text) || exit 1
+        bucket="#{bucket_prefix}-${acct}-#{region}"
+        if [ "#{region}" = "us-east-1" ]; then aws s3api create-bucket --bucket "$bucket" --region "#{region}" >/dev/null || exit 1
+        else aws s3api create-bucket --bucket "$bucket" --region "#{region}" --create-bucket-configuration LocationConstraint="#{region}" >/dev/null || exit 1; fi
+        cat > /tmp/simtest-ct-policy.json <<EOF
+        {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"cloudtrail.amazonaws.com"},"Action":"s3:GetBucketAcl","Resource":"arn:aws:s3:::${bucket}"},{"Effect":"Allow","Principal":{"Service":"cloudtrail.amazonaws.com"},"Action":"s3:PutObject","Resource":"arn:aws:s3:::${bucket}/AWSLogs/${acct}/*","Condition":{"StringEquals":{"s3:x-amz-acl":"bucket-owner-full-control"}}}]}
+        EOF
+        aws s3api put-bucket-policy --bucket "$bucket" --policy file:///tmp/simtest-ct-policy.json || exit 1
+        rm -f /tmp/simtest-ct-policy.json
+        aws cloudtrail create-trail --name "#{cloudtrail_name}" --s3-bucket-name "$bucket" --region "#{region}" >/dev/null || exit 1
+        aws cloudtrail start-logging --name "#{cloudtrail_name}" --region "#{region}" || exit 1
+        aws cloudtrail update-trail --name "#{cloudtrail_name}" --s3-bucket-name "$bucket" --is-multi-region-trail --region "#{region}" >/dev/null || exit 1
+        aws cloudtrail stop-logging --name "#{cloudtrail_name}" --region "#{region}" || exit 1
+        aws cloudtrail delete-trail --name "#{cloudtrail_name}" --region "#{region}" || exit 1
+        if aws cloudtrail get-trail --name "#{cloudtrail_name}" --region "#{region}" >/dev/null 2>&1; then echo "the trail still exists" >&2; exit 1; fi
+      timeout_seconds: 600
+    success_criteria: The trail is updated, stopped and deleted.
+    cleanup:
+      shell: bash
+      command: |
+        acct=$(aws sts get-caller-identity --query Account --output text) || exit 1
+        bucket="#{bucket_prefix}-${acct}-#{region}"
+        aws cloudtrail delete-trail --name "#{cloudtrail_name}" --region "#{region}" 2>/dev/null
+        aws s3 rm "s3://$bucket" --recursive --region "#{region}" >/dev/null 2>&1
+        aws s3api delete-bucket --bucket "$bucket" --region "#{region}" 2>/dev/null
+      verify: |-
+        acct=$(aws sts get-caller-identity --query Account --output text) || exit 1
+        bucket="#{bucket_prefix}-${acct}-#{region}"
+        ! aws cloudtrail get-trail --name "#{cloudtrail_name}" --region "#{region}" >/dev/null 2>&1 && ! aws s3api head-bucket --bucket "$bucket" --region "#{region}" 2>/dev/null
+    analyst_notes:
+      triage: CloudTrail UpdateTrail, StopLogging and DeleteTrail events (GuardDuty Stealth:IAMUser/CloudTrailLoggingDisabled).
+      false_positives: Account administrators reorganising trails; StopLogging is almost never routine.
+    references:
+      - https://attack.mitre.org/techniques/T1685/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.002/T1685.002.yaml
+
+  - id: 1a82e26d-8efc-4d79-9a58-ce4239d0cb57
+    name: Azure Event Hub deleted
+    description: 'Creates a resource group, an Event Hubs namespace and an event hub, then deletes the event hub,
+      as attackers do to break log streaming to a SIEM. Use a dedicated lab account: the test creates and deletes
+      real cloud resources and is recorded in the account''s audit logs.'
+    source:
+      type: art
+      art_guid: 5e09bed0-7d33-453b-9bf3-caea32bff719
+      art_name: Azure - Eventhub Deletion
+      changes: ART builds the resources with Terraform and signs in with the retired AzureAD module; this version
+        uses the Azure CLI, which must already be signed in (az login), and creates its own resource group; skipped
+        if that resource group already exists, so cleanup can never delete someone else's; success checks the event
+        hub is gone; cleanup deletes the resource group and is verified.
+    platforms:
+      - azure
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      resource_group:
+        description: Resource group the test creates and deletes.
+        type: string
+        default: simtest-t1685-002-rg
+      location:
+        description: Azure region.
+        type: string
+        default: eastus
+      event_hub_name:
+        description: Event hub the test creates and deletes.
+        type: string
+        default: simtest-eventhub
+    dependencies:
+      - check: command -v az >/dev/null 2>&1 && az account show >/dev/null 2>&1
+        shell: bash
+        description: The Azure CLI is installed and signed in to a lab subscription (az login)
+      - check: '[ "$(az group exists -n "#{resource_group}")" = "false" ]'
+        shell: bash
+        description: The resource group does not exist yet (cleanup deletes it)
+    execute:
+      shell: bash
+      command: |
+        sub=$(az account show --query id -o tsv) || exit 1
+        ns="simtest-ns-${sub:0:8}"
+        az group create -n "#{resource_group}" -l "#{location}" >/dev/null || exit 1
+        az eventhubs namespace create -g "#{resource_group}" -n "$ns" -l "#{location}" --sku Basic >/dev/null || exit 1
+        az eventhubs eventhub create -g "#{resource_group}" --namespace-name "$ns" -n "#{event_hub_name}" >/dev/null || exit 1
+        az eventhubs eventhub delete -g "#{resource_group}" --namespace-name "$ns" -n "#{event_hub_name}" || exit 1
+        if az eventhubs eventhub show -g "#{resource_group}" --namespace-name "$ns" -n "#{event_hub_name}" >/dev/null 2>&1; then echo "the event hub still exists" >&2; exit 1; fi
+      timeout_seconds: 1200
+    success_criteria: The event hub is created and then deleted.
+    cleanup:
+      shell: bash
+      command: if [ "$(az group exists -n "#{resource_group}")" = "true" ]; then az group delete -n "#{resource_group}"
+        --yes; fi
+      verify: '[ "$(az group exists -n "#{resource_group}")" = "false" ]'
+    analyst_notes:
+      triage: 'Azure Activity Log: Microsoft.EventHub/namespaces/eventhubs/delete, especially for hubs used by diagnostic
+        settings or SIEM connectors.'
+      false_positives: Infrastructure changes by platform teams; check whether the hub fed a SIEM.
+    references:
+      - https://attack.mitre.org/techniques/T1685/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.002/T1685.002.yaml
+
+  - id: a9212eb1-f077-4697-94e8-f71f5e67f55d
+    name: Microsoft 365 unified audit log ingestion turned off
+    description: Turns off unified audit log ingestion for the whole tenant with Set-AdminAuditLogConfig, so Exchange,
+      SharePoint, Teams and Entra activity stops being recorded in Purview audit. Changes can take up to an hour to
+      apply. Use a lab tenant only.
+    source:
+      type: art
+      art_guid: 1ee572f3-056c-4632-a7fc-7e7c42b1543c
+      art_name: Office 365 - Exchange Audit Log Disabled
+      changes: Credentials come from SIMTEST_M365_USER and SIMTEST_M365_PASSWORD instead of inputs with defaults;
+        the previous setting is recorded and put back exactly (ART always sets the opposite value); success reads
+        the setting back; cleanup reconnects, restores and checks it.
+    platforms:
+      - m365
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: if ((Get-Module -ListAvailable ExchangeOnlineManagement) -and $env:SIMTEST_M365_USER -and $env:SIMTEST_M365_PASSWORD)
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        install: Install-Module -Name ExchangeOnlineManagement -Scope CurrentUser -Force
+        description: The ExchangeOnlineManagement module is installed and SIMTEST_M365_USER and SIMTEST_M365_PASSWORD
+          are set (an Exchange admin in a lab tenant, without MFA)
+    execute:
+      shell: powershell
+      command: |
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; exit 1 }
+        $was = (Get-AdminAuditLogConfig).UnifiedAuditLogIngestionEnabled
+        Set-Content -Path "$env:TEMP\simtest-ual-was.txt" -Value $was
+        Set-AdminAuditLogConfig -UnifiedAuditLogIngestionEnabled $false
+        if ((Get-AdminAuditLogConfig).UnifiedAuditLogIngestionEnabled) { Write-Error "audit log ingestion is still on"; exit 1 }
+        Disconnect-ExchangeOnline -Confirm:$false
+      timeout_seconds: 600
+    success_criteria: UnifiedAuditLogIngestionEnabled reads False.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-ual-was.txt") {
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; return }
+            Set-AdminAuditLogConfig -UnifiedAuditLogIngestionEnabled ([bool]::Parse((Get-Content "$env:TEMP\simtest-ual-was.txt").Trim()))
+            Disconnect-ExchangeOnline -Confirm:$false
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-ual-was.txt")) { exit 0 }
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; exit 1 }
+        $ok = ((Get-AdminAuditLogConfig).UnifiedAuditLogIngestionEnabled -eq [bool]::Parse((Get-Content "$env:TEMP\simtest-ual-was.txt").Trim()))
+        Disconnect-ExchangeOnline -Confirm:$false
+        if ($ok) { Remove-Item "$env:TEMP\simtest-ual-was.txt" -Force; exit 0 } else { exit 1 }
+    analyst_notes:
+      triage: Set-AdminAuditLogConfig with UnifiedAuditLogIngestionEnabled False (it is itself audited before ingestion
+        stops); a tenant whose audit log goes quiet.
+      false_positives: None expected; this is almost never turned off legitimately.
+    references:
+      - https://attack.mitre.org/techniques/T1685/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.002/T1685.002.yaml
+
+  - id: 19578f5b-51c9-4ed4-8d4c-25251ff1eb25
+    name: AWS CloudTrail logging disabled through event selectors (Stratus Red Team)
+    description: 'Uses Stratus Red Team to create a trail and then change its event selectors so that no management
+      events are recorded, which keeps the trail looking healthy while it logs nothing. Stratus creates and removes
+      its own resources. Use a dedicated lab account: the test creates and deletes real cloud resources and is recorded
+      in the account''s audit logs.'
+    source:
+      type: art
+      art_guid: a27418de-bdce-4ebd-b655-38f11142bf0c
+      art_name: AWS - Disable CloudTrail Logging Through Event Selectors using Stratus
+      changes: Stratus is used from PATH instead of a copy downloaded into the ART folder from the latest release;
+        cleanup removes only this technique's resources (ART's stratus cleanup --all also tears down other Stratus
+        techniques someone else may be running) and checks Stratus reports it as cold; the detonate exit code is the
+        success check.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      aws_region:
+        description: AWS region Stratus uses.
+        type: string
+        default: us-west-2
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
+        shell: bash
+        description: The AWS CLI is installed and signed in to a lab account (aws sts get-caller-identity works)
+      - check: command -v stratus >/dev/null 2>&1
+        shell: bash
+        description: 'Stratus Red Team is installed and on PATH (for example: brew install datadog/stratus-red-team/stratus-red-team,
+          or a release binary from github.com/DataDog/stratus-red-team)'
+    execute:
+      shell: bash
+      command: |
+        export AWS_REGION="#{aws_region}"
+        stratus warmup aws.defense-evasion.cloudtrail-event-selectors || exit 1
+        stratus detonate aws.defense-evasion.cloudtrail-event-selectors --force || exit 1
+      timeout_seconds: 1200
+    success_criteria: Stratus warms up and detonates the technique without errors.
+    cleanup:
+      shell: bash
+      command: |
+        export AWS_REGION="#{aws_region}"
+        stratus cleanup aws.defense-evasion.cloudtrail-event-selectors
+      verify: |-
+        export AWS_REGION="#{aws_region}"
+        stratus status 2>/dev/null | grep "aws.defense-evasion.cloudtrail-event-selectors" | grep -q COLD
+    analyst_notes:
+      triage: PutEventSelectors calls that exclude management events or set ReadWriteType None. GuardDuty and Security
+        Hub may flag these too.
+      false_positives: Platform teams changing logging; correlate with change tickets.
+    references:
+      - https://attack.mitre.org/techniques/T1685/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.002/T1685.002.yaml
+      - https://stratus-red-team.cloud/
+
+  - id: 82a8feb2-492a-4920-90f7-0aa80a105418
+    name: AWS CloudTrail logs expired through an S3 lifecycle rule (Stratus Red Team)
+    description: 'Uses Stratus Red Team to create a trail and then add a lifecycle rule to its bucket that deletes
+      log files after one day. Stratus creates and removes its own resources. Use a dedicated lab account: the test
+      creates and deletes real cloud resources and is recorded in the account''s audit logs.'
+    source:
+      type: art
+      art_guid: 22d89a2f-d475-4895-b2d4-68626d49c029
+      art_name: AWS - CloudTrail Logs Impairment Through S3 Lifecycle Rule using Stratus
+      changes: Stratus is used from PATH instead of a copy downloaded into the ART folder from the latest release;
+        cleanup removes only this technique's resources (ART's stratus cleanup --all also tears down other Stratus
+        techniques someone else may be running) and checks Stratus reports it as cold; the detonate exit code is the
+        success check.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      aws_region:
+        description: AWS region Stratus uses.
+        type: string
+        default: us-west-2
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
+        shell: bash
+        description: The AWS CLI is installed and signed in to a lab account (aws sts get-caller-identity works)
+      - check: command -v stratus >/dev/null 2>&1
+        shell: bash
+        description: 'Stratus Red Team is installed and on PATH (for example: brew install datadog/stratus-red-team/stratus-red-team,
+          or a release binary from github.com/DataDog/stratus-red-team)'
+    execute:
+      shell: bash
+      command: |
+        export AWS_REGION="#{aws_region}"
+        stratus warmup aws.defense-evasion.cloudtrail-lifecycle-rule || exit 1
+        stratus detonate aws.defense-evasion.cloudtrail-lifecycle-rule --force || exit 1
+      timeout_seconds: 1200
+    success_criteria: Stratus warms up and detonates the technique without errors.
+    cleanup:
+      shell: bash
+      command: |
+        export AWS_REGION="#{aws_region}"
+        stratus cleanup aws.defense-evasion.cloudtrail-lifecycle-rule
+      verify: |-
+        export AWS_REGION="#{aws_region}"
+        stratus status 2>/dev/null | grep "aws.defense-evasion.cloudtrail-lifecycle-rule" | grep -q COLD
+    analyst_notes:
+      triage: PutBucketLifecycle (PutBucketLifecycleConfiguration) on CloudTrail buckets with short expiration. GuardDuty
+        and Security Hub may flag these too.
+      false_positives: Platform teams changing logging; correlate with change tickets.
+    references:
+      - https://attack.mitre.org/techniques/T1685/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.002/T1685.002.yaml
+      - https://stratus-red-team.cloud/
+
+  - id: decdc353-f129-4c34-8783-c49fcc7007bd
+    name: AWS VPC flow logs removed (Stratus Red Team)
+    description: 'Uses Stratus Red Team to create a VPC with flow logs and then delete the flow logs, as attackers
+      do to hide network activity. Stratus creates and removes its own resources. Use a dedicated lab account: the
+      test creates and deletes real cloud resources and is recorded in the account''s audit logs.'
+    source:
+      type: art
+      art_guid: 93c150f5-ad7b-4ee3-8992-df06dec2ac79
+      art_name: AWS - Remove VPC Flow Logs using Stratus
+      changes: Stratus is used from PATH instead of a copy downloaded into the ART folder from the latest release;
+        cleanup removes only this technique's resources (ART's stratus cleanup --all also tears down other Stratus
+        techniques someone else may be running) and checks Stratus reports it as cold; the detonate exit code is the
+        success check.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      aws_region:
+        description: AWS region Stratus uses.
+        type: string
+        default: us-west-2
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
+        shell: bash
+        description: The AWS CLI is installed and signed in to a lab account (aws sts get-caller-identity works)
+      - check: command -v stratus >/dev/null 2>&1
+        shell: bash
+        description: 'Stratus Red Team is installed and on PATH (for example: brew install datadog/stratus-red-team/stratus-red-team,
+          or a release binary from github.com/DataDog/stratus-red-team)'
+    execute:
+      shell: bash
+      command: |
+        export AWS_REGION="#{aws_region}"
+        stratus warmup aws.defense-evasion.vpc-remove-flow-logs || exit 1
+        stratus detonate aws.defense-evasion.vpc-remove-flow-logs --force || exit 1
+      timeout_seconds: 1200
+    success_criteria: Stratus warms up and detonates the technique without errors.
+    cleanup:
+      shell: bash
+      command: |
+        export AWS_REGION="#{aws_region}"
+        stratus cleanup aws.defense-evasion.vpc-remove-flow-logs
+      verify: |-
+        export AWS_REGION="#{aws_region}"
+        stratus status 2>/dev/null | grep "aws.defense-evasion.vpc-remove-flow-logs" | grep -q COLD
+    analyst_notes:
+      triage: DeleteFlowLogs events. GuardDuty and Security Hub may flag these too.
+      false_positives: Platform teams changing logging; correlate with change tickets.
+    references:
+      - https://attack.mitre.org/techniques/T1685/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.002/T1685.002.yaml
+      - https://stratus-red-team.cloud/
+
+  - id: faf7f577-ecb9-4021-961a-7c5333707da9
+    name: AWS CloudWatch log group created and deleted
+    description: 'Creates a CloudWatch Logs log group and deletes it, as attackers delete log groups to destroy evidence.
+      Use a dedicated lab account: the test creates and deletes real cloud resources and is recorded in the account''s
+      audit logs.'
+    source:
+      type: art
+      art_guid: 89422c87-b57b-4a04-a8ca-802bb9d06121
+      art_name: AWS - CloudWatch Log Group Deletes
+      changes: The log group name starts with simtest; skipped if it already exists, so a real log group is never
+        deleted; success checks it is gone; cleanup removes a leftover group and is verified.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      cloudwatch_log_group_name:
+        description: Log group to create and delete.
+        type: string
+        default: simtest-t1685-002-logs
+      region:
+        description: AWS region.
+        type: string
+        default: us-east-1
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
+        shell: bash
+        description: The AWS CLI is installed and signed in to a lab account (aws sts get-caller-identity works)
+      - check: '[ -z "$(aws logs describe-log-groups --log-group-name-prefix "#{cloudwatch_log_group_name}" --region
+          "#{region}" --query "logGroups[?logGroupName==''#{cloudwatch_log_group_name}''].logGroupName" --output text)"
+          ]'
+        shell: bash
+        description: No log group with that name exists yet (the test deletes it)
+    execute:
+      shell: bash
+      command: |
+        aws logs create-log-group --log-group-name "#{cloudwatch_log_group_name}" --region "#{region}" || exit 1
+        aws logs delete-log-group --log-group-name "#{cloudwatch_log_group_name}" --region "#{region}" || exit 1
+        [ -z "$(aws logs describe-log-groups --log-group-name-prefix "#{cloudwatch_log_group_name}" --region "#{region}" --query "logGroups[?logGroupName=='#{cloudwatch_log_group_name}'].logGroupName" --output text)" ] || exit 1
+    success_criteria: The log group is created and then deleted.
+    cleanup:
+      shell: bash
+      command: aws logs delete-log-group --log-group-name "#{cloudwatch_log_group_name}" --region "#{region}" 2>/dev/null;
+        true
+      verify: '[ -z "$(aws logs describe-log-groups --log-group-name-prefix "#{cloudwatch_log_group_name}" --region
+        "#{region}" --query "logGroups[?logGroupName==''#{cloudwatch_log_group_name}''].logGroupName" --output text)"
+        ]'
+    analyst_notes:
+      triage: CloudTrail DeleteLogGroup events, especially for groups that receive application or security logs.
+      false_positives: Infrastructure-as-code teardown.
+    references:
+      - https://attack.mitre.org/techniques/T1685/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.002/T1685.002.yaml
+
+  - id: 152f61f1-cc37-41df-8ec6-81896af1b68c
+    name: AWS CloudWatch log stream created and deleted
+    description: 'Creates a log group and a log stream in it, deletes the stream and then the group. Use a dedicated
+      lab account: the test creates and deletes real cloud resources and is recorded in the account''s audit logs.'
+    source:
+      type: art
+      art_guid: 33ca84bc-4259-4943-bd36-4655dc420932
+      art_name: AWS CloudWatch Log Stream Deletes
+      changes: The log group name starts with simtest; skipped if it already exists; success checks the group is gone;
+        cleanup removes a leftover group and is verified.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      cloudwatch_log_group_name:
+        description: Log group to create and delete.
+        type: string
+        default: simtest-t1685-002-streams
+      cloudwatch_log_stream_name:
+        description: Log stream to create and delete.
+        type: string
+        default: '20150601'
+      region:
+        description: AWS region.
+        type: string
+        default: us-west-2
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
+        shell: bash
+        description: The AWS CLI is installed and signed in to a lab account (aws sts get-caller-identity works)
+      - check: '[ -z "$(aws logs describe-log-groups --log-group-name-prefix "#{cloudwatch_log_group_name}" --region
+          "#{region}" --query "logGroups[?logGroupName==''#{cloudwatch_log_group_name}''].logGroupName" --output text)"
+          ]'
+        shell: bash
+        description: No log group with that name exists yet (the test deletes it)
+    execute:
+      shell: bash
+      command: |
+        aws logs create-log-group --log-group-name "#{cloudwatch_log_group_name}" --region "#{region}" || exit 1
+        aws logs create-log-stream --log-group-name "#{cloudwatch_log_group_name}" --log-stream-name "#{cloudwatch_log_stream_name}" --region "#{region}" || exit 1
+        aws logs delete-log-stream --log-group-name "#{cloudwatch_log_group_name}" --log-stream-name "#{cloudwatch_log_stream_name}" --region "#{region}" || exit 1
+        aws logs delete-log-group --log-group-name "#{cloudwatch_log_group_name}" --region "#{region}" || exit 1
+        [ -z "$(aws logs describe-log-groups --log-group-name-prefix "#{cloudwatch_log_group_name}" --region "#{region}" --query "logGroups[?logGroupName=='#{cloudwatch_log_group_name}'].logGroupName" --output text)" ] || exit 1
+    success_criteria: The stream and the group are created and then deleted.
+    cleanup:
+      shell: bash
+      command: aws logs delete-log-group --log-group-name "#{cloudwatch_log_group_name}" --region "#{region}" 2>/dev/null;
+        true
+      verify: '[ -z "$(aws logs describe-log-groups --log-group-name-prefix "#{cloudwatch_log_group_name}" --region
+        "#{region}" --query "logGroups[?logGroupName==''#{cloudwatch_log_group_name}''].logGroupName" --output text)"
+        ]'
+    analyst_notes:
+      triage: CloudTrail DeleteLogStream and DeleteLogGroup events.
+      false_positives: Infrastructure-as-code teardown.
+    references:
+      - https://attack.mitre.org/techniques/T1685/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.002/T1685.002.yaml
+
+  - id: 603f49ff-aee6-419b-96c4-b85016405131
+    name: Mailbox audit bypass turned on for an account
+    description: Turns on mailbox audit bypass for an account with Set-MailboxAuditBypassAssociation, so that account's
+      access to any mailbox is no longer audited. Set --arg target_email=<account in a lab tenant>.
+    source:
+      type: art
+      art_guid: c9a2f6fe-7197-488c-af6d-10c782121ca6
+      art_name: Office 365 - Set Audit Bypass For a Mailbox
+      changes: Credentials come from SIMTEST_M365_USER and SIMTEST_M365_PASSWORD instead of inputs with defaults;
+        the previous setting is recorded and put back exactly (ART always sets the opposite value); success reads
+        the setting back; cleanup reconnects, restores and checks it; skipped until target_email is set.
+    platforms:
+      - m365
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      target_email:
+        description: Account to exempt from mailbox auditing. Required.
+        type: string
+        default: ''
+    dependencies:
+      - check: if ((Get-Module -ListAvailable ExchangeOnlineManagement) -and $env:SIMTEST_M365_USER -and $env:SIMTEST_M365_PASSWORD)
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        install: Install-Module -Name ExchangeOnlineManagement -Scope CurrentUser -Force
+        description: The ExchangeOnlineManagement module is installed and SIMTEST_M365_USER and SIMTEST_M365_PASSWORD
+          are set (an Exchange admin in a lab tenant, without MFA)
+      - check: if ("#{target_email}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: target_email is set
+    execute:
+      shell: powershell
+      command: |
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; exit 1 }
+        $was = (Get-MailboxAuditBypassAssociation -Identity "#{target_email}").AuditBypassEnabled
+        Set-Content -Path "$env:TEMP\simtest-bypass-was.txt" -Value $was
+        Set-MailboxAuditBypassAssociation -Identity "#{target_email}" -AuditBypassEnabled $true
+        if (-not (Get-MailboxAuditBypassAssociation -Identity "#{target_email}").AuditBypassEnabled) { Write-Error "audit bypass is not on"; exit 1 }
+        Disconnect-ExchangeOnline -Confirm:$false
+      timeout_seconds: 600
+    success_criteria: AuditBypassEnabled reads True for the account.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-bypass-was.txt") {
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; return }
+            Set-MailboxAuditBypassAssociation -Identity "#{target_email}" -AuditBypassEnabled ([bool]::Parse((Get-Content "$env:TEMP\simtest-bypass-was.txt").Trim()))
+            Disconnect-ExchangeOnline -Confirm:$false
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-bypass-was.txt")) { exit 0 }
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; exit 1 }
+        $ok = ((Get-MailboxAuditBypassAssociation -Identity "#{target_email}").AuditBypassEnabled -eq [bool]::Parse((Get-Content "$env:TEMP\simtest-bypass-was.txt").Trim()))
+        Disconnect-ExchangeOnline -Confirm:$false
+        if ($ok) { Remove-Item "$env:TEMP\simtest-bypass-was.txt" -Force; exit 0 } else { exit 1 }
+    analyst_notes:
+      triage: Set-MailboxAuditBypassAssociation in the unified audit log; periodically list accounts with AuditBypassEnabled.
+      false_positives: Some backup and archiving service accounts are set up with bypass.
+    references:
+      - https://attack.mitre.org/techniques/T1685/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.002/T1685.002.yaml
+
+  - id: 58bc2583-09d6-4b7d-baf0-8bc1c63019d1
+    name: GCP Admin Activity audit log deletion attempted
+    description: Asks Cloud Logging to delete a project's Admin Activity audit log. Google keeps these logs in the
+      locked _Required bucket, so the request is normally refused; the attempt itself is what detections look for.
+      If it ever succeeds, the log entries are gone for good, so use a dedicated lab project. Set --arg project_id=<lab
+      project>.
+    source:
+      type: art
+      art_guid: d56152ec-01d9-42a2-877c-aac1f6ebe8e6
+      art_name: GCP - Delete Activity Event Log
+      changes: Uses --project instead of gcloud config set project, which changed the user's default project; skipped
+        until a project is given; success means the request reached Cloud Logging (refused or not), and a sign-in
+        or permission problem on the caller's side fails the test; nothing is created, so there is nothing to clean
+        up.
+    platforms:
+      - gcp
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      project_id:
+        description: Lab GCP project. Required.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v gcloud >/dev/null 2>&1 && [ -n "$(gcloud config get-value account 2>/dev/null)" ] && [ -n
+          "#{project_id}" ]
+        shell: bash
+        description: gcloud is installed and signed in, and project_id is set to a lab project
+    execute:
+      shell: bash
+      command: |
+        out=$(gcloud logging logs delete "projects/#{project_id}/logs/cloudaudit.googleapis.com%2Factivity" --project "#{project_id}" --quiet 2>&1)
+        rc=$?
+        echo "$out"
+        if [ $rc -eq 0 ]; then echo "The Admin Activity log was deleted."; exit 0; fi
+        if echo "$out" | grep -Eq "_Required|FAILED_PRECONDITION|cannot be deleted|INVALID_ARGUMENT"; then echo "Cloud Logging refused the deletion (expected): the attempt was made."; exit 0; fi
+        exit 1
+    success_criteria: The delete request reaches Cloud Logging, which deletes the log or refuses because the log is
+      locked.
+    cleanup:
+      shell: bash
+      command: 'true'
+    analyst_notes:
+      triage: 'Cloud Audit Logs: google.logging.v2.LoggingServiceV2.DeleteLog calls, especially against cloudaudit
+        logs.'
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.002/T1685.002.yaml
+
+  - id: 08dd068f-27ba-4625-a595-ccd4c16fadfb
+    name: AWS Config recorder stopped and deleted
+    description: 'Sets up AWS Config (a recorder and a delivery channel writing to a new S3 bucket), starts it, then
+      stops the recorder and deletes the delivery channel and the recorder, as attackers do to stop configuration
+      history being kept. Use a dedicated lab account: the test creates and deletes real cloud resources and is recorded
+      in the account''s audit logs. AWS allows one recorder per region, so the test only runs in a region with no
+      recorder; it may create the AWS Config service-linked role, which it leaves in place.'
+    source:
+      type: art
+      art_guid: 4608bc1b-e682-466b-a7d7-dbd76760db31
+      art_name: AWS - Config Logs Disabled
+      changes: ART's prerequisite mentions Terraform but never creates the recorder, so on a fresh account its commands
+        fail, and on a real account they delete the real recorder; this version only runs where no recorder exists,
+        creates its own, and removes everything it made; success checks the recorder is gone; cleanup is verified.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      configuration_recorder_name:
+        description: Recorder the test creates and deletes.
+        type: string
+        default: simtest-recorder
+      delivery_channel_name:
+        description: Delivery channel the test creates and deletes.
+        type: string
+        default: simtest-channel
+      bucket_prefix:
+        description: Prefix of the S3 bucket the test creates (account and region are appended).
+        type: string
+        default: simtest-t1685-002-cfg
+      region:
+        description: AWS region.
+        type: string
+        default: us-west-2
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
+        shell: bash
+        description: The AWS CLI is installed and signed in to a lab account (aws sts get-caller-identity works)
+      - check: '[ -z "$(aws configservice describe-configuration-recorders --region "#{region}" --query "ConfigurationRecorders[].name"
+          --output text)" ]'
+        shell: bash
+        description: No AWS Config recorder exists in the region yet (the test never touches a real one)
+    execute:
+      shell: bash
+      command: |
+        acct=$(aws sts get-caller-identity --query Account --output text) || exit 1
+        bucket="#{bucket_prefix}-${acct}-#{region}"
+        if [ "#{region}" = "us-east-1" ]; then aws s3api create-bucket --bucket "$bucket" --region "#{region}" >/dev/null || exit 1
+        else aws s3api create-bucket --bucket "$bucket" --region "#{region}" --create-bucket-configuration LocationConstraint="#{region}" >/dev/null || exit 1; fi
+        cat > /tmp/simtest-config-policy.json <<EOF
+        {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"config.amazonaws.com"},"Action":["s3:GetBucketAcl","s3:ListBucket"],"Resource":"arn:aws:s3:::${bucket}"},{"Effect":"Allow","Principal":{"Service":"config.amazonaws.com"},"Action":"s3:PutObject","Resource":"arn:aws:s3:::${bucket}/AWSLogs/${acct}/Config/*","Condition":{"StringEquals":{"s3:x-amz-acl":"bucket-owner-full-control"}}}]}
+        EOF
+        aws s3api put-bucket-policy --bucket "$bucket" --policy file:///tmp/simtest-config-policy.json || exit 1
+        rm -f /tmp/simtest-config-policy.json
+        aws iam get-role --role-name AWSServiceRoleForConfig >/dev/null 2>&1 || aws iam create-service-linked-role --aws-service-name config.amazonaws.com >/dev/null || exit 1
+        aws configservice put-configuration-recorder --region "#{region}" --configuration-recorder "name=#{configuration_recorder_name},roleARN=arn:aws:iam::${acct}:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig" --recording-group allSupported=true,includeGlobalResourceTypes=false || exit 1
+        aws configservice put-delivery-channel --region "#{region}" --delivery-channel "name=#{delivery_channel_name},s3BucketName=${bucket}" || exit 1
+        aws configservice start-configuration-recorder --configuration-recorder-name "#{configuration_recorder_name}" --region "#{region}" || exit 1
+        aws configservice stop-configuration-recorder --configuration-recorder-name "#{configuration_recorder_name}" --region "#{region}" || exit 1
+        echo "*** Configuration recorder stopped ***"
+        aws configservice delete-delivery-channel --delivery-channel-name "#{delivery_channel_name}" --region "#{region}" || exit 1
+        echo "*** Delivery channel deleted ***"
+        aws configservice delete-configuration-recorder --configuration-recorder-name "#{configuration_recorder_name}" --region "#{region}" || exit 1
+        echo "*** Configuration recorder deleted ***"
+        [ -z "$(aws configservice describe-configuration-recorders --region "#{region}" --query "ConfigurationRecorders[].name" --output text)" ] || exit 1
+      timeout_seconds: 600
+    success_criteria: The recorder runs, is stopped, and the delivery channel and recorder are deleted.
+    cleanup:
+      shell: bash
+      command: |
+        acct=$(aws sts get-caller-identity --query Account --output text) || exit 1
+        bucket="#{bucket_prefix}-${acct}-#{region}"
+        aws configservice stop-configuration-recorder --configuration-recorder-name "#{configuration_recorder_name}" --region "#{region}" 2>/dev/null
+        aws configservice delete-delivery-channel --delivery-channel-name "#{delivery_channel_name}" --region "#{region}" 2>/dev/null
+        aws configservice delete-configuration-recorder --configuration-recorder-name "#{configuration_recorder_name}" --region "#{region}" 2>/dev/null
+        aws s3 rm "s3://$bucket" --recursive --region "#{region}" >/dev/null 2>&1
+        aws s3api delete-bucket --bucket "$bucket" --region "#{region}" 2>/dev/null
+      verify: |-
+        acct=$(aws sts get-caller-identity --query Account --output text) || exit 1
+        bucket="#{bucket_prefix}-${acct}-#{region}"
+        [ -z "$(aws configservice describe-configuration-recorders --region "#{region}" --query "ConfigurationRecorders[?name=='#{configuration_recorder_name}'].name" --output text)" ] && ! aws s3api head-bucket --bucket "$bucket" --region "#{region}" 2>/dev/null
+    analyst_notes:
+      triage: CloudTrail StopConfigurationRecorder, DeleteDeliveryChannel and DeleteConfigurationRecorder events;
+        Security Hub control Config.1.
+      false_positives: None expected outside account decommissioning.
+    references:
+      - https://attack.mitre.org/techniques/T1685/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.002/T1685.002.yaml

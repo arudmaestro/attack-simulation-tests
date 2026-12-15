@@ -1,0 +1,99 @@
+attack_technique: T1685.004
+display_name: 'Disable or Modify Tools: Disable or Modify Linux Audit System Log'
+tactics:
+  - defense-impairment
+description: |
+  Adversaries turn off or weaken the Linux audit system (auditd), which records process execution, file access and privilege use for many security tools: deleting rules, turning auditing off, or editing the rule files so the changes survive a reboot.
+
+  Locking the rules with auditctl -e 2 makes them unchangeable until reboot and is the main defence.
+defenses:
+  - Locking audit rules with -e 2 at the end of the rule set.
+  - Forwarding audit records off the host and alerting when a host stops sending.
+tests:
+  - id: 216adad3-7291-4c63-ad16-04cc3459939a
+    name: All auditd rules deleted with auditctl -D
+    description: Deletes every loaded Linux audit rule with auditctl -D, so file, process and privilege events stop
+      being audited.
+    source:
+      type: art
+      art_guid: 33a29ab1-cabb-407f-9448-269041bf2856
+      art_name: Delete all auditd rules using auditctl
+      changes: The loaded rules are saved to a root-only file first and loaded back afterwards, then compared (ART
+        restarts auditd, which only works if the rules are also on disk); skipped if the rules are locked; success
+        checks no rules are left.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v auditctl >/dev/null 2>&1 && auditctl -s | grep -q "^enabled 1"
+        install: (yum install audit -y) || (apt-get install auditd -y) || (dnf install audit -y)
+        shell: sh
+        description: auditd is installed and enabled, and its rules are not locked (enabled 1, not 2)
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        auditctl -l > /var/tmp/simtest-audit.rules || exit 1
+        auditctl -D || exit 1
+        auditctl -l | grep -q "No rules" || [ -z "$(auditctl -l)" ] || exit 1
+    success_criteria: auditctl -l reports no rules.
+    cleanup:
+      shell: sh
+      command: '[ -f /var/tmp/simtest-audit.rules ] && ! grep -q "No rules" /var/tmp/simtest-audit.rules && auditctl
+        -R /var/tmp/simtest-audit.rules; true'
+      verify: '[ ! -f /var/tmp/simtest-audit.rules ] || { auditctl -l | cmp -s - /var/tmp/simtest-audit.rules && rm
+        -f /var/tmp/simtest-audit.rules; }'
+    analyst_notes:
+      triage: auditd's own CONFIG_CHANGE record for the rule deletion (it is logged before rules disappear); auditctl
+        run interactively.
+      false_positives: Configuration management reloading rules.
+    references:
+      - https://attack.mitre.org/techniques/T1685/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.004/T1685.004.yaml
+
+  - id: 646a340e-7723-4b92-8a68-3f2d5079a9c1
+    name: Linux auditing turned off with auditctl -e 0
+    description: Turns the kernel audit system off with auditctl -e 0. Rules stay loaded but nothing is recorded.
+    source:
+      type: art
+      art_guid: 7906f0a6-b527-46ee-9026-6e81a9184e08
+      art_name: Disable auditd using auditctl
+      changes: Skipped if auditing is not on or is locked; success and cleanup read the enabled flag back.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v auditctl >/dev/null 2>&1 && auditctl -s | grep -q "^enabled 1"
+        install: (yum install audit -y) || (apt-get install auditd -y) || (dnf install audit -y)
+        shell: sh
+        description: auditd is installed and enabled, and its rules are not locked (enabled 1, not 2)
+    execute:
+      shell: sh
+      command: |
+        auditctl -e 0 || exit 1
+        auditctl -s | grep -q "^enabled 0" || exit 1
+    success_criteria: auditctl -s reports enabled 0.
+    cleanup:
+      shell: sh
+      command: auditctl -e 1
+      verify: auditctl -s | grep -q "^enabled 1"
+    analyst_notes:
+      triage: auditd CONFIG_CHANGE record with audit_enabled=0; a host's audit log going quiet.
+      false_positives: None expected.
+    references:
+      - https://attack.mitre.org/techniques/T1685/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.004/T1685.004.yaml

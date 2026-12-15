@@ -1,0 +1,1198 @@
+attack_technique: T1686
+display_name: Disable or Modify System Firewall
+tactics:
+  - defense-impairment
+description: |
+  Adversaries turn host firewalls off or change their rules so they can reach services, move laterally, run proxies, or stop security tools from reporting. On Windows this is done with netsh, PowerShell's NetSecurity cmdlets or direct registry writes; on Linux with ufw, iptables or nftables; on ESXi with esxcli.
+
+  Firewall changes are logged by the firewall itself (Windows Firewall events, ufw logs) and by process and command-line telemetry. A firewall that is off, or a new allow rule for a remote-access port, is worth an alert on any server.
+defenses:
+  - Managing firewall configuration through Group Policy or configuration management and alerting on drift.
+  - Tamper protection in the EDR product, which blocks many firewall changes.
+  - Restricting who has local administrator and root rights.
+tests:
+  - id: 5d8dd7ec-8729-4348-89a2-ac064e73b48b
+    name: Windows Firewall turned off for the current profile (netsh advfirewall)
+    description: Turns Windows Defender Firewall off for the active profile with netsh advfirewall, as ransomware
+      and RATs do to open the host up.
+    source:
+      type: art
+      art_guid: 88d05800-a5e4-407e-9b53-ece4174f197f
+      art_name: Disable Microsoft Defender Firewall
+      changes: The firewall state of every profile is recorded first and restored exactly afterwards (ART turns the
+        firewall on, which may not be how the host was); success checks the firewall really went off; cleanup is verified;
+        marked as needing admin.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Get-NetFirewallProfile | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Enabled = [string]$_.Enabled } } | ConvertTo-Json | Set-Content "$env:TEMP\simtest-fw-profiles.json"
+        if (-not (Test-Path "$env:TEMP\simtest-fw-profiles.json")) { Write-Error "could not record the firewall profile state"; exit 1 }
+        netsh advfirewall set currentprofile state off
+        if ($LASTEXITCODE -ne 0) { Write-Error "netsh failed"; exit 1 }
+        if (-not (Get-NetFirewallProfile | Where-Object { [string]$_.Enabled -eq "False" })) { Write-Error "no profile was turned off"; exit 1 }
+    success_criteria: netsh turns the active profile's firewall off.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-fw-profiles.json") {
+            Get-Content -Raw "$env:TEMP\simtest-fw-profiles.json" | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { Set-NetFirewallProfile -Name $_.Name -Enabled $_.Enabled }
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-fw-profiles.json")) { exit 0 }
+        $saved = Get-Content -Raw "$env:TEMP\simtest-fw-profiles.json" | ConvertFrom-Json | ForEach-Object { $_ }
+        foreach ($p in $saved) { if ([string](Get-NetFirewallProfile -Name $p.Name).Enabled -ne $p.Enabled) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-fw-profiles.json" -Force
+        exit 0
+    analyst_notes:
+      triage: netsh advfirewall/firewall commands that turn a profile off; Windows Firewall events 2003 (setting changed)
+        and Security 4950; Defender for Endpoint firewall tamper alerts.
+      false_positives: Some installers and troubleshooting scripts turn the firewall off briefly; it should be rare
+        and change-ticketed.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 836c4b8b-0ed0-4b6a-bb59-fa13456b7925
+    name: Windows Firewall turned off through the registry (PublicProfile EnableFirewall = 0)
+    description: Sets EnableFirewall to 0 under the firewall service's PublicProfile key, turning the firewall off
+      for public networks without netsh.
+    source:
+      type: art
+      art_guid: afedc8c4-038c-4d82-b3e5-623a95f8a612
+      art_name: Disable Microsoft Defender Firewall via Registry
+      changes: Marked as needing admin; the runner records and restores the exact previous value (ART sets 1); the
+        exit code is the success check.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile
+        value: EnableFirewall
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\PublicProfile" /v "EnableFirewall" /t REG_DWORD /d 0 /f
+    success_criteria: reg.exe sets EnableFirewall to 0 and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes to FirewallPolicy\*\EnableFirewall (Sysmon 13).
+      false_positives: Some installers and troubleshooting scripts turn the firewall off briefly; it should be rare
+        and change-ticketed.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: e614aeed-2f95-4d5d-ad80-1cbfa5dd2c0b
+    name: Firewall rule groups for RDP and file sharing turned on
+    description: Turns on the built-in firewall rule groups for Remote Desktop and File and Printer Sharing with netsh,
+      opening RDP and SMB for lateral movement.
+    source:
+      type: art
+      art_guid: d9841bf8-f161-4c73-81e9-fd773a5ff8c1
+      art_name: Allow SMB and RDP on Microsoft Defender Firewall
+      changes: ART's cleanup runs netsh advfirewall reset, which wipes every firewall rule and setting on the host
+        back to Windows defaults; this version records each rule's state in the two groups and restores exactly that;
+        marked as needing admin; success checks the rules are on.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $rules = Get-NetFirewallRule -DisplayGroup "Remote Desktop", "File and Printer Sharing" -ErrorAction SilentlyContinue
+        if (-not $rules) { Write-Error "no firewall rules found in the groups (non-English Windows uses translated group names)"; exit 1 }
+        $rules | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Enabled = [string]$_.Enabled } } | ConvertTo-Json | Set-Content "$env:TEMP\simtest-fw-groups.json"
+        netsh advfirewall firewall set rule group="remote desktop" new enable=Yes
+        netsh advfirewall firewall set rule group="file and printer sharing" new enable=Yes
+        if ($LASTEXITCODE -ne 0) { Write-Error "netsh failed"; exit 1 }
+    success_criteria: netsh enables the Remote Desktop and File and Printer Sharing rule groups.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-fw-groups.json") {
+            Get-Content -Raw "$env:TEMP\simtest-fw-groups.json" | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { Set-NetFirewallRule -Name $_.Name -Enabled $_.Enabled -ErrorAction SilentlyContinue }
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-fw-groups.json")) { exit 0 }
+        $saved = Get-Content -Raw "$env:TEMP\simtest-fw-groups.json" | ConvertFrom-Json | ForEach-Object { $_ }
+        foreach ($r in $saved) { if ([string](Get-NetFirewallRule -Name $r.Name).Enabled -ne $r.Enabled) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-fw-groups.json" -Force
+        exit 0
+    analyst_notes:
+      triage: New inbound allow rules (Windows Firewall event 2004/2097, Security 4946), especially for remote-access
+        ports or programs in user folders.
+      false_positives: Administrators enabling RDP; rare outside change windows.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 9a286e07-488d-420e-b422-29c0c5ee6f9a
+    name: Inbound firewall port opened for a proxy (HARDRAIN-style)
+    description: Adds an inbound allow rule for TCP 450, as the North Korean HARDRAIN malware does to run a proxy
+      on the victim.
+    source:
+      type: art
+      art_guid: 15e57006-79dd-46df-9bf9-31bc24fb5a80
+      art_name: Opening ports for proxy - HARDRAIN
+      changes: Rule named 'SimTest HARDRAIN'; success checks the rule exists; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        netsh advfirewall firewall add rule name="SimTest HARDRAIN" action=allow dir=in protocol=TCP localport=450 || exit /b 1
+    success_criteria: The inbound allow rule for TCP 450 is created.
+    cleanup:
+      shell: powershell
+      command: Remove-NetFirewallRule -DisplayName "SimTest HARDRAIN" -ErrorAction SilentlyContinue
+      verify: if (Get-NetFirewallRule -DisplayName "SimTest HARDRAIN" -ErrorAction SilentlyContinue) { exit 1 } else
+        { exit 0 }
+    analyst_notes:
+      triage: New inbound allow rules (Windows Firewall event 2004/2097, Security 4946), especially for remote-access
+        ports or programs in user folders.
+      false_positives: Software installers add rules for their own programs; rules for RDP, SMB or user-writable paths
+        deserve a look.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: b01a3d17-8935-4540-b557-3f688a0a606d
+    name: Inbound firewall port opened for every profile
+    description: Adds an inbound allow rule for a local port (3389 by default) on every firewall profile with netsh.
+    source:
+      type: art
+      art_guid: 9636dd6e-7599-40d2-8eee-ac16434f35ed
+      art_name: Open a local port through Windows Firewall to any profile
+      changes: Rule named 'SimTest Open Port to Any'; success checks netsh succeeded; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      local_port:
+        description: Port to open.
+        type: integer
+        default: 3389
+    execute:
+      shell: powershell
+      command: |
+        netsh advfirewall firewall add rule name="SimTest Open Port to Any" dir=in protocol=tcp localport=#{local_port} action=allow profile=any
+        if ($LASTEXITCODE -ne 0) { Write-Error "netsh failed"; exit 1 }
+    success_criteria: The inbound allow rule is created for all profiles.
+    cleanup:
+      shell: powershell
+      command: Remove-NetFirewallRule -DisplayName "SimTest Open Port to Any" -ErrorAction SilentlyContinue
+      verify: if (Get-NetFirewallRule -DisplayName "SimTest Open Port to Any" -ErrorAction SilentlyContinue) { exit
+        1 } else { exit 0 }
+    analyst_notes:
+      triage: New inbound allow rules (Windows Firewall event 2004/2097, Security 4946), especially for remote-access
+        ports or programs in user folders.
+      false_positives: Software installers add rules for their own programs; rules for RDP, SMB or user-writable paths
+        deserve a look.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 1a711eb0-34d8-4703-9534-fab293e17c7f
+    name: Firewall rule allowing a program in the user's profile folder
+    description: Copies a program into the user's profile folder and adds an inbound allow rule for it, as malware
+      does for its own executable.
+    source:
+      type: art
+      art_guid: 6f5822d2-d38d-4f48-9bfc-916607ff6b8c
+      art_name: Allow Executable Through Firewall Located in Non-Standard Location
+      changes: Copies the built-in hostname.exe (renamed SimTestAtomic.exe) instead of ART's AtomicTest.exe, so no
+        extra download is needed; the rule detection keys on is the same; rule named 'SimTest Atomic'; success and
+        cleanup are checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Copy-Item "$env:SystemRoot\System32\HOSTNAME.EXE" -Destination "$env:USERPROFILE\SimTestAtomic.exe" -Force
+        netsh advfirewall firewall add rule name="SimTest Atomic" dir=in action=allow program="$env:USERPROFILE\SimTestAtomic.exe" enable=yes
+        if ($LASTEXITCODE -ne 0) { Write-Error "netsh failed"; exit 1 }
+    success_criteria: The program is copied and an allow rule for it is created.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-NetFirewallRule -DisplayName "SimTest Atomic" -ErrorAction SilentlyContinue
+        Remove-Item "$env:USERPROFILE\SimTestAtomic.exe" -Force -ErrorAction SilentlyContinue
+      verify: if ((Get-NetFirewallRule -DisplayName "SimTest Atomic" -ErrorAction SilentlyContinue) -or (Test-Path
+        "$env:USERPROFILE\SimTestAtomic.exe")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: New inbound allow rules (Windows Firewall event 2004/2097, Security 4946), especially for remote-access
+        ports or programs in user folders.
+      false_positives: Software installers add rules for their own programs; rules for RDP, SMB or user-writable paths
+        deserve a look.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 0bdc64d4-d79c-41b6-bae4-3f4a28ffb315
+    name: UFW firewall turned off (ufw disable)
+    description: Turns the Uncomplicated Firewall off with ufw disable.
+    source:
+      type: art
+      art_guid: fe135572-edcd-49a2-afe6-1d39521c5a9a
+      art_name: Stop/Start UFW firewall
+      changes: Cleanup uses ufw --force enable so it does not stop at ufw's SSH warning prompt; success and cleanup
+        check ufw's status.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: 'command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"'
+        shell: sh
+        description: ufw is installed and active
+    execute:
+      shell: sh
+      command: |
+        ufw disable || exit 1
+        ufw status | grep -q "Status: inactive" || exit 1
+    success_criteria: ufw reports the firewall as inactive.
+    cleanup:
+      shell: sh
+      command: ufw --force enable
+      verify: 'ufw status | grep -q "Status: active"'
+    analyst_notes:
+      triage: ufw or systemctl commands that disable the firewall (auth.log/sudo logs, auditd execve), and ufw's own
+        log going quiet.
+      false_positives: Administrators troubleshooting; should match a change ticket.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 12d0ca0e-ed60-4fa7-9832-79ebf4a8aeb8
+    name: Packet Filter (pf) stopped and disabled
+    description: Stops and disables the pf firewall with service, as on FreeBSD-based appliances.
+    source:
+      type: art
+      art_guid: 0ca82ed1-0a94-4774-9a9a-a2c83a8022b7
+      art_name: Stop/Start Packet Filter
+      changes: Skipped unless pf is loaded; success checks pf is no longer running; cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v pfctl >/dev/null 2>&1 && command -v kldstat >/dev/null 2>&1 && [ -n "$(kldstat -n pf 2>/dev/null)"
+          ]
+        shell: sh
+        description: pf is loaded (FreeBSD-style kldstat and service commands; ART lists this under Linux, so it skips
+          on most Linux hosts)
+    execute:
+      shell: sh
+      command: |
+        service pf stop || exit 1
+        service pf disable
+        pfctl -s info 2>/dev/null | grep -q "Status: Enabled" && exit 1
+        exit 0
+    success_criteria: pf is stopped and disabled.
+    cleanup:
+      shell: sh
+      command: |
+        service pf enable
+        service pf start
+      verify: 'pfctl -s info 2>/dev/null | grep -q "Status: Enabled"'
+    analyst_notes:
+      triage: service pf stop/disable or pfctl -d in shell history and auditd.
+      false_positives: Administrators troubleshooting; should match a change ticket.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 556557fd-860f-4447-a5d8-d50e82831b0e
+    name: UFW service stopped with systemctl
+    description: Stops the ufw service with systemctl, which unloads its rules.
+    source:
+      type: art
+      art_guid: 9fd99609-1854-4f3c-b47b-97d9a5972bd1
+      art_name: Stop/Start UFW firewall systemctl
+      changes: Success and cleanup check the service state.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet ufw
+        shell: sh
+        description: systemd is used and the ufw service is active
+    execute:
+      shell: sh
+      command: |
+        systemctl stop ufw || exit 1
+        ! systemctl is-active --quiet ufw
+    success_criteria: The ufw service is no longer active.
+    cleanup:
+      shell: sh
+      command: systemctl start ufw
+      verify: systemctl is-active --quiet ufw
+    analyst_notes:
+      triage: ufw or systemctl commands that disable the firewall (auth.log/sudo logs, auditd execve), and ufw's own
+        log going quiet.
+      false_positives: Administrators troubleshooting; should match a change ticket.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 18f9d831-3255-4af5-bcb7-6a62dc0efed3
+    name: UFW logging turned off
+    description: Turns ufw's logging off so blocked and allowed connections are no longer recorded.
+    source:
+      type: art
+      art_guid: 8a95b832-2c2a-494d-9cb0-dc9dd97c8bad
+      art_name: Turn off UFW logging
+      changes: The previous logging level is recorded and restored (ART always sets 'low'); success and cleanup are
+        checked.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: 'command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"'
+        shell: sh
+        description: ufw is installed and active
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        ufw status verbose | sed -n "s/^Logging: on (\(.*\))$/\1/p; s/^Logging: off$/off/p" > /var/tmp/simtest-ufw-logging || exit 1
+        [ -s /var/tmp/simtest-ufw-logging ] || exit 1
+        ufw logging off || exit 1
+        ufw status verbose | grep -q "^Logging: off" || exit 1
+    success_criteria: ufw reports logging as off.
+    cleanup:
+      shell: sh
+      command: '[ -f /var/tmp/simtest-ufw-logging ] && ufw logging "$(cat /var/tmp/simtest-ufw-logging)"'
+      verify: '[ ! -f /var/tmp/simtest-ufw-logging ] || { want=$(cat /var/tmp/simtest-ufw-logging); if [ "$want" =
+        off ]; then ufw status verbose | grep -q "^Logging: off"; else ufw status verbose | grep -q "^Logging: on
+        ($want)"; fi && rm -f /var/tmp/simtest-ufw-logging; }'
+    analyst_notes:
+      triage: ufw or systemctl commands that disable the firewall (auth.log/sudo logs, auditd execve), and ufw's own
+        log going quiet.
+      false_positives: Administrators troubleshooting; should match a change ticket.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 8b5455a1-92a3-4586-b80b-f8be19e75384
+    name: UFW rule added at the top of the rule list
+    description: Adds a deny rule at the top of ufw's rule list, as attackers do to block security tooling or to insert
+      their own allow rules.
+    source:
+      type: art
+      art_guid: b2563a4e-c4b8-429c-8d47-d5bcb227ba7a
+      art_name: Add and delete UFW firewall rules
+      changes: Uses the documentation address 198.51.100.4 instead of ART's 1.2.3.4 (a real routable address); ART's
+        cleanup deletes rule number 1, which may be a different rule; this one deletes the exact rule it added; success
+        and cleanup are checked.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      blocked_ip:
+        description: Address the rule denies.
+        type: string
+        default: 198.51.100.4
+    dependencies:
+      - check: 'command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"'
+        shell: sh
+        description: ufw is installed and active
+    execute:
+      shell: sh
+      command: |
+        { ufw prepend deny from #{blocked_ip} 2>/dev/null || ufw insert 1 deny from #{blocked_ip} 2>/dev/null || ufw deny from #{blocked_ip}; } || exit 1
+        ufw status numbered
+        ufw status | grep -q "#{blocked_ip}" || exit 1
+    success_criteria: The deny rule appears in ufw's rule list.
+    cleanup:
+      shell: sh
+      command: 'ufw delete deny from #{blocked_ip}'
+      verify: '! ufw status | grep -q "#{blocked_ip}"'
+    analyst_notes:
+      triage: ufw rule changes (auth.log via sudo, auditd), especially rules naming security product addresses.
+      false_positives: Administrators troubleshooting; should match a change ticket.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 10fb419d-e008-4c8a-b4a7-29afd04b2d87
+    name: Packet Filter (pf) rule loaded into an anchor
+    description: Loads a block rule into a pf anchor with pfctl.
+    source:
+      type: art
+      art_guid: 8b23cae1-66c1-41c5-b79d-e095b6098b5b
+      art_name: Add and delete Packet Filter rules
+      changes: Uses the documentation address 198.51.100.4; adds the anchor line to /etc/pf.conf only if missing and
+        removes it only if the test added it (ART's cleanup runs sed without a file name, so it hangs and never removes
+        the line); skipped unless pf is loaded; success and cleanup are checked.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      blocked_ip:
+        description: Address the rule blocks.
+        type: string
+        default: 198.51.100.4
+    dependencies:
+      - check: command -v pfctl >/dev/null 2>&1 && command -v kldstat >/dev/null 2>&1 && [ -n "$(kldstat -n pf 2>/dev/null)"
+          ]
+        shell: sh
+        description: pf is loaded (FreeBSD-style kldstat and service commands; ART lists this under Linux, so it skips
+          on most Linux hosts)
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        if grep -q "^anchor pf-rules" /etc/pf.conf; then : > /var/tmp/simtest-pf-anchor-existed; else echo "anchor pf-rules" >> /etc/pf.conf || exit 1; pfctl -f /etc/pf.conf || exit 1; fi
+        echo "block in proto tcp from #{blocked_ip} to any" | pfctl -a pf-rules -f - || exit 1
+        pfctl -a pf-rules -s rules | grep -q "#{blocked_ip}" || exit 1
+    success_criteria: The block rule is loaded in the pf-rules anchor.
+    cleanup:
+      shell: sh
+      command: |
+        pfctl -a pf-rules -F rules
+        if [ -f /var/tmp/simtest-pf-anchor-existed ]; then rm -f /var/tmp/simtest-pf-anchor-existed; else sed -i "" "/^anchor pf-rules$/d" /etc/pf.conf && pfctl -f /etc/pf.conf; fi
+      verify: '! pfctl -a pf-rules -s rules 2>/dev/null | grep -q "#{blocked_ip}"'
+    analyst_notes:
+      triage: pfctl -f or -a commands outside change windows; pf.conf edits.
+      false_positives: Administrators troubleshooting; should match a change ticket.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 99179271-07ad-40b2-b5c9-a01753c50398
+    name: UFW configuration file edited (/etc/ufw/user.rules)
+    description: Appends a line to /etc/ufw/user.rules, as attackers do to weaken firewall settings that ufw loads.
+      The line is only a comment, so ufw's behaviour does not change.
+    source:
+      type: art
+      art_guid: beaf815a-c883-4194-97e9-fdbbb2bbdd7c
+      art_name: Edit UFW firewall user.rules file
+      changes: The file is backed up first and restored byte for byte (ART deletes the comment text but leaves an
+        empty line); success checks the line was written; cleanup is verified against the backup.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -f "/etc/ufw/user.rules" ]'
+        shell: sh
+        description: /etc/ufw/user.rules exists (ufw is installed)
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        cp -p "/etc/ufw/user.rules" "/var/tmp/simtest-ufw-user-rules.bak" || exit 1
+        echo "# SIMTEST T1686 COMMENT" >> "/etc/ufw/user.rules" || exit 1
+        grep -q "# SIMTEST T1686 COMMENT" "/etc/ufw/user.rules" || exit 1
+    success_criteria: The comment line is appended to /etc/ufw/user.rules.
+    cleanup:
+      shell: sh
+      command: '[ -f "/var/tmp/simtest-ufw-user-rules.bak" ] && cp -p "/var/tmp/simtest-ufw-user-rules.bak" "/etc/ufw/user.rules"'
+      verify: '[ ! -f "/var/tmp/simtest-ufw-user-rules.bak" ] || { cmp -s "/var/tmp/simtest-ufw-user-rules.bak" "/etc/ufw/user.rules"
+        && rm -f "/var/tmp/simtest-ufw-user-rules.bak"; }'
+    analyst_notes:
+      triage: Writes to /etc/ufw/user.rules outside package updates (auditd watches or file integrity monitoring).
+      false_positives: Package upgrades and configuration management.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: ea651bf3-f09f-470f-ba45-3a36332ff2e5
+    name: UFW configuration file edited (/etc/ufw/ufw.conf)
+    description: Appends a line to /etc/ufw/ufw.conf, as attackers do to weaken firewall settings that ufw loads.
+      The line is only a comment, so ufw's behaviour does not change.
+    source:
+      type: art
+      art_guid: c1d8c4eb-88da-4927-ae97-c7c25893803b
+      art_name: Edit UFW firewall ufw.conf file
+      changes: The file is backed up first and restored byte for byte (ART deletes the comment text but leaves an
+        empty line); success checks the line was written; cleanup is verified against the backup.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -f "/etc/ufw/ufw.conf" ]'
+        shell: sh
+        description: /etc/ufw/ufw.conf exists (ufw is installed)
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        cp -p "/etc/ufw/ufw.conf" "/var/tmp/simtest-ufw-conf.bak" || exit 1
+        echo "# SIMTEST T1686 COMMENT" >> "/etc/ufw/ufw.conf" || exit 1
+        grep -q "# SIMTEST T1686 COMMENT" "/etc/ufw/ufw.conf" || exit 1
+    success_criteria: The comment line is appended to /etc/ufw/ufw.conf.
+    cleanup:
+      shell: sh
+      command: '[ -f "/var/tmp/simtest-ufw-conf.bak" ] && cp -p "/var/tmp/simtest-ufw-conf.bak" "/etc/ufw/ufw.conf"'
+      verify: '[ ! -f "/var/tmp/simtest-ufw-conf.bak" ] || { cmp -s "/var/tmp/simtest-ufw-conf.bak" "/etc/ufw/ufw.conf"
+        && rm -f "/var/tmp/simtest-ufw-conf.bak"; }'
+    analyst_notes:
+      triage: Writes to /etc/ufw/ufw.conf outside package updates (auditd watches or file integrity monitoring).
+      false_positives: Package upgrades and configuration management.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 72c1b350-7e15-4855-9e8f-e1a8a401d203
+    name: UFW configuration file edited (/etc/ufw/sysctl.conf)
+    description: Appends a line to /etc/ufw/sysctl.conf, as attackers do to weaken firewall settings that ufw loads.
+      The line is only a comment, so ufw's behaviour does not change.
+    source:
+      type: art
+      art_guid: c4ae0701-88d3-4cd8-8bce-4801ed9f97e4
+      art_name: Edit UFW firewall sysctl.conf file
+      changes: The file is backed up first and restored byte for byte (ART deletes the comment text but leaves an
+        empty line); success checks the line was written; cleanup is verified against the backup.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -f "/etc/ufw/sysctl.conf" ]'
+        shell: sh
+        description: /etc/ufw/sysctl.conf exists (ufw is installed)
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        cp -p "/etc/ufw/sysctl.conf" "/var/tmp/simtest-ufw-sysctl.bak" || exit 1
+        echo "# SIMTEST T1686 COMMENT" >> "/etc/ufw/sysctl.conf" || exit 1
+        grep -q "# SIMTEST T1686 COMMENT" "/etc/ufw/sysctl.conf" || exit 1
+    success_criteria: The comment line is appended to /etc/ufw/sysctl.conf.
+    cleanup:
+      shell: sh
+      command: '[ -f "/var/tmp/simtest-ufw-sysctl.bak" ] && cp -p "/var/tmp/simtest-ufw-sysctl.bak" "/etc/ufw/sysctl.conf"'
+      verify: '[ ! -f "/var/tmp/simtest-ufw-sysctl.bak" ] || { cmp -s "/var/tmp/simtest-ufw-sysctl.bak" "/etc/ufw/sysctl.conf"
+        && rm -f "/var/tmp/simtest-ufw-sysctl.bak"; }'
+    analyst_notes:
+      triage: Writes to /etc/ufw/sysctl.conf outside package updates (auditd watches or file integrity monitoring).
+      false_positives: Package upgrades and configuration management.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 01b1dbfd-ac83-4ef7-bed7-4e89fa746eca
+    name: UFW configuration file edited (/etc/default/ufw)
+    description: Appends a line to /etc/default/ufw, as attackers do to weaken firewall settings that ufw loads. The
+      line is only a comment, so ufw's behaviour does not change.
+    source:
+      type: art
+      art_guid: 7b697ece-8270-46b5-bbc7-6b9e27081831
+      art_name: Edit UFW firewall main configuration file
+      changes: The file is backed up first and restored byte for byte (ART deletes the comment text but leaves an
+        empty line); success checks the line was written; cleanup is verified against the backup.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -f "/etc/default/ufw" ]'
+        shell: sh
+        description: /etc/default/ufw exists (ufw is installed)
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        cp -p "/etc/default/ufw" "/var/tmp/simtest-default-ufw.bak" || exit 1
+        echo "# SIMTEST T1686 COMMENT" >> "/etc/default/ufw" || exit 1
+        grep -q "# SIMTEST T1686 COMMENT" "/etc/default/ufw" || exit 1
+    success_criteria: The comment line is appended to /etc/default/ufw.
+    cleanup:
+      shell: sh
+      command: '[ -f "/var/tmp/simtest-default-ufw.bak" ] && cp -p "/var/tmp/simtest-default-ufw.bak" "/etc/default/ufw"'
+      verify: '[ ! -f "/var/tmp/simtest-default-ufw.bak" ] || { cmp -s "/var/tmp/simtest-default-ufw.bak" "/etc/default/ufw"
+        && rm -f "/var/tmp/simtest-default-ufw.bak"; }'
+    analyst_notes:
+      triage: Writes to /etc/default/ufw outside package updates (auditd watches or file integrity monitoring).
+      false_positives: Package upgrades and configuration management.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: b96d7c6a-97c2-4e2f-84ea-5c5228475f9b
+    name: UFW firewall log read
+    description: Reads the end of the ufw log, as attackers do to learn which connections the firewall blocks before
+      changing it.
+    source:
+      type: art
+      art_guid: 419cca0c-fa52-4572-b0d7-bc7c6f388a27
+      art_name: Tail the UFW firewall log file
+      changes: The exit code is the success check; nothing changes, so nothing is cleaned up.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -f /var/log/ufw.log ]'
+        shell: sh
+        description: /var/log/ufw.log exists
+    execute:
+      shell: sh
+      command: |
+        tail /var/log/ufw.log
+    success_criteria: tail prints the end of /var/log/ufw.log.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Reads of /var/log/ufw.log by interactive sessions (auditd watch).
+      false_positives: Administrators reading logs.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: e6243c43-e29c-4666-90d7-9777c7824600
+    name: All iptables rules flushed
+    description: Flushes every iptables rule with iptables -F, leaving only the chains' default policies.
+    source:
+      type: art
+      art_guid: 7784c64e-ed0b-4b65-bf63-c86db229fd56
+      art_name: Disable iptables
+      changes: Rules are saved to a root-only file in /var/tmp (ART uses a world-readable /tmp file) and restored
+        afterwards; cleanup checks the rule set matches what was there before; skipped when a built-in chain's default
+        policy is not ACCEPT, because flushing would then cut the host off the network (including the runner's own
+        SSH session); success checks the filter table has no rules left.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v iptables >/dev/null 2>&1 && command -v iptables-save >/dev/null 2>&1 && command -v iptables-restore
+          >/dev/null 2>&1
+        install: apt-get -y install iptables
+        shell: sh
+        description: iptables, iptables-save and iptables-restore are installed
+      - check: '! iptables -S | grep -E "^-P (INPUT|FORWARD|OUTPUT) " | grep -vq "ACCEPT$"'
+        shell: sh
+        description: INPUT, FORWARD and OUTPUT default policies are ACCEPT (otherwise flushing would cut this host
+          off)
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        iptables-save > /var/tmp/simtest-iptables.rules || exit 1
+        iptables -S > /var/tmp/simtest-iptables.state || exit 1
+        iptables -F || exit 1
+        [ "$(iptables -S | grep -c "^-A")" -eq 0 ] || exit 1
+    success_criteria: iptables -F leaves the filter table with no rules.
+    cleanup:
+      shell: sh
+      command: '[ -f /var/tmp/simtest-iptables.rules ] && iptables-restore < /var/tmp/simtest-iptables.rules'
+      verify: '[ ! -f /var/tmp/simtest-iptables.state ] || { iptables -S | cmp -s - /var/tmp/simtest-iptables.state
+        && rm -f /var/tmp/simtest-iptables.rules /var/tmp/simtest-iptables.state; }'
+    analyst_notes:
+      triage: iptables -F/-X or nft flush ruleset commands (auditd execve, shell history).
+      false_positives: Administrators troubleshooting; should match a change ticket.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 88c874f8-f01d-4a34-83f1-1e41cea66e6e
+    name: iptables rule deleted
+    description: Deletes an iptables rule (an OUTPUT drop rule for FTP), as attackers do to let their traffic out.
+      If the rule does not exist, the test adds it first so there is something to delete.
+    source:
+      type: art
+      art_guid: 899a7fb5-d197-4951-8614-f19ac4a73ad4
+      art_name: Modify/delete iptables firewall rules
+      changes: Rules are saved to a root-only file in /var/tmp (ART uses a world-readable /tmp file) and restored
+        afterwards; cleanup checks the rule set matches what was there before; the setup that ART does in its prerequisite
+        runs inside the test; success checks the rule is gone.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v iptables >/dev/null 2>&1 && command -v iptables-save >/dev/null 2>&1 && command -v iptables-restore
+          >/dev/null 2>&1
+        install: apt-get -y install iptables
+        shell: sh
+        description: iptables, iptables-save and iptables-restore are installed
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        iptables-save > /var/tmp/simtest-iptables.rules || exit 1
+        iptables -S > /var/tmp/simtest-iptables.state || exit 1
+        iptables -C OUTPUT -p tcp --dport 21 -j DROP 2>/dev/null || iptables -A OUTPUT -p tcp --dport 21 -j DROP || exit 1
+        iptables -D OUTPUT -p tcp --dport 21 -j DROP || exit 1
+        ! iptables -C OUTPUT -p tcp --dport 21 -j DROP 2>/dev/null
+    success_criteria: The OUTPUT drop rule for port 21 is deleted.
+    cleanup:
+      shell: sh
+      command: '[ -f /var/tmp/simtest-iptables.rules ] && iptables-restore < /var/tmp/simtest-iptables.rules'
+      verify: '[ ! -f /var/tmp/simtest-iptables.state ] || { iptables -S | cmp -s - /var/tmp/simtest-iptables.state
+        && rm -f /var/tmp/simtest-iptables.rules /var/tmp/simtest-iptables.state; }'
+    analyst_notes:
+      triage: iptables -D commands (auditd execve, shell history).
+      false_positives: Administrators troubleshooting; should match a change ticket.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: ad4047d5-8cd8-4a1d-ae75-7a32ac7e73b4
+    name: Firewall turned off through policy registry values (LockBit Black, reg.exe)
+    description: Sets EnableFirewall to 0 under the Windows Firewall policy keys for the domain and standard profiles,
+      as LockBit Black does.
+    source:
+      type: art
+      art_guid: a4651931-ebbb-4cde-9363-ddf3d66214cb
+      art_name: LockBit Black - Unusual Windows firewall registry modification -cmd
+      changes: The runner records and restores the exact previous values (ART deletes them, which removes a real Group
+        Policy setting if one existed); the exit code of each write is checked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\DomainProfile
+        value: EnableFirewall
+      - key: HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\StandardProfile
+        value: EnableFirewall
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\DomainProfile" /v EnableFirewall /t REG_DWORD /d 0 /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\StandardProfile" /v EnableFirewall /t REG_DWORD /d 0 /f || exit /b 1
+    success_criteria: Both policy values are set to 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Writes to SOFTWARE\Policies\Microsoft\WindowsFirewall by anything other than Group Policy.
+      false_positives: Group Policy processing (svchost/gpsvc).
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 6e103cb7-ef2c-4fbb-b88d-eba80b820e3c
+    name: Firewall turned off through policy registry values (LockBit Black, PowerShell)
+    description: Same as the reg.exe version, written with PowerShell.
+    source:
+      type: art
+      art_guid: 80b453d1-eec5-4144-bf08-613a6c3ffe12
+      art_name: LockBit Black - Unusual Windows firewall registry modification -Powershell
+      changes: Creates the policy keys if missing (ART's New-ItemProperty fails when they do not exist); the runner
+        records and restores the exact previous values; success checks both values.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\DomainProfile
+        value: EnableFirewall
+      - key: HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall\StandardProfile
+        value: EnableFirewall
+    execute:
+      shell: powershell
+      command: |
+        foreach ($p in "DomainProfile", "StandardProfile") {
+            $k = "HKLM:\SOFTWARE\Policies\Microsoft\WindowsFirewall\$p"
+            if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+            New-ItemProperty $k -Name EnableFirewall -PropertyType DWORD -Value 0 -Force | Out-Null
+            if ((Get-ItemProperty $k).EnableFirewall -ne 0) { Write-Error "EnableFirewall was not set for $p"; exit 1 }
+        }
+    success_criteria: Both policy values are 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Writes to SOFTWARE\Policies\Microsoft\WindowsFirewall by anything other than Group Policy.
+      false_positives: Group Policy processing (svchost/gpsvc).
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 5e6f5a55-d206-4d2f-ba53-bda52a324b82
+    name: Windows Firewall turned off with the legacy netsh firewall command (Blackbit)
+    description: Uses the deprecated netsh firewall set opmode command to turn the firewall off, as the Blackbit ransomware
+      does.
+    source:
+      type: art
+      art_guid: 91f348e6-3760-4997-a93b-2ceee7f254ee
+      art_name: Blackbit - Disable Windows Firewall using netsh firewall
+      changes: The firewall state of every profile is recorded first and restored exactly afterwards (ART turns the
+        firewall on, which may not be how the host was); success checks the firewall really went off; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Get-NetFirewallProfile | ForEach-Object { [pscustomobject]@{ Name = $_.Name; Enabled = [string]$_.Enabled } } | ConvertTo-Json | Set-Content "$env:TEMP\simtest-fw-profiles.json"
+        if (-not (Test-Path "$env:TEMP\simtest-fw-profiles.json")) { Write-Error "could not record the firewall profile state"; exit 1 }
+        netsh firewall set opmode mode=disable
+        if ($LASTEXITCODE -ne 0) { Write-Error "netsh failed"; exit 1 }
+        if (-not (Get-NetFirewallProfile | Where-Object { [string]$_.Enabled -eq "False" })) { Write-Error "no profile was turned off"; exit 1 }
+    success_criteria: netsh turns at least one profile's firewall off.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-fw-profiles.json") {
+            Get-Content -Raw "$env:TEMP\simtest-fw-profiles.json" | ConvertFrom-Json | ForEach-Object { $_ } | ForEach-Object { Set-NetFirewallProfile -Name $_.Name -Enabled $_.Enabled }
+        }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-fw-profiles.json")) { exit 0 }
+        $saved = Get-Content -Raw "$env:TEMP\simtest-fw-profiles.json" | ConvertFrom-Json | ForEach-Object { $_ }
+        foreach ($p in $saved) { if ([string](Get-NetFirewallProfile -Name $p.Name).Enabled -ne $p.Enabled) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-fw-profiles.json" -Force
+        exit 0
+    analyst_notes:
+      triage: netsh advfirewall/firewall commands that turn a profile off; Windows Firewall events 2003 (setting changed)
+        and Security 4950; Defender for Endpoint firewall tamper alerts. The legacy 'netsh firewall' context is itself
+        unusual on current Windows.
+      false_positives: Some installers and troubleshooting scripts turn the firewall off briefly; it should be rare
+        and change-ticketed.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 115c9ed0-0190-4e93-b5ae-6f83d0418e98
+    name: ESXi firewall turned off with esxcli
+    description: Connects to an ESXi host over SSH with plink and turns its firewall off with esxcli, as ransomware
+      operators do before spreading to VMs. Set --arg vm_host=<host>, --arg hostkey=<fingerprint>, and SIMTEST_ESXI_PASSWORD.
+    source:
+      type: art
+      art_guid: bac8a340-be64-4491-a0cc-0985cb227f5a
+      art_name: ESXi - Disable Firewall via Esxcli
+      changes: The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART pipes
+        an empty line into plink and keeps the password in an input); plink comes from the hash-pinned manifest; the
+        setting is recorded first and restored exactly; success and cleanup read the setting back; ART's command files
+        are inlined.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host name or IP. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account to sign in with.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host, hostkey and SIMTEST_ESXI_PASSWORD are set
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" "#{vm_host}" "esxcli network firewall get" > "%TEMP%\simtest-esx-fw.txt" 2>&1 || exit /b 1
+        findstr /r /c:"Enabled: *true" "%TEMP%\simtest-esx-fw.txt" >nul && (echo true> "%TEMP%\simtest-esx-fw-was.txt") || (echo false> "%TEMP%\simtest-esx-fw-was.txt")
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" "#{vm_host}" "esxcli network firewall set --enabled false" || exit /b 1
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" "#{vm_host}" "esxcli network firewall get" | findstr /r /c:"Enabled: *false" >nul || exit /b 1
+    success_criteria: esxcli reports the ESXi firewall as disabled.
+    cleanup:
+      shell: cmd
+      command: |
+        set /p WAS=<"%TEMP%\simtest-esx-fw-was.txt"
+        if defined WAS "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" "#{vm_host}" "esxcli network firewall set --enabled %WAS%"
+        del /q "%TEMP%\simtest-esx-fw.txt" >nul 2>&1
+      verify: |
+        if not exist "%TEMP%\simtest-esx-fw-was.txt" exit /b 0
+        set /p WAS=<"%TEMP%\simtest-esx-fw-was.txt"
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" "#{vm_host}" "esxcli network firewall get" | findstr /r /c:"Enabled: *%WAS%" >nul || exit /b 1
+        del /q "%TEMP%\simtest-esx-fw-was.txt"
+        exit /b 0
+    analyst_notes:
+      triage: ESXi shell.log and hostd.log entries for esxcli network firewall set; SSH logins to ESXi from workstations.
+      false_positives: Virtualisation admins troubleshooting.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: 8b93e7b5-59d6-4dea-909f-85b9e263cc0d
+    name: Firewall rule added with New-NetFirewallRule
+    description: Adds a firewall rule (inbound allow TCP 21 by default) with the New-NetFirewallRule cmdlet.
+    source:
+      type: art
+      art_guid: 94be7646-25f6-467e-af23-585fb13000c8
+      art_name: Set a firewall rule using New-NetFirewallRule
+      changes: Rule named 'SimTest rule'; success checks the rule exists; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      direction:
+        description: Inbound or Outbound.
+        type: string
+        default: Inbound
+      local_port:
+        description: Local port.
+        type: integer
+        default: 21
+      protocol:
+        description: TCP or UDP.
+        type: string
+        default: TCP
+      action:
+        description: Allow or Block.
+        type: string
+        default: allow
+    execute:
+      shell: powershell
+      command: |
+        try { New-NetFirewallRule -DisplayName "SimTest rule" -Direction "#{direction}" -LocalPort "#{local_port}" -Protocol "#{protocol}" -Action "#{action}" -ErrorAction Stop | Out-Null } catch { Write-Error $_; exit 1 }
+    success_criteria: The rule is created.
+    cleanup:
+      shell: powershell
+      command: Remove-NetFirewallRule -DisplayName "SimTest rule" -ErrorAction SilentlyContinue
+      verify: if (Get-NetFirewallRule -DisplayName "SimTest rule" -ErrorAction SilentlyContinue) { exit 1 } else {
+        exit 0 }
+    analyst_notes:
+      triage: New inbound allow rules (Windows Firewall event 2004/2097, Security 4946), especially for remote-access
+        ports or programs in user folders. PowerShell script block logs show New-NetFirewallRule.
+      false_positives: Software installers add rules for their own programs; rules for RDP, SMB or user-writable paths
+        deserve a look.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml
+
+  - id: c7ba0a77-fb54-493f-b1bc-cf2ad6bdae9e
+    name: ESXi firewall default action set to pass
+    description: Connects to an ESXi host over SSH with plink and sets the firewall's default action to pass all traffic.
+      Set --arg vm_host=<host>, --arg hostkey=<fingerprint>, and SIMTEST_ESXI_PASSWORD.
+    source:
+      type: art
+      art_guid: a67e8aea-ea7c-4c3b-9b1b-8c2957c3091d
+      art_name: ESXi - Set Firewall to PASS Traffic
+      changes: The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART pipes
+        an empty line into plink and keeps the password in an input); plink comes from the hash-pinned manifest; the
+        setting is recorded first and restored exactly; success and cleanup read the setting back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host name or IP. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account to sign in with.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host, hostkey and SIMTEST_ESXI_PASSWORD are set
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" "#{vm_host}" "esxcli network firewall get" > "%TEMP%\simtest-esx-fwd.txt" 2>&1 || exit /b 1
+        findstr /r /c:"Default Action: *PASS" "%TEMP%\simtest-esx-fwd.txt" >nul && (echo true> "%TEMP%\simtest-esx-fwd-was.txt") || (echo false> "%TEMP%\simtest-esx-fwd-was.txt")
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" "#{vm_host}" "esxcli network firewall set --default-action true" || exit /b 1
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" "#{vm_host}" "esxcli network firewall get" | findstr /r /c:"Default Action: *PASS" >nul || exit /b 1
+    success_criteria: esxcli reports the default action as PASS.
+    cleanup:
+      shell: cmd
+      command: |
+        set /p WAS=<"%TEMP%\simtest-esx-fwd-was.txt"
+        if defined WAS "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" "#{vm_host}" "esxcli network firewall set --default-action %WAS%"
+        del /q "%TEMP%\simtest-esx-fwd.txt" >nul 2>&1
+      verify: |
+        if not exist "%TEMP%\simtest-esx-fwd-was.txt" exit /b 0
+        set /p WAS=<"%TEMP%\simtest-esx-fwd-was.txt"
+        set WANT=DROP
+        if "%WAS%"=="true" set WANT=PASS
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" "#{vm_host}" "esxcli network firewall get" | findstr /r /c:"Default Action: *%WANT%" >nul || exit /b 1
+        del /q "%TEMP%\simtest-esx-fwd-was.txt"
+        exit /b 0
+    analyst_notes:
+      triage: ESXi shell.log and hostd.log entries for esxcli network firewall set --default-action.
+      false_positives: Virtualisation admins troubleshooting.
+    references:
+      - https://attack.mitre.org/techniques/T1686/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1686/T1686.yaml

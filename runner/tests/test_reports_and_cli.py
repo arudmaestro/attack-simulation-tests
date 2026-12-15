@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import csv
+import json
+
+from simtest.cli import main
+from simtest.reporters import navigator_from_results, summary, write_csv
+
+
+def _r(technique, name, outcome, **extra):
+    return {"run_id": "r1", "technique": technique, "technique_name": "x", "test_name": name, "test_id": "id",
+            "tactics": ["discovery"], "target": "local", "host": "h", "outcome": outcome, "reason": "",
+            "cleanup": "verified", "start": None, "end": None, "exit_code": 0, **extra}
+
+
+def test_navigator_shows_failures_first():
+    results = [_r("T1003.001", "a", "EXECUTED"), _r("T1003.001", "b", "FAILED"), _r("T1082", "c", "SKIPPED")]
+    layer = navigator_from_results(results, "r1")
+    assert [t["techniqueID"] for t in layer["techniques"]] == ["T1003.001"]
+    assert layer["techniques"][0]["color"] == "#de2d26" and layer["techniques"][0]["score"] == 50
+
+
+def test_csv_and_summary(tmp_path):
+    results = [_r("T1082", "c", "EXECUTED"), _r("T1003.001", "a", "FAILED", cleanup="VERIFY FAILED: artifacts may remain")]
+    out = tmp_path / "report.csv"
+    write_csv(out, results)
+    rows = list(csv.DictReader(out.open()))
+    assert [r["outcome"] for r in rows] == ["EXECUTED", "FAILED"] and rows[0]["tactics"] == "discovery"
+    text = summary(results)
+    assert text.index("FAILED") < text.index("EXECUTED") and "WARNING: cleanup verification failed" in text
+
+
+def test_cli_validate_and_coverage(repo_root, tmp_path):
+    assert main(["--root", str(repo_root), "validate"]) == 0
+    out = tmp_path / "layer.json"
+    assert main(["--root", str(repo_root), "navigator", "-o", str(out)]) == 0
+    layer = json.loads(out.read_text())
+    assert {t["techniqueID"] for t in layer["techniques"]} >= {"T1003.001", "T1059.001"}
+
+
+def test_cli_dry_run_runs_nothing(repo_root, capsys):
+    assert main(["--root", str(repo_root), "run", "-t", "T1053.005", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert 'schtasks /Create /TN "SimTest-Persistence"' in out and "/SC ONCE /ST 23:59 /F" in out
+
+
+def _write_config(tmp_path, body):
+    path = tmp_path / "config.yaml"
+    path.write_text(body)
+    return str(path)
+
+
+def test_max_risk_from_config_and_override(repo_root, tmp_path, capsys):
+    high = _write_config(tmp_path, "runner:\n  max_risk: high\n")
+    # 40f73f2f is the high-risk Silent Process Exit test.
+    assert main(["--root", str(repo_root), "--config", high, "run", "--test-id", "40f73f2f", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "max risk: high (config)" in out and "-> SKIPPED (dry run)" in out
+
+    assert main(["--root", str(repo_root), "--config", high, "run", "--test-id", "40f73f2f",
+                 "--dry-run", "--max-risk", "medium"]) == 0
+    out = capsys.readouterr().out
+    assert "max risk: medium (--max-risk)" in out and "risk high is above the maximum (medium)" in out
+
+
+def test_default_max_risk_is_medium(repo_root, tmp_path, capsys):
+    empty = _write_config(tmp_path, "runner: {}\n")
+    assert main(["--root", str(repo_root), "--config", empty, "run", "--test-id", "40f73f2f", "--dry-run"]) == 0
+    assert "risk high is above the maximum (medium)" in capsys.readouterr().out
+
+
+def test_invalid_max_risk_is_rejected(repo_root, tmp_path, capsys):
+    bad = _write_config(tmp_path, "runner:\n  max_risk: extreme\n")
+    assert main(["--root", str(repo_root), "--config", bad, "list"]) == 2
+    assert "runner.max_risk must be low, medium or high" in capsys.readouterr().err
+
+
+def test_dry_run_with_include_manual_needs_no_terminal(repo_root, capsys):
+    # 455a0f39 is the manual Task Manager test; a dry run never prompts, so no terminal is needed.
+    assert main(["--root", str(repo_root), "run", "--test-id", "455a0f39", "--include-manual", "--dry-run"]) == 0
+    assert "Task Manager" in capsys.readouterr().out

@@ -1,0 +1,965 @@
+attack_technique: T1219
+display_name: Remote Access Tools
+tactics:
+  - command-and-control
+description: |
+  Adversaries install or run legitimate remote access and remote monitoring software (TeamViewer, AnyDesk, ScreenConnect, NetSupport, Splashtop, RustDesk, Quick Assist and others) to keep interactive access. Because the tools are signed and widely used, they often pass security controls, and their traffic goes to the vendors' relay services.
+
+  These tests install or start real products and connect to the internet; run them on lab hosts. Cleanup uninstalls what the test installed and never touches a product that was already there.
+defenses:
+  - An allow-list of approved remote access tools enforced with application control.
+  - Blocking unapproved remote access vendors' domains at the proxy or DNS layer.
+  - Alerting on new installs of remote access software.
+tests:
+  - id: 81a5e536-8595-484e-b407-8216100ed8ca
+    name: TeamViewer installed silently and started
+    description: 'Installs TeamViewer silently and starts it. Use a lab host: the product may connect to its vendor''s
+      service.'
+    source:
+      type: art
+      art_guid: 8ca3b96d-8983-4a7f-b125-fc98cc0a2aa0
+      art_name: TeamViewer Files Detected Test on Windows
+      changes: The installer comes from the hash-pinned manifest; the test is skipped if the product is already installed,
+        so cleanup's uninstall never removes a real install; processes running before are recorded and only new ones
+        are stopped (ART stops every process with that name); only the current user's TeamViewer folders are removed
+        (ART removes them from every user profile); success checks the product's process started; cleanup uninstalls
+        it and checks the uninstall entry is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: teamviewer-setup
+      - check: |
+          function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+          if (Get-SimTestUninstall "TeamViewer*") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: TeamViewer is not installed already (cleanup uninstalls it, so a real install is never touched)
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process TeamViewer -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process -Wait "#{tool:teamviewer-setup}" -ArgumentList "/S"
+        Start-Process "$env:ProgramFiles\TeamViewer\TeamViewer.exe"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 60 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process TeamViewer -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "TeamViewer did not start (blocked, or the download failed)"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: TeamViewer starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process TeamViewer -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        foreach ($k in Get-SimTestUninstall "TeamViewer*") {
+            if ($k.UninstallString -match "msiexec") { Start-Process msiexec.exe -ArgumentList "/x", $k.PSChildName, "/qn", "/norestart" -Wait }
+            elseif ($k.QuietUninstallString) { cmd /c $k.QuietUninstallString }
+            else { $exe = $k.UninstallString -replace '^"?([^"]+\.exe)"?.*$', '$1'; Start-Process $exe -ArgumentList "/S" -Wait }
+        }
+        Remove-Item "$env:LOCALAPPDATA\TeamViewer", "$env:APPDATA\TeamViewer" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process TeamViewer -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        if (Get-SimTestUninstall "TeamViewer*") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: 882af75f-ce14-4c92-9f1d-84243026245e
+    name: AnyDesk portable run
+    description: 'Runs the portable AnyDesk executable, which needs no installation and is a favourite of intrusion
+      operators. Use a lab host: the product may connect to its vendor''s service.'
+    source:
+      type: art
+      art_guid: 6b8b7391-5c0a-4f8c-baee-78d8ce0ce330
+      art_name: AnyDesk Files Detected Test on Windows
+      changes: The installer comes from the hash-pinned manifest; the test is skipped if the product is already installed,
+        so cleanup's uninstall never removes a real install; processes running before are recorded and only new ones
+        are stopped (ART stops every process with that name); AnyDesk's configuration folders are removed in cleanup
+        (ART leaves them); success checks the product's process started; cleanup uninstalls it and checks the uninstall
+        entry is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: anydesk
+      - check: |
+          function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+          if (Get-SimTestUninstall "AnyDesk*") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: AnyDesk is not installed already (cleanup uninstalls it, so a real install is never touched)
+      - check: if ((Test-Path "$env:APPDATA\AnyDesk") -or (Test-Path "$env:ProgramData\AnyDesk")) { exit 1 } else
+          { exit 0 }
+        shell: powershell
+        description: AnyDesk has no configuration on this host yet (cleanup deletes it)
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process AnyDesk -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process "#{tool:anydesk}"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 60 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process AnyDesk -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "AnyDesk did not start (blocked, or the download failed)"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: AnyDesk starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process AnyDesk -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        foreach ($k in Get-SimTestUninstall "AnyDesk*") {
+            if ($k.UninstallString -match "msiexec") { Start-Process msiexec.exe -ArgumentList "/x", $k.PSChildName, "/qn", "/norestart" -Wait }
+            elseif ($k.QuietUninstallString) { cmd /c $k.QuietUninstallString }
+            else { $exe = $k.UninstallString -replace '^"?([^"]+\.exe)"?.*$', '$1'; Start-Process $exe -ArgumentList "--remove" -Wait }
+        }
+        Remove-Item "$env:APPDATA\AnyDesk", "$env:ProgramData\AnyDesk" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process AnyDesk -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        if (Get-SimTestUninstall "AnyDesk*") { exit 1 }
+        if (Test-Path "$env:APPDATA\AnyDesk") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: fa4c7194-916e-46d9-a844-deadacf53c85
+    name: LogMeIn Ignition installed and started
+    description: 'Installs LogMeIn Ignition from its MSI and starts it. The product is discontinued, so the download
+      may fail. Use a lab host: the product may connect to its vendor''s service.'
+    source:
+      type: art
+      art_guid: d03683ec-aae0-42f9-9b4c-534780e0f8e1
+      art_name: LogMeIn Files Detected Test on Windows
+      changes: The installer comes from the hash-pinned manifest; the test is skipped if the product is already installed,
+        so cleanup's uninstall never removes a real install; processes running before are recorded and only new ones
+        are stopped (ART stops every process with that name); ART's cleanup also kills every Edge process, which this
+        version does not; success checks the product's process started; cleanup uninstalls it and checks the uninstall
+        entry is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: logmein-ignition
+      - check: |
+          function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+          if (Get-SimTestUninstall "LogMeIn*") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: LogMeIn Ignition is not installed already (cleanup uninstalls it, so a real install is never
+          touched)
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process LMIIgnition -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process msiexec.exe -ArgumentList "/i", "`"#{tool:logmein-ignition}`"", "/quiet" -Wait
+        Start-Process "${env:ProgramFiles(x86)}\LogMeIn Ignition\LMIIgnition.exe" -ArgumentList "/S"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 60 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process LMIIgnition -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "LogMeIn Ignition did not start (blocked, or the download failed)"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: LogMeIn Ignition starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process LMIIgnition -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        foreach ($k in Get-SimTestUninstall "LogMeIn*") {
+            if ($k.UninstallString -match "msiexec") { Start-Process msiexec.exe -ArgumentList "/x", $k.PSChildName, "/qn", "/norestart" -Wait }
+            elseif ($k.QuietUninstallString) { cmd /c $k.QuietUninstallString }
+            else { $exe = $k.UninstallString -replace '^"?([^"]+\.exe)"?.*$', '$1'; Start-Process $exe -ArgumentList "/S" -Wait }
+        }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process LMIIgnition -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        if (Get-SimTestUninstall "LogMeIn*") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: 8f22ddd4-7d04-4e17-a962-3ef6e834331c
+    name: GoToAssist helper run
+    description: 'Runs the GoToAssist helper, which installs the GoTo Opener. ART''s download link carries a session
+      token that may have expired. Use a lab host: the product may connect to its vendor''s service.'
+    source:
+      type: art
+      art_guid: 1b72b3bd-72f8-4b63-a30b-84e91b9c3578
+      art_name: GoToAssist Files Detected Test on Windows
+      changes: The installer comes from the hash-pinned manifest; the test is skipped if the product is already installed,
+        so cleanup's uninstall never removes a real install; processes running before are recorded and only new ones
+        are stopped (ART stops every process with that name); success checks the product's process started; cleanup
+        uninstalls it and checks the uninstall entry is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: gotoassist
+      - check: |
+          function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+          if (Get-SimTestUninstall "GoTo*") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: GoTo Opener is not installed already (cleanup uninstalls it, so a real install is never touched)
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process g2ax*, GoTo* -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process "#{tool:gotoassist}" -ArgumentList "/S"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 60 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process g2ax*, GoTo* -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "GoToAssist did not start (blocked, or the download failed)"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: GoTo Opener starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process g2ax*, GoTo* -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        foreach ($k in Get-SimTestUninstall "GoTo*") {
+            if ($k.UninstallString -match "msiexec") { Start-Process msiexec.exe -ArgumentList "/x", $k.PSChildName, "/qn", "/norestart" -Wait }
+            elseif ($k.QuietUninstallString) { cmd /c $k.QuietUninstallString }
+            else { $exe = $k.UninstallString -replace '^"?([^"]+\.exe)"?.*$', '$1'; Start-Process $exe -ArgumentList "/S" -Wait }
+        }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process g2ax*, GoTo* -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        if (Get-SimTestUninstall "GoTo*") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: fb338159-027a-486c-a256-d87d3c30118e
+    name: ScreenConnect client installed from its MSI
+    description: 'Installs the ConnectWise ScreenConnect client silently, as intrusion operators do to keep access.
+      Use a lab host: the product may connect to its vendor''s service.'
+    source:
+      type: art
+      art_guid: 4a18cc4e-416f-4966-9a9d-75731c4684c0
+      art_name: ScreenConnect Application Download and Install on Windows
+      changes: The installer comes from the hash-pinned manifest; the test is skipped if the product is already installed,
+        so cleanup's uninstall never removes a real install; processes running before are recorded and only new ones
+        are stopped (ART stops every process with that name); the MSI comes from the manifest instead of being downloaded
+        into the user's Downloads folder; success checks the product's process started; cleanup uninstalls it and
+        checks the uninstall entry is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: screenconnect-msi
+      - check: |
+          function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+          if (Get-SimTestUninstall "ScreenConnect Client*") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: ScreenConnect client is not installed already (cleanup uninstalls it, so a real install is never
+          touched)
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process ScreenConnect.ClientService, ScreenConnect.WindowsClient -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process msiexec.exe -ArgumentList "/i", "`"#{tool:screenconnect-msi}`"", "/qn" -Wait
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 60 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process ScreenConnect.ClientService, ScreenConnect.WindowsClient -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "The ScreenConnect client service did not start (blocked, or the download failed)"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: ScreenConnect client starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process ScreenConnect.ClientService, ScreenConnect.WindowsClient -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        foreach ($k in Get-SimTestUninstall "ScreenConnect Client*") {
+            if ($k.UninstallString -match "msiexec") { Start-Process msiexec.exe -ArgumentList "/x", $k.PSChildName, "/qn", "/norestart" -Wait }
+            elseif ($k.QuietUninstallString) { cmd /c $k.QuietUninstallString }
+            else { $exe = $k.UninstallString -replace '^"?([^"]+\.exe)"?.*$', '$1'; Start-Process $exe -ArgumentList "/qn" -Wait }
+        }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process ScreenConnect.ClientService, ScreenConnect.WindowsClient -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        if (Get-SimTestUninstall "ScreenConnect Client*") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: 4768908b-dc01-4c04-8fc7-68e4fd5011c5
+    name: Ammyy Admin run
+    description: Runs Ammyy Admin v3, a remote access tool long abused by financially motivated groups.
+    source:
+      type: art
+      art_guid: 0ae9e327-3251-465a-a53b-485d4e3f58fa
+      art_name: Ammyy Admin Software Execution
+      changes: Ammyy Admin comes from the hash-pinned manifest; processes running before are recorded and only new
+        ones are stopped; success checks it started; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: ammyy-admin
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process AA_v3, Ammyy* -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process "#{tool:ammyy-admin}"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 30 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process AA_v3, Ammyy* -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "Ammyy Admin did not start (blocked, or the download failed)"; exit 1 }
+    success_criteria: Ammyy Admin starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process AA_v3, Ammyy* -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process AA_v3, Ammyy* -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: 1fac633c-a370-424d-bfd9-4d21196a2182
+    name: RemotePC installer run
+    description: 'Runs the RemotePC installer, which installs RemotePC''s services and scheduled tasks. Without a
+      silent switch the installer may wait for input; the test checks it started. Use a lab host: the product may
+      connect to its vendor''s service.'
+    source:
+      type: art
+      art_guid: fbff3f1f-b0bf-448e-840f-7e1687affdce
+      art_name: RemotePC Software Execution
+      changes: The installer comes from the hash-pinned manifest; the test is skipped if the product is already installed,
+        so cleanup's uninstall never removes a real install; processes running before are recorded and only new ones
+        are stopped (ART stops every process with that name); ART's scheduled-task removal is kept and checked; success
+        checks the product's process started; cleanup uninstalls it and checks the uninstall entry is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: remotepc
+      - check: |
+          function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+          if (Get-SimTestUninstall "RemotePC*") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: RemotePC is not installed already (cleanup uninstalls it, so a real install is never touched)
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process RemotePC*, RPC* -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process "#{tool:remotepc}"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 60 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process RemotePC*, RPC* -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "The RemotePC installer did not start (blocked, or the download failed)"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: RemotePC starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process RemotePC*, RPC* -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        foreach ($k in Get-SimTestUninstall "RemotePC*") {
+            if ($k.UninstallString -match "msiexec") { Start-Process msiexec.exe -ArgumentList "/x", $k.PSChildName, "/qn", "/norestart" -Wait }
+            elseif ($k.QuietUninstallString) { cmd /c $k.QuietUninstallString }
+            else { $exe = $k.UninstallString -replace '^"?([^"]+\.exe)"?.*$', '$1'; Start-Process $exe -ArgumentList "/S" -Wait }
+        }
+        foreach ($t in "RemotePC", "RPCServiceHealthCheck", "ServiceMonitor", "StartRPCService") { Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process RemotePC*, RPC* -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        if (Get-SimTestUninstall "RemotePC*") { exit 1 }
+        foreach ($t in "RemotePC", "RPCServiceHealthCheck", "ServiceMonitor", "StartRPCService") { if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: 7d564d1e-2684-474f-bc3d-9dc3e80da044
+    name: NetSupport Manager client installed silently
+    description: 'Installs the NetSupport Manager client silently; its client32.exe is widely abused as a remote access
+      trojan. Use a lab host: the product may connect to its vendor''s service.'
+    source:
+      type: art
+      art_guid: ecca999b-e0c8-40e8-8416-ad320b146a75
+      art_name: NetSupport - RAT Execution
+      changes: The installer comes from the hash-pinned manifest; the test is skipped if the product is already installed,
+        so cleanup's uninstall never removes a real install; processes running before are recorded and only new ones
+        are stopped (ART stops every process with that name); ART only stops client32 and leaves NetSupport installed,
+        while this version uninstalls it; success checks the product's process started; cleanup uninstalls it and
+        checks the uninstall entry is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: netsupport-setup
+      - check: |
+          function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+          if (Get-SimTestUninstall "NetSupport*") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: NetSupport Manager is not installed already (cleanup uninstalls it, so a real install is never
+          touched)
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process client32 -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process "#{tool:netsupport-setup}" -ArgumentList "/S /v/qn" -Wait
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 60 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process client32 -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "NetSupport client32 did not start (blocked, or the download failed)"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: NetSupport Manager starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process client32 -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        foreach ($k in Get-SimTestUninstall "NetSupport*") {
+            if ($k.UninstallString -match "msiexec") { Start-Process msiexec.exe -ArgumentList "/x", $k.PSChildName, "/qn", "/norestart" -Wait }
+            elseif ($k.QuietUninstallString) { cmd /c $k.QuietUninstallString }
+            else { $exe = $k.UninstallString -replace '^"?([^"]+\.exe)"?.*$', '$1'; Start-Process $exe -ArgumentList "/S" -Wait }
+        }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process client32 -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        if (Get-SimTestUninstall "NetSupport*") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: b57491a6-c557-4bae-85d4-fa1dcf0055ad
+    name: UltraViewer installed silently and started
+    description: 'Installs UltraViewer silently and starts it. Use a lab host: the product may connect to its vendor''s
+      service.'
+    source:
+      type: art
+      art_guid: 19acf63b-55c4-4b6a-8552-00a8865105c8
+      art_name: UltraViewer - RAT Execution
+      changes: The installer comes from the hash-pinned manifest; the test is skipped if the product is already installed,
+        so cleanup's uninstall never removes a real install; processes running before are recorded and only new ones
+        are stopped (ART stops every process with that name); ART only stops UltraViewer and leaves it installed,
+        while this version uninstalls it; success checks the product's process started; cleanup uninstalls it and
+        checks the uninstall entry is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: ultraviewer-setup
+      - check: |
+          function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+          if (Get-SimTestUninstall "UltraViewer*") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: UltraViewer is not installed already (cleanup uninstalls it, so a real install is never touched)
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process UltraViewer* -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process -Wait -FilePath "#{tool:ultraviewer-setup}" -ArgumentList "/silent"
+        Start-Process "${env:ProgramFiles(x86)}\UltraViewer\UltraViewer_Desktop.exe"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 60 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process UltraViewer* -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "UltraViewer did not start (blocked, or the download failed)"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: UltraViewer starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process UltraViewer* -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        foreach ($k in Get-SimTestUninstall "UltraViewer*") {
+            if ($k.UninstallString -match "msiexec") { Start-Process msiexec.exe -ArgumentList "/x", $k.PSChildName, "/qn", "/norestart" -Wait }
+            elseif ($k.QuietUninstallString) { cmd /c $k.QuietUninstallString }
+            else { $exe = $k.UninstallString -replace '^"?([^"]+\.exe)"?.*$', '$1'; Start-Process $exe -ArgumentList "/VERYSILENT" -Wait }
+        }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process UltraViewer* -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        if (Get-SimTestUninstall "UltraViewer*") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: 4f8b9e11-cc52-4042-a8d7-b9fc71e707b6
+    name: UltraVNC viewer started
+    description: Starts the UltraVNC viewer.
+    source:
+      type: art
+      art_guid: 42e51815-a6cc-4c75-b970-3f0ff54b610e
+      art_name: UltraVNC Execution
+      changes: Skipped unless UltraVNC is installed (ART downloads and installs it); ART's path input has misplaced
+        quotes that broke the path, fixed here; processes running before are recorded and only new ones are stopped;
+        success checks a new process started; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: if (Test-Path "$env:ProgramFiles\uvnc bvba\UltraVNC\vncviewer.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: UltraVNC viewer is installed
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process vncviewer -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process "$env:ProgramFiles\uvnc bvba\UltraVNC\vncviewer.exe"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 30 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process vncviewer -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "UltraVNC viewer did not start (blocked, or the download failed)"; exit 1 }
+    success_criteria: UltraVNC viewer starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process vncviewer -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process vncviewer -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: 3d587905-47b5-4b14-a78d-5698dea7dce7
+    name: MSP360 Connect started
+    description: Starts MSP360 (CloudBerry) Connect.
+    source:
+      type: art
+      art_guid: b1b8128b-c5d4-4de9-bf70-e60419274562
+      art_name: MSP360 Connect Execution
+      changes: Skipped unless MSP360 Connect is installed (ART's download URL input has no default); processes running
+        before are recorded and only new ones are stopped; success checks a new process started; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: if (Test-Path "$env:ProgramFiles\Connect\Connect.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: MSP360 Connect is installed
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process Connect -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process "$env:ProgramFiles\Connect\Connect.exe"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 30 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process Connect -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "MSP360 Connect did not start (blocked, or the download failed)"; exit 1 }
+    success_criteria: MSP360 Connect starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process Connect -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process Connect -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: 7afdf44f-ba47-4ef9-a73b-4b7876912cf9
+    name: RustDesk portable run
+    description: 'Runs the portable RustDesk executable, an open-source remote desktop tool increasingly used by intruders.
+      Use a lab host: the product may connect to its vendor''s service.'
+    source:
+      type: art
+      art_guid: f1641ba9-919a-4323-b74f-33372333bf0e
+      art_name: RustDesk Files Detected Test on Windows
+      changes: The installer comes from the hash-pinned manifest; the test is skipped if the product is already installed,
+        so cleanup's uninstall never removes a real install; processes running before are recorded and only new ones
+        are stopped (ART stops every process with that name); only the current user's RustDesk folder is removed (ART
+        removes it from every user profile); success checks the product's process started; cleanup uninstalls it and
+        checks the uninstall entry is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: rustdesk
+      - check: |
+          function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+          if (Get-SimTestUninstall "RustDesk*") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: RustDesk is not installed already (cleanup uninstalls it, so a real install is never touched)
+      - check: if ((Test-Path "$env:APPDATA\RustDesk") -or (Test-Path "$env:ProgramData\RustDesk")) { exit 1 } else
+          { exit 0 }
+        shell: powershell
+        description: RustDesk has no configuration on this host yet (cleanup deletes it)
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process rustdesk -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process "#{tool:rustdesk}"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 60 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process rustdesk -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "RustDesk did not start (blocked, or the download failed)"; exit 1 }
+      timeout_seconds: 900
+    success_criteria: RustDesk starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process rustdesk -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        foreach ($k in Get-SimTestUninstall "RustDesk*") {
+            if ($k.UninstallString -match "msiexec") { Start-Process msiexec.exe -ArgumentList "/x", $k.PSChildName, "/qn", "/norestart" -Wait }
+            elseif ($k.QuietUninstallString) { cmd /c $k.QuietUninstallString }
+            else { $exe = $k.UninstallString -replace '^"?([^"]+\.exe)"?.*$', '$1'; Start-Process $exe -ArgumentList "--uninstall" -Wait }
+        }
+        Remove-Item "$env:APPDATA\RustDesk", "$env:ProgramData\RustDesk" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process rustdesk -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        function Get-SimTestUninstall($pattern) { Get-ChildItem HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall, HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall, HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -like $pattern } }
+        if (Get-SimTestUninstall "RustDesk*") { exit 1 }
+        if (Test-Path "$env:APPDATA\RustDesk") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: 683d78c3-c080-4cd9-bf3d-8f45c57fa704
+    name: Splashtop client started
+    description: Starts the Splashtop Personal client.
+    source:
+      type: art
+      art_guid: b025c580-029e-4023-888d-a42710d76934
+      art_name: Splashtop Execution
+      changes: Skipped unless the Splashtop client is installed (ART downloads and installs it); processes running
+        before are recorded and only new ones are stopped; success checks a new process started; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: if (Test-Path "${env:ProgramFiles(x86)}\Splashtop\Splashtop Remote\Client for STP\strwinclt.exe") {
+          exit 0 } else { exit 1 }
+        shell: powershell
+        description: Splashtop client is installed
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process strwinclt -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process "${env:ProgramFiles(x86)}\Splashtop\Splashtop Remote\Client for STP\strwinclt.exe"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 30 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process strwinclt -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "Splashtop client did not start (blocked, or the download failed)"; exit 1 }
+    success_criteria: Splashtop client starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process strwinclt -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process strwinclt -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+
+  - id: f8f3905d-35c7-402b-ab71-9c8a770b2026
+    name: Splashtop Streamer started
+    description: Starts the Splashtop Streamer (the remote-access server side).
+    source:
+      type: art
+      art_guid: 3e1858ee-3550-401c-86ec-5e70ed79295b
+      art_name: Splashtop Streamer Execution
+      changes: Skipped unless the Streamer is installed (ART installs it); ART's path is missing the backslash after
+        C:, so it never started anything; fixed here; processes running before are recorded and only new ones are
+        stopped; success checks a new process started; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: if (Test-Path "${env:ProgramFiles(x86)}\Splashtop\Splashtop Remote\Server\SRServer.exe") { exit 0 }
+          else { exit 1 }
+        shell: powershell
+        description: Splashtop Streamer is installed
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process SRServer -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process -FilePath "${env:ProgramFiles(x86)}\Splashtop\Splashtop Remote\Server\#{srserver_exe}"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 30 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process SRServer -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "Splashtop Streamer did not start (blocked, or the download failed)"; exit 1 }
+    success_criteria: Splashtop Streamer starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process SRServer -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process SRServer -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml
+    input_arguments:
+      srserver_exe:
+        description: Streamer executable name.
+        type: string
+        default: SRServer.exe
+
+  - id: 3e57457b-0671-4796-ab61-6036a68b6b1b
+    name: Quick Assist started
+    description: Starts Microsoft Quick Assist, the built-in remote help app abused in social-engineering attacks
+      (callers posing as IT support).
+    source:
+      type: art
+      art_guid: 1aea6d15-70f1-4b4e-8b02-397b5d5ffe75
+      art_name: Microsoft App Quick Assist Execution
+      changes: Skipped unless Quick Assist is installed; processes running before are recorded and only new ones are
+        stopped; success checks a new process started; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: if ((Get-AppxPackage -AllUsers -Name MicrosoftCorporationII.QuickAssist)) { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: Quick Assist is installed
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1219" | Out-Null
+        @(Get-Process QuickAssist -ErrorAction SilentlyContinue | ForEach-Object Id) | Set-Content "$env:TEMP\simtest-T1219\before.txt"
+        Start-Process "shell:AppsFolder\MicrosoftCorporationII.QuickAssist_8wekyb3d8bbwe!App"
+        $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt" -ErrorAction SilentlyContinue)
+        $new = $null
+        for ($i = 0; $i -lt 30 -and -not $new; $i++) { Start-Sleep -Seconds 1; $new = Get-Process QuickAssist -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } }
+        if (-not $new) { Write-Error "Quick Assist did not start (blocked, or the download failed)"; exit 1 }
+    success_criteria: Quick Assist starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); Get-Process QuickAssist -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" } | Stop-Process -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1219\before.txt") { $before = @(Get-Content "$env:TEMP\simtest-T1219\before.txt"); if (Get-Process QuickAssist -ErrorAction SilentlyContinue | Where-Object { $before -notcontains "$($_.Id)" }) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1219" -Recurse -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: 'Remote access software appearing on hosts where it is not sanctioned: new installs (MsiInstaller 11707,
+        service creation 7045), the products'' processes, and connections to their relay services (TeamViewer, AnyDesk,
+        ScreenConnect, Splashtop, RustDesk and similar domains in DNS and proxy logs).'
+      false_positives: Helpdesk and MSP tooling; keep an allow-list of the remote access products your organisation
+        actually uses.
+    references:
+      - https://attack.mitre.org/techniques/T1219/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1219/T1219.yaml

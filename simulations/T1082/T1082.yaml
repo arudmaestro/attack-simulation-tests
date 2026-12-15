@@ -1,0 +1,1783 @@
+attack_technique: T1082
+display_name: System Information Discovery
+tactics: [discovery]
+description: |
+  Adversaries collect details about the operating system and hardware of a
+  host: version, patch level, architecture, host name and domain. They use it
+  to choose exploits and tools that will work, and to decide whether a host is
+  worth further effort. Common commands include systeminfo and ver on
+  Windows, uname and /etc/os-release on Linux, and sw_vers on macOS.
+defenses:
+  - This is hard to prevent because the commands are used by administrators. Focus on spotting bursts of discovery commands from one parent process or new session.
+tests:
+  - id: 96d80025-9b7d-44cf-94de-6f048ac80b0c
+    name: Windows system information with systeminfo.exe and the disk registry key
+    description: >
+      Runs systeminfo.exe, which attackers use early in an intrusion to learn
+      the OS version, patch level and domain of a host, and reads the disk
+      enumeration key, which reveals virtual disk models. Read-only.
+    source:
+      type: art
+      art_guid: 66703791-c902-4560-8770-42b8a91f7667
+      art_name: "System Information Discovery"
+      changes: "Same commands; success is checked."
+    platforms: [windows]
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        systeminfo || (echo systeminfo failed 1>&2 & exit /b 1)
+        reg query HKLM\SYSTEM\CurrentControlSet\Services\Disk\Enum || (echo disk enumeration query failed 1>&2 & exit /b 1)
+    success_criteria: "systeminfo prints the host's OS and patch information and the disk enumeration key can be read."
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: On its own this is low fidelity. Correlate with other discovery commands from the same parent within minutes.
+      false_positives: Common in admin and inventory scripts. Use as a hunting or correlation signal, not a standalone alert.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 1582928f-4454-4776-a0c1-f47e9ccb8aff
+    name: Linux and macOS OS information with uname and release files
+    description: >
+      Collects kernel, distribution and uptime information with uname, the
+      release files under /etc and uptime, and appends it to a file, as
+      scripts that stage recon output do.
+    source:
+      type: art
+      art_guid: cccb070c-df86-4216-a5bc-9fb60c74e27c
+      art_name: "List OS Information"
+      changes: "Output file prefixed simtest; success is checked; cleanup is verified."
+    platforms: [linux, macos]
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        set -e
+        uname -a >> "#{output_file}"
+        if [ -f /etc/lsb-release ]; then cat /etc/lsb-release >> "#{output_file}"; fi
+        if [ -f /etc/redhat-release ]; then cat /etc/redhat-release >> "#{output_file}"; fi
+        if [ -f /etc/issue ]; then cat /etc/issue >> "#{output_file}"; fi
+        if [ -f /etc/os-release ]; then cat /etc/os-release >> "#{output_file}"; fi
+        uptime >> "#{output_file}"
+        cat "#{output_file}"
+    input_arguments:
+      output_file:
+        description: File the results are appended to.
+        type: path
+        default: /tmp/simtest-T1082.txt
+    success_criteria: "uname, the release files and uptime are read and written to output_file."
+    cleanup:
+      shell: sh
+      command: rm -f "#{output_file}"
+      verify: "[ ! -e \"#{output_file}\" ]"
+    analyst_notes:
+      triage: Low fidelity alone. Correlate with other discovery from the same session or a new SSH login.
+      false_positives: Extremely common in scripts and package managers.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 0a14837e-71a0-442e-a299-55789fd6d377
+    name: macOS hardware and software profile with system_profiler
+    description: |
+      Runs system_profiler, which reports hardware, software, network and storage details, and lists installed applications. Full system_profiler can take several minutes.
+    source:
+      type: art
+      art_guid: edff98ec-0f73-4f63-9890-6b117092aff6
+      art_name: System Information Discovery
+      changes: Success is checked; timeout raised for slow hosts.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      timeout_seconds: 900
+      command: |
+        set -e
+        system_profiler
+        ls -al /Applications
+    success_criteria: system_profiler completes and /Applications is listed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: system_profiler run from a script or non-interactive parent soon after initial access.
+      false_positives: MDM and inventory tools run system_profiler regularly.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 350e3130-12ce-4dcb-bda3-1fe21dd7354c
+    name: Linux virtual machine check through hardware identifiers
+    description: |
+      Reads DMI, SCSI and IDE identifiers and runs dmidecode, lspci and lscpu, looking for hypervisor names (VMware, VirtualBox, Xen, QEMU, KVM, Hyper-V, Amazon). Malware such as Pupy RAT does this to avoid sandboxes.
+    source:
+      type: art
+      art_guid: 31dad7ad-2286-4c02-ae92-274418c85fec
+      art_name: Linux VM Check via Hardware
+      changes: Fails only if no hardware identifier could be read at all; a host with no VM indicators still passes.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: bash
+      command: |
+        if [ -f /sys/class/dmi/id/bios_version ]; then cat /sys/class/dmi/id/bios_version | grep -i amazon; fi
+        if [ -f /sys/class/dmi/id/product_name ]; then cat /sys/class/dmi/id/product_name | grep -i "Droplet\|HVM\|VirtualBox\|VMware"; fi
+        if [ -f /sys/class/dmi/id/chassis_vendor ]; then cat /sys/class/dmi/id/chassis_vendor | grep -i "Xen\|Bochs\|QEMU"; fi
+        if [ -x "$(command -v dmidecode)" ]; then sudo dmidecode | grep -i "microsoft\|vmware\|virtualbox\|quemu\|domu"; fi
+        if [ -f /proc/scsi/scsi ]; then cat /proc/scsi/scsi | grep -i "vmware\|vbox"; fi
+        if [ -f /proc/ide/hd0/model ]; then cat /proc/ide/hd0/model | grep -i "vmware\|vbox\|qemu\|virtual"; fi
+        if [ -x "$(command -v lspci)" ]; then sudo lspci | grep -i "vmware\|virtualbox"; fi
+        if [ -x "$(command -v lscpu)" ]; then sudo lscpu | grep -i "Xen\|KVM\|Microsoft"; fi
+        [ -r /sys/class/dmi/id/product_name ] || [ -r /proc/scsi/scsi ] || command -v lscpu >/dev/null || { echo "no hardware identifiers could be read" >&2; exit 1; }
+    success_criteria: The hardware identifiers are read; any hypervisor names found are printed.
+    cleanup:
+      shell: bash
+      command: 'true'
+    analyst_notes:
+      triage: Reads of /sys/class/dmi/id/* plus dmidecode or lspci from an unusual parent shortly after execution.
+      false_positives: Configuration management (facter, ohai) and monitoring agents.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://attack.mitre.org/techniques/T1497/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 37560992-c8c0-4763-befe-8cf532109ab7
+    name: Linux virtual machine check through guest kernel modules
+    description: |
+      Lists loaded kernel modules and searches for hypervisor guest drivers (VirtualBox, VMware, Xen, virtio, Hyper-V), as Pupy RAT and other malware do.
+    source:
+      type: art
+      art_guid: 8057d484-0fae-49a4-8302-4812c4f1e64e
+      art_name: Linux VM Check via Kernel Modules
+      changes: Fails only if the module list cannot be read; a host with no guest modules still passes.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: bash
+      command: |
+        sudo lsmod | grep -i "vboxsf\|vboxguest"
+        sudo lsmod | grep -i "vmw_baloon\|vmxnet"
+        sudo lsmod | grep -i "xen-vbd\|xen-vnif"
+        sudo lsmod | grep -i "virtio_pci\|virtio_net"
+        sudo lsmod | grep -i "hv_vmbus\|hv_blkvsc\|hv_netvsc\|hv_utils\|hv_storvsc"
+        sudo lsmod >/dev/null || { echo "lsmod failed" >&2; exit 1; }
+    success_criteria: The loaded module list is read; any hypervisor guest modules are printed.
+    cleanup:
+      shell: bash
+      command: 'true'
+    analyst_notes:
+      triage: lsmod piped to grep for hypervisor names from a non-admin context or new process tree.
+      false_positives: Monitoring and inventory scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://attack.mitre.org/techniques/T1497/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 525bb219-0750-4c4e-8afb-a48fcd23187d
+    name: FreeBSD virtual machine check through kernel modules
+    description: |
+      Lists loaded kernel modules with kldstat and searches for hypervisor modules (vmm, vbox). Skipped on hosts without kldstat.
+    source:
+      type: art
+      art_guid: eefe6a49-d88b-41d8-8fc2-b46822da90d3
+      art_name: FreeBSD VM Check via Kernel Modules
+      changes: Skipped cleanly where kldstat is missing; fails only if the module list cannot be read.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v kldstat >/dev/null 2>&1
+        shell: sh
+        description: The FreeBSD kldstat utility is available
+    execute:
+      shell: sh
+      command: |
+        kldstat | grep -i "vmm"
+        kldstat | grep -i "vbox"
+        kldstat >/dev/null || { echo "kldstat failed" >&2; exit 1; }
+    success_criteria: The kernel module list is read; any vmm or vbox modules are printed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: kldstat piped to grep from scripts or new sessions.
+      false_positives: Administrators checking modules.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 49e858a0-26b3-4c02-b08d-88879dd83657
+    name: Windows host name with hostname.exe
+    description: Prints the host name with hostname.exe, one of the first commands attackers run.
+    source:
+      type: art
+      art_guid: 85cfbf23-4a1e-4342-8792-007e004b975f
+      art_name: Hostname Discovery (Windows)
+      changes: None; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: hostname
+    success_criteria: hostname.exe prints the host name and exits 0.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Low fidelity alone; correlate with whoami, ipconfig and net commands from the same parent.
+      false_positives: Very common in scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: d7a00b0d-bdde-4aad-a274-02bd04248d65
+    name: Linux and macOS host name with hostname
+    description: Prints the host name with hostname, one of the first commands attackers run.
+    source:
+      type: art
+      art_guid: 486e88ea-4f56-470f-9b57-3f4d73f39133
+      art_name: Hostname Discovery
+      changes: None; the exit code is the success check.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: hostname
+    success_criteria: hostname prints the host name and exits 0.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Low fidelity alone; correlate with id, uname and network discovery from the same session.
+      false_positives: Very common in scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 470401f6-e1cb-4c73-8329-d82394677545
+    name: Windows MachineGuid read from the registry
+    description: |
+      Reads the MachineGuid value under HKLM\SOFTWARE\Microsoft\Cryptography, which malware uses as a unique victim ID.
+    source:
+      type: art
+      art_guid: 224b4daf-db44-404e-b6b2-f4d1f0126ef8
+      art_name: Windows MachineGUID Discovery
+      changes: None; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: REG QUERY HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Cryptography /v MachineGuid
+    success_criteria: reg.exe prints the MachineGuid value.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: reg.exe or a script reading MachineGuid is unusual outside installers and licensing software.
+      false_positives: Software licensing and telemetry.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 2622c160-5683-4132-b905-8e267267ca04
+    name: Griffon backdoor reconnaissance script (VBScript)
+    description: |
+      Runs the reconnaissance part of the Griffon JavaScript/VBScript backdoor used by FIN7, modified to print what it collects instead of sending it: network adapters, system details, installed software, processes, desktop files, browser history, security products and UAC settings. The output includes browsing history, so it is never stored.
+    source:
+      type: art
+      art_guid: 69bd4abe-8759-49a6-8d21-0f15822d6370
+      art_name: Griffon Recon
+      changes: The script comes from the hash-pinned manifest (ART pinned to a commit) instead of master; output is
+        never stored; success checks the recon report was produced.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    threat_actors:
+      - G0046
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: griffon-recon
+    execute:
+      shell: powershell
+      timeout_seconds: 600
+      command: |
+        $out = cscript //nologo "#{tool:griffon-recon}" 2>&1 | Out-String
+        Write-Output $out
+        if ($out -notmatch 'SystemInfo=') { Write-Error "the recon script did not produce its report (blocked?)"; exit 1 }
+    sensitive_output: true
+    success_criteria: cscript runs the script and it prints its recon report, starting with network and system information.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The script deletes its own temporary copy of the browser history"
+    analyst_notes:
+      triage: cscript.exe or wscript.exe running a script that queries many WMI classes (Win32_Product, Win32_Process,
+        AntiVirusProduct) in a short time.
+      false_positives: Inventory scripts, but rarely together with browser history reads.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://attack.mitre.org/software/S0417/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 6ff31952-d0fd-45c3-9bfb-189f8086101a
+    name: Windows environment variables with set
+    description: Lists all environment variables with set, revealing user, paths, domain and processor details.
+    source:
+      type: art
+      art_guid: f400d1c0-1804-4ff8-b069-ef5ddd2adbf3
+      art_name: Environment variables discovery on windows
+      changes: None; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: set
+    success_criteria: set prints the environment variables and exits 0.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Low fidelity alone; look for it in a burst of discovery commands.
+      false_positives: Very common in scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 98b788f8-a5c5-40b6-91a1-fd64bef3e1e4
+    name: Linux and macOS environment variables with env
+    description: Lists all environment variables with env, revealing user, paths, shell and sometimes secrets passed
+      in the environment.
+    source:
+      type: art
+      art_guid: fcbdd43f-f4ad-42d5-98f3-0218097e2720
+      art_name: Environment variables discovery on freebsd, macos and linux
+      changes: None; the exit code is the success check.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: env
+    success_criteria: env prints the environment variables and exits 0.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Low fidelity alone; check for environment secrets in follow-on activity.
+      false_positives: Very common in scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 3f1485fc-5207-41ec-a8dd-c93382ab72b5
+    name: macOS System Integrity Protection status with csrutil
+    description: |
+      Checks whether System Integrity Protection (SIP) is enabled, which tells malware which protected paths it can modify.
+    source:
+      type: art
+      art_guid: 327cc050-9e99-4c8e-99b5-1d15f2fb6b96
+      art_name: Show System Integrity Protection status (MacOS)
+      changes: None; the exit code is the success check.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: csrutil status
+    success_criteria: csrutil prints the SIP status and exits 0.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: csrutil status from a non-interactive or unsigned parent process.
+      false_positives: Admin and security tooling.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 13a1d67f-85b8-4079-a91f-04a39b008fc7
+    name: Privilege escalation survey with winPEAS (through WinPwn)
+    description: |
+      Loads WinPwn and runs its winPEAS function, which downloads and runs winPEAS to look for local privilege escalation paths. WinPwn functions download further scripts from GitHub while they run, from locations WinPwn chooses, so this test is not fully repeatable and needs internet access. It runs in its own working folder, which cleanup removes.
+    source:
+      type: art
+      art_guid: eea1d918-825e-47dd-acc2-814d6c58c0e1
+      art_name: WinPwn - winPEAS
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so result files never land in the current directory, and cleanup removes it (ART cleans up only one of the
+        seven WinPwn tests); skipped when GitHub is unreachable; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-winpeas
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      timeout_seconds: 1800
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command winPEAS -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { winPEAS -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+    success_criteria: WinPwn loads and winPEAS completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and script block logging show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: cc05a091-d4b5-4700-a9e9-671478387a34
+    name: Privilege escalation checks with itm4n's PrivescCheck (through WinPwn)
+    description: |
+      Loads WinPwn and runs its itm4nprivesc function, which downloads and runs itm4n's PrivescCheck. WinPwn functions download further scripts from GitHub while they run, from locations WinPwn chooses, so this test is not fully repeatable and needs internet access. It runs in its own working folder, which cleanup removes.
+    source:
+      type: art
+      art_guid: 3d256a2f-5e57-4003-8eb6-64d91b1da7ce
+      art_name: WinPwn - itm4nprivesc
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so result files never land in the current directory, and cleanup removes it (ART cleans up only one of the
+        seven WinPwn tests); skipped when GitHub is unreachable; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-itm4n
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      timeout_seconds: 1800
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command itm4nprivesc -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { itm4nprivesc -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+    success_criteria: WinPwn loads and itm4nprivesc completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and script block logging show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: a1d74e56-2fe6-4261-96d8-62e60c1f7baf
+    name: PowerSploit privilege escalation checks (through WinPwn)
+    description: |
+      Loads WinPwn and runs its oldchecks function, which runs PowerSploit's privilege escalation checks. WinPwn functions download further scripts from GitHub while they run, from locations WinPwn chooses, so this test is not fully repeatable and needs internet access. It runs in its own working folder, which cleanup removes.
+    source:
+      type: art
+      art_guid: 345cb8e4-d2de-4011-a580-619cf5a9e2d7
+      art_name: WinPwn - Powersploits privesc checks
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so result files never land in the current directory, and cleanup removes it (ART cleans up only one of the
+        seven WinPwn tests); skipped when GitHub is unreachable; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-oldchecks
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      timeout_seconds: 1800
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command oldchecks -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { oldchecks -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+    success_criteria: WinPwn loads and oldchecks completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and script block logging show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 86e9236e-ffae-4067-bffe-baa32a21f228
+    name: General privilege escalation checks (through WinPwn)
+    description: |
+      Loads WinPwn and runs its otherchecks function, a collection of general privilege escalation checks. WinPwn functions download further scripts from GitHub while they run, from locations WinPwn chooses, so this test is not fully repeatable and needs internet access. It runs in its own working folder, which cleanup removes.
+    source:
+      type: art
+      art_guid: 5b6f39a2-6ec7-4783-a5fd-2c54a55409ed
+      art_name: WinPwn - General privesc checks
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so result files never land in the current directory, and cleanup removes it (ART cleans up only one of the
+        seven WinPwn tests); skipped when GitHub is unreachable; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-otherchecks
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      timeout_seconds: 1800
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command otherchecks -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { otherchecks -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+    success_criteria: WinPwn loads and otherchecks completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and script block logging show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: ca0d68f9-6613-4bb2-9b16-7f7a78dd3dac
+    name: General host reconnaissance (through WinPwn)
+    description: |
+      Loads WinPwn and runs its GeneralRecon function, which collects broad information about the computer. WinPwn functions download further scripts from GitHub while they run, from locations WinPwn chooses, so this test is not fully repeatable and needs internet access. It runs in its own working folder, which cleanup removes.
+    source:
+      type: art
+      art_guid: 7804659b-fdbf-4cf6-b06a-c03e758590e8
+      art_name: WinPwn - GeneralRecon
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so result files never land in the current directory, and cleanup removes it (ART cleans up only one of the
+        seven WinPwn tests); skipped when GitHub is unreachable; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-generalrecon
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      timeout_seconds: 1800
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command Generalrecon -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { Generalrecon -consoleoutput -noninteractive } catch { Write-Error $_; exit 1 }
+    success_criteria: WinPwn loads and Generalrecon completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and script block logging show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 2b4eaf4c-9410-4c31-93b1-e042396ea6bd
+    name: Extended host reconnaissance (through WinPwn)
+    description: |
+      Loads WinPwn and runs its Morerecon function, which gathers further local system information. WinPwn functions download further scripts from GitHub while they run, from locations WinPwn chooses, so this test is not fully repeatable and needs internet access. It runs in its own working folder, which cleanup removes.
+    source:
+      type: art
+      art_guid: 3278b2f6-f733-4875-9ef4-bfed34244f0a
+      art_name: WinPwn - Morerecon
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so result files never land in the current directory, and cleanup removes it (ART cleans up only one of the
+        seven WinPwn tests); skipped when GitHub is unreachable; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-morerecon
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      timeout_seconds: 1800
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command Morerecon -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { Morerecon -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+    success_criteria: WinPwn loads and Morerecon completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and script block logging show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 6a4e1412-82ff-4c9c-bf37-c1b0f1b3eea4
+    name: Resource-based constrained delegation attack-path check (through WinPwn)
+    description: |
+      Loads WinPwn and runs its RBCD-Check function, which searches Active Directory for resource-based constrained delegation attack paths. WinPwn functions download further scripts from GitHub while they run, from locations WinPwn chooses, so this test is not fully repeatable and needs internet access. It runs in its own working folder, which cleanup removes.
+    source:
+      type: art
+      art_guid: dec6a0d8-bcaf-4c22-9d48-2aee59fb692b
+      art_name: WinPwn - RBCD-Check
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder
+        so result files never land in the current directory, and cleanup removes it (ART cleans up only one of the
+        seven WinPwn tests); skipped when GitHub is unreachable; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-rbcd
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      timeout_seconds: 1800
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command RBCD-Check -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { RBCD-Check -consoleoutput -noninteractive } catch { Write-Error $_; exit 1 }
+    success_criteria: WinPwn loads and RBCD-Check completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: AMSI and script block logging show WinPwn functions; powershell.exe makes many requests to raw.githubusercontent.com.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 43fd2a28-8025-4315-aadc-be6b596b1790
+    name: Missing-patch search with Watson (PowerSharpPack)
+    description: |
+      Loads PowerSharpPack's Invoke-SharpWatson, which embeds the Watson .NET tool in PowerShell, and runs it to list missing Windows patches that have public privilege escalation exploits.
+    source:
+      type: art
+      art_guid: 07b18a66-6304-47d2-bad0-ef421eb2e107
+      art_name: WinPwn - PowerSharpPack - Watson searching for missing windows patches
+      changes: The script comes from the hash-pinned manifest instead of PowerSharpPack's master branch at run time,
+        so a changed upstream file is refused; success checks Watson loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: invoke-sharpwatson
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:invoke-sharpwatson}")
+        if (-not (Get-Command Invoke-watson -ErrorAction SilentlyContinue)) { Write-Error "Invoke-SharpWatson did not load (blocked?)"; exit 1 }
+        try { Invoke-watson } catch { Write-Error $_; exit 1 }
+    success_criteria: Invoke-SharpWatson loads and Watson completes its patch check.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Watson only reads; nothing to clean up"
+    analyst_notes:
+      triage: AMSI and 4104 show a large Base64 .NET assembly loaded with Reflection.Assembly::Load, then WMI queries
+        for installed hotfixes.
+      false_positives: Authorised vulnerability assessments.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/S3cur3Th1sSh1t/PowerSharpPack
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 64295836-047a-4415-a189-d061c0d9ebb2
+    name: Privilege escalation audit with SharpUp (PowerSharpPack)
+    description: |
+      Loads PowerSharpPack's Invoke-SharpUp, which embeds GhostPack SharpUp in PowerShell, and runs its audit of common privilege escalation vectors. It can take several minutes.
+    source:
+      type: art
+      art_guid: efb79454-1101-4224-a4d0-30c9c8b29ffc
+      art_name: WinPwn - PowerSharpPack - Sharpup checking common Privesc vectors
+      changes: The script comes from the hash-pinned manifest instead of PowerSharpPack's master branch at run time;
+        success checks SharpUp loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: invoke-sharpup
+    execute:
+      shell: powershell
+      timeout_seconds: 1200
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:invoke-sharpup}")
+        if (-not (Get-Command Invoke-SharpUp -ErrorAction SilentlyContinue)) { Write-Error "Invoke-SharpUp did not load (blocked?)"; exit 1 }
+        try { Invoke-SharpUp -command "audit" } catch { Write-Error $_; exit 1 }
+    success_criteria: Invoke-SharpUp loads and its audit completes.
+    cleanup:
+      shell: powershell
+      command: Write-Output "SharpUp only reads; nothing to clean up"
+    analyst_notes:
+      triage: AMSI and 4104 show the embedded assembly; a burst of service, registry and file permission checks follows.
+      false_positives: Authorised vulnerability assessments.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/GhostPack/SharpUp
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 76b86094-a399-444f-aa1a-911ff506edf5
+    name: Full host survey with Seatbelt (PowerSharpPack)
+    description: |
+      Loads PowerSharpPack's Invoke-Seatbelt, which embeds GhostPack Seatbelt in PowerShell, and runs every check group (-group=all). Seatbelt collects a very wide range of security-relevant host data, including saved credentials and browser data, so its output is never stored. It can take a long time.
+    source:
+      type: art
+      art_guid: 5c16ceb4-ba3a-43d7-b848-a13c1f216d95
+      art_name: WinPwn - PowerSharpPack - Seatbelt
+      changes: The script comes from the hash-pinned manifest instead of PowerSharpPack's master branch at run time;
+        output is never stored; success checks Seatbelt loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: invoke-seatbelt
+    execute:
+      shell: powershell
+      timeout_seconds: 3600
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:invoke-seatbelt}")
+        if (-not (Get-Command Invoke-Seatbelt -ErrorAction SilentlyContinue)) { Write-Error "Invoke-Seatbelt did not load (blocked?)"; exit 1 }
+        try { Invoke-Seatbelt -Command "-group=all" } catch { Write-Error $_; exit 1 }
+    sensitive_output: true
+    success_criteria: Invoke-Seatbelt loads and every check group runs to completion.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Seatbelt only reads; nothing to clean up"
+    analyst_notes:
+      triage: AMSI and 4104 show the embedded assembly; one process then reads browser files, credential vaults, many
+        registry keys and WMI classes.
+      false_positives: Authorised assessments and some IR collection tools.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/GhostPack/Seatbelt
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 9e6cd790-6b2b-4458-95c4-252248766950
+    name: Azure AD privileged-user scan with SkyArk AzureStealth
+    description: |
+      Signs in to Azure with a read-only Azure AD user and runs CyberArk SkyArk's Scan-AzureAdmins, which lists tenant users and identifies administrators, writing CSV results to a Results-<date> folder in %TEMP%. Put the credentials in SIMTEST_AZURE_USER and SIMTEST_AZURE_PASSWORD. Microsoft retired the AzureAD PowerShell module in 2025, so Connect-AzureAD may no longer work; if it fails, the test fails rather than reporting success.
+    source:
+      type: art
+      art_guid: 26a18d3d-f8bc-486b-9a33-d6df5d78a594
+      art_name: Azure Security Scan with SkyArk
+      changes: Credentials come from environment variables instead of inputs with a default password; listed under
+        the azure (IaaS) platform because ATT&CK lists no identity-provider platform for T1082; AzureStealth comes
+        from the hash-pinned manifest; success checks the result CSVs exist.
+    platforms:
+      - azure
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - tool: azurestealth
+      - check: if ($env:SIMTEST_AZURE_USER -and $env:SIMTEST_AZURE_PASSWORD) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: SIMTEST_AZURE_USER and SIMTEST_AZURE_PASSWORD are set
+      - check: try { if (Get-InstalledModule -Name AzureAD -ErrorAction SilentlyContinue) { exit 0 } else { exit 1
+          } } catch { exit 1 }
+        install: Install-Module -Name AzureAD -Scope CurrentUser -Force
+        shell: powershell
+        description: The AzureAD module is installed (install step uses the PowerShell Gallery)
+      - check: try { if (Get-InstalledModule -Name Az -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 } }
+          catch { exit 1 }
+        install: Install-Module -Name Az -Scope CurrentUser -Force
+        shell: powershell
+        description: The Az module is installed (install step uses the PowerShell Gallery)
+    execute:
+      shell: powershell
+      timeout_seconds: 1200
+      command: |
+        Import-Module "#{tool:azurestealth}" -Force
+        $password = ConvertTo-SecureString -String $env:SIMTEST_AZURE_PASSWORD -AsPlainText -Force
+        $credential = New-Object -TypeName System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_AZURE_USER, $password
+        try {
+            Connect-AzAccount -Credential $credential -ErrorAction Stop | Out-Null
+            Connect-AzureAD -Credential $credential -ErrorAction Stop | Out-Null
+            Scan-AzureAdmins -UseCurrentCred
+        } catch { Write-Error $_; exit 1 }
+        $results = Join-Path $env:TEMP ("Results-" + (Get-Date -Format "yyyyMMdd"))
+        if (-not (Get-ChildItem -Path $results -Filter *.csv -Recurse -ErrorAction SilentlyContinue)) { Write-Error "no result CSVs were written"; exit 1 }
+    success_criteria: Both sign-ins succeed and Scan-AzureAdmins writes its CSV results to %TEMP%\Results-<date>.
+    cleanup:
+      shell: powershell
+      command: Remove-Item -Path (Join-Path $env:TEMP ("Results-" + (Get-Date -Format "yyyyMMdd"))) -Recurse -Force
+        -ErrorAction SilentlyContinue
+      verify: if (Test-Path (Join-Path $env:TEMP ("Results-" + (Get-Date -Format "yyyyMMdd")))) { exit 1 } else {
+        exit 0 }
+    analyst_notes:
+      triage: Entra ID sign-in logs for the account from PowerShell clients, followed by many directory role and user
+        reads in a short time.
+      false_positives: Admins and auditors enumerating roles; check the account and source IP.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/cyberark/SkyArk
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 55ad6a98-f027-4a73-90a9-a9b1f592718d
+    name: Linux kernel modules listed three ways
+    description: |
+      Lists loaded kernel modules with lsmod, kmod list and /proc/modules, and searches for VMware modules, to profile the kernel and spot virtualisation.
+    source:
+      type: art
+      art_guid: 034fe21c-3186-49dd-8d5d-128b35f181c7
+      art_name: Linux List Kernel Modules
+      changes: Fails if lsmod or kmod fail; a host without VMware modules still passes.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        set -e
+        lsmod
+        kmod list
+        grep vmw /proc/modules || true
+    success_criteria: lsmod and kmod list print the loaded modules; any vmw modules are printed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Module listing from unusual parents or new sessions; correlate with other discovery.
+      false_positives: Monitoring agents and admins.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: b2bc3cc9-64b7-4c03-9898-e57be39ce158
+    name: FreeBSD kernel modules listed with kldstat
+    description: Lists loaded kernel modules with kldstat and searches for the vmm hypervisor module. Skipped on hosts
+      without kldstat.
+    source:
+      type: art
+      art_guid: 4947897f-643a-4b75-b3f5-bed6885749f6
+      art_name: FreeBSD List Kernel Modules
+      changes: Skipped cleanly where kldstat is missing; fails only if kldstat fails.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v kldstat >/dev/null 2>&1
+        shell: sh
+        description: The FreeBSD kldstat utility is available
+    execute:
+      shell: sh
+      command: |
+        set -e
+        kldstat
+        kldstat | grep vmm || true
+    success_criteria: kldstat prints the loaded modules; any vmm module is printed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: kldstat from scripts or new sessions.
+      false_positives: Administrators.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 61416295-3e3a-44f8-b893-d51ca47afe36
+    name: Hardware and OS profile with WMIC (Aurora Stealer)
+    description: |
+      Queries CPU, memory, baseboard, BIOS, GPU, OS and disk details with wmic.exe and reads the BIOS through PowerShell, as Aurora Stealer did. WMIC is disabled by default on recent Windows 11 builds; the test is skipped where wmic.exe is missing.
+    source:
+      type: art
+      art_guid: 8851b73a-3624-4bf7-8704-aa312411565c
+      art_name: System Information Discovery with WMIC
+      changes: Fixes ART running the PowerShell cmdlet Get-WmiObject inside a cmd test (it now runs through powershell.exe);
+        skipped where wmic.exe is not installed; every query is checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: where wmic >nul 2>&1
+        shell: cmd
+        description: wmic.exe is installed
+    execute:
+      shell: cmd
+      command: |
+        wmic cpu get name || exit /b 1
+        wmic MEMPHYSICAL get MaxCapacity || exit /b 1
+        wmic baseboard get product || exit /b 1
+        wmic baseboard get version || exit /b 1
+        wmic bios get SMBIOSBIOSVersion || exit /b 1
+        wmic path win32_VideoController get name || exit /b 1
+        wmic path win32_VideoController get DriverVersion || exit /b 1
+        wmic path win32_VideoController get VideoModeDescription || exit /b 1
+        wmic OS get Caption,OSArchitecture,Version || exit /b 1
+        wmic DISKDRIVE get Caption || exit /b 1
+        powershell.exe -NoProfile -Command "Get-WmiObject win32_bios" || exit /b 1
+    success_criteria: Every WMIC query and the PowerShell BIOS query return results.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Many wmic.exe processes with hardware classes in quick succession from one parent is a stealer pattern.
+      false_positives: Inventory scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://blog.sekoia.io/aurora-a-rising-stealer-flying-under-the-radar
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 93da2dff-dc0c-443a-86e9-085067054f7b
+    name: Network and system details with gatherNetworkInfo.vbs
+    description: |
+      Runs the built-in Windows script gatherNetworkInfo.vbs with wscript.exe. It collects OS, DNS, firewall and network configuration into a config folder under the current directory. The test runs it from its own folder (run from System32 it would write into System32\config) and waits for it.
+    source:
+      type: art
+      art_guid: 4060ee98-01ae-4c8e-8aad-af8300519cc7
+      art_name: System Information Discovery
+      changes: Runs from its own folder so output never goes into System32, waits for wscript to finish, adds the
+        cleanup ART lacks; success checks output files were written.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      work_folder:
+        description: Folder the script is run from (it writes into a config subfolder here).
+        type: path
+        default: '%TEMP%\simtest-gathernetworkinfo'
+    dependencies:
+      - check: if exist "%SystemRoot%\System32\gatherNetworkInfo.vbs" (exit /b 0) else (exit /b 1)
+        shell: cmd
+        description: gatherNetworkInfo.vbs exists in System32
+    execute:
+      shell: cmd
+      timeout_seconds: 600
+      command: |
+        mkdir "#{work_folder}" 2>nul
+        cd /d "#{work_folder}"
+        start "" /wait wscript.exe "%SystemRoot%\System32\gatherNetworkInfo.vbs"
+        dir /s /b "#{work_folder}\*" | findstr /r "." >nul || (echo the script wrote no output 1>&2 & exit /b 1)
+    success_criteria: wscript runs gatherNetworkInfo.vbs to completion and it writes its output files under work_folder.
+    cleanup:
+      shell: cmd
+      command: |
+        cd /d "%TEMP%"
+        rmdir /s /q "#{work_folder}" 2>nul
+      verify: if exist "#{work_folder}" (exit /b 1) else (exit /b 0)
+    analyst_notes:
+      triage: wscript.exe running gatherNetworkInfo.vbs outside a support session, followed by netsh, ipconfig and
+        registry exports.
+      false_positives: Microsoft support diagnostics.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 8064caad-fa73-4a39-b83c-24d873233bdc
+    name: Country code read from the registry (geofencing)
+    description: Reads the user's configured geographic location (Control Panel\International\Geo), which malware
+      checks to avoid infecting some countries.
+    source:
+      type: art
+      art_guid: 96be6002-9200-47db-94cb-c3e27de1cb36
+      art_name: Check computer location
+      changes: None; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: reg query "HKEY_CURRENT_USER\Control Panel\International\Geo"
+    success_criteria: reg.exe prints the Geo key values.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: reg.exe or a fresh binary reading the Geo key early in execution is a classic geofencing check.
+      false_positives: Rare outside localisation software.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://attack.mitre.org/techniques/T1614/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 257551d9-ed45-4120-be9b-b65a5271e0c5
+    name: BIOS versions read from the registry (sandbox check)
+    description: Reads SystemBiosVersion and VideoBiosVersion from HKLM\HARDWARE\DESCRIPTION\System, which malware
+      checks for virtual-machine and sandbox strings.
+    source:
+      type: art
+      art_guid: f2f91612-d904-49d7-87c2-6c165d23bead
+      art_name: 'BIOS Information Discovery through Registry '
+      changes: Both queries are checked.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        reg query HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System /v SystemBiosVersion || exit /b 1
+        reg query HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System /v VideoBiosVersion || exit /b 1
+    success_criteria: Both BIOS values are read and printed.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: BIOS registry reads from a new or unsigned process, often alongside other anti-VM checks.
+      false_positives: Inventory and licensing software.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://attack.mitre.org/techniques/T1497/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: f1b17c5c-c1ca-47e4-b065-aef4f0226185
+    name: ESXi virtual machine listing over SSH (esxcli)
+    description: |
+      Connects to an ESXi host over SSH with plink and lists running virtual machines with esxcli, as ransomware operators do before powering VMs off. Set --arg vm_host=<host>, --arg hostkey=<SSH host key fingerprint>, and the password in SIMTEST_ESXI_PASSWORD. Pinning the host key keeps the connection unattended and safe from interception.
+    source:
+      type: art
+      art_guid: 2040405c-eea6-4c1c-aef3-c2acc430fac9
+      art_name: ESXi - VM Discovery using ESXCLI
+      changes: The host key is pinned with -hostkey (ART pipes an empty line into plink, which cancels the connection
+        when the key is unknown); the password comes from an environment variable; the esxcli commands are inline
+        instead of a downloaded file; plink comes from the hash-pinned manifest; success checks the VM list header.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host name or IP. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account to sign in with.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host, hostkey and SIMTEST_ESXI_PASSWORD are set
+    execute:
+      shell: cmd
+      command: |
+        > "%TEMP%\simtest-esx-cmds.txt" echo esxcli --formatter=csv --format-param=fields=="WorldID,DisplayName" vm process list
+        >> "%TEMP%\simtest-esx-cmds.txt" echo exit
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx-cmds.txt" "#{vm_host}" > "%TEMP%\simtest-esx-out.txt" 2>&1
+        type "%TEMP%\simtest-esx-out.txt"
+        findstr /c:"WorldID" "%TEMP%\simtest-esx-out.txt" >nul || (echo esxcli did not return a VM list 1>&2 & exit /b 1)
+    success_criteria: plink signs in to the ESXi host and esxcli returns the VM process list (CSV with a WorldID column).
+    cleanup:
+      shell: cmd
+      command: del /q "%TEMP%\simtest-esx-cmds.txt" "%TEMP%\simtest-esx-out.txt" 2>nul
+      verify: if exist "%TEMP%\simtest-esx-cmds.txt" (exit /b 1) else if exist "%TEMP%\simtest-esx-out.txt" (exit
+        /b 1) else (exit /b 0)
+    analyst_notes:
+      triage: On ESXi, SSH logins followed by esxcli vm process list in shell.log; on Windows, plink.exe with -pw
+        on its command line.
+      false_positives: Virtualisation admins scripting ESXi; check the source host and time.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://www.crowdstrike.com/blog/hypervisor-jackpotting-ecrime-actors-increase-targeting-of-esxi-servers/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 0e00f87a-749b-408a-8c07-43766ccea3cf
+    name: ESXi storage and VM discovery over SSH (DarkSide esxcli commands)
+    description: |
+      Connects to an ESXi host over SSH with plink and runs the esxcli storage, filesystem, VM and vSAN listing commands that DarkSide ransomware used. Set --arg vm_host=<host>, --arg hostkey=<SSH host key fingerprint>, and the password in SIMTEST_ESXI_PASSWORD.
+    source:
+      type: art
+      art_guid: f89812e5-67d1-4f49-86fa-cbc6609ea86a
+      art_name: ESXi - Darkside system information discovery
+      changes: The host key is pinned with -hostkey (ART pipes an empty line into plink, which cancels the connection
+        when the key is unknown); the password comes from an environment variable; the esxcli commands are inline
+        instead of a downloaded file; plink comes from the hash-pinned manifest; success checks the storage list header.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host name or IP. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account to sign in with.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host, hostkey and SIMTEST_ESXI_PASSWORD are set
+    execute:
+      shell: cmd
+      command: |
+        > "%TEMP%\simtest-esx-cmds.txt" echo esxcli --formatter=csv --format-param=fields=="Device,DevfsPath" storage core device list
+        >> "%TEMP%\simtest-esx-cmds.txt" echo esxcli --formatter=csv storage filesystem list
+        >> "%TEMP%\simtest-esx-cmds.txt" echo esxcli --format-param=fields=="WorldID,DisplayName" vm process list
+        >> "%TEMP%\simtest-esx-cmds.txt" echo esxcli vsan debug vmdk list
+        >> "%TEMP%\simtest-esx-cmds.txt" echo esxcli --format-param=fields=="Type,ObjectUUID,Configuration" vsan debug object list
+        >> "%TEMP%\simtest-esx-cmds.txt" echo exit
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx-cmds.txt" "#{vm_host}" > "%TEMP%\simtest-esx-out.txt" 2>&1
+        type "%TEMP%\simtest-esx-out.txt"
+        findstr /c:"DevfsPath" "%TEMP%\simtest-esx-out.txt" >nul || (echo esxcli did not return the storage list 1>&2 & exit /b 1)
+    success_criteria: plink signs in and esxcli returns the storage device list (CSV with a DevfsPath column); the
+      other commands run in the same session.
+    cleanup:
+      shell: cmd
+      command: del /q "%TEMP%\simtest-esx-cmds.txt" "%TEMP%\simtest-esx-out.txt" 2>nul
+      verify: if exist "%TEMP%\simtest-esx-cmds.txt" (exit /b 1) else if exist "%TEMP%\simtest-esx-out.txt" (exit
+        /b 1) else (exit /b 0)
+    analyst_notes:
+      triage: On ESXi, an SSH session running several esxcli storage and vsan listings in a row (shell.log), often
+        before mass VM shutdown.
+      false_positives: Storage admins; check the source and timing.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://www.trendmicro.com/en_ph/research/21/e/darkside-linux-vms-targeted.html
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 1e3ccc71-41cf-4bc1-9c7f-7cf2e7726677
+    name: macOS hardware model with sysctl
+    description: Reads hw.model with sysctl, which tells physical Macs from virtual machines.
+    source:
+      type: art
+      art_guid: c8d40da9-31bd-47da-a497-11ea55d1ef6c
+      art_name: sysctl to gather macOS hardware info
+      changes: None; the exit code is the success check.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: sysctl -n hw.model
+    success_criteria: sysctl prints the hardware model and exits 0.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: sysctl hw.* reads from unsigned or newly written binaries are a common anti-VM check.
+      false_positives: Very common in legitimate software.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 7e9562d3-a6d9-45ac-867b-ef997a358bc6
+    name: Operating system details with Get-CimInstance
+    description: Reads OS caption, version, service pack, architecture, computer name and Windows folder from Win32_OperatingSystem,
+      discarding the output as ART does.
+    source:
+      type: art
+      art_guid: 70e13ef4-5a74-47e4-9d16-760b41b0e2db
+      art_name: 'operating system discovery '
+      changes: Success checks the query returned an OS caption.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $os = Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, ServicePackMajorVersion, OSArchitecture, CSName, WindowsDirectory
+        $os | Out-Null
+        if (-not $os.Caption) { Write-Error "Win32_OperatingSystem returned nothing"; exit 1 }
+    success_criteria: The Win32_OperatingSystem query returns the OS details.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Low fidelity alone; WMI-Activity and 4104 events help correlate with other discovery.
+      false_positives: Very common.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 38c4bf3f-4e10-436e-96c6-9586e452008a
+    name: Windows version with ver
+    description: Prints the Windows version with the cmd built-in ver.
+    source:
+      type: art
+      art_guid: f6ecb109-df24-4303-8d85-1987dbae6160
+      art_name: Check OS version via "ver" command
+      changes: None; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: ver
+    success_criteria: ver prints the Windows version.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Only visible as a cmd.exe command line (/c ver); low fidelity alone.
+      false_positives: Very common.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: dde75cd9-b805-4de4-bd39-0c6bde28f1f9
+    name: Volume shadow copies listed with vssadmin
+    description: Lists volume shadow copies with vssadmin, which ransomware does before deleting them.
+    source:
+      type: art
+      art_guid: 7161b085-816a-491f-bab4-d68e974b7995
+      art_name: Display volume shadow copies with "vssadmin"
+      changes: Success checks vssadmin answered (it reports when there are no shadow copies).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: vssadmin.exe list shadows 2>&1 | findstr /i /c:"shadow" || exit /b 1
+    success_criteria: vssadmin lists the shadow copies, or reports that there are none.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: vssadmin list shadows shortly before vssadmin delete shadows or wmic shadowcopy delete is a strong ransomware
+        precursor.
+      false_positives: Backup software and admins.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: ae594afd-0d64-4b60-8121-412600006c4e
+    name: Locale and regional settings written to a file with Get-Culture
+    description: Saves the system culture (language and regional settings) to a file with PowerShell's Get-Culture,
+      as attackers do when profiling a victim's location.
+    source:
+      type: art
+      art_guid: ce479c1a-e8fa-42b2-812a-96b0f2f4d28a
+      art_name: Identify System Locale and Regional Settings with PowerShell
+      changes: Output file renamed to start with simtest; success checks it was written; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        powershell.exe -c "Get-Culture | Format-List | Out-File -FilePath %TMP%\simtest-locale.txt"
+        if not exist "%TMP%\simtest-locale.txt" (echo the locale file was not written 1>&2 & exit /b 1)
+    success_criteria: Get-Culture's output is written to %TMP%\simtest-locale.txt.
+    cleanup:
+      shell: cmd
+      command: del /q "%TMP%\simtest-locale.txt" 2>nul
+      verify: if exist "%TMP%\simtest-locale.txt" (exit /b 1) else (exit /b 0)
+    analyst_notes:
+      triage: Get-Culture or Get-WinSystemLocale in script block logs alongside other profiling.
+      false_positives: Localisation and inventory scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://attack.mitre.org/techniques/T1614/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 0c20f1ed-b7f7-4dcb-9ee5-f7d7faaf38ea
+    name: Drives listed with PowerShell gdr
+    description: Lists file-system drives with the gdr alias of Get-PSDrive, showing local and mapped drives and their
+      free space.
+    source:
+      type: art
+      art_guid: c187c9bc-4511-40b3-aa10-487b2c70b6a5
+      art_name: Enumerate Available Drives via gdr
+      changes: None; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: powershell.exe -c "gdr -PSProvider 'FileSystem'"
+    success_criteria: gdr lists the file-system drives and powershell.exe exits 0.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Drive enumeration before collection or encryption; correlate with file discovery.
+      false_positives: Common in admin scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 387fd5bf-6204-4da4-b00c-82447945380d
+    name: Windows product name read from the registry
+    description: Reads the ProductName value (for example "Windows 10 Pro") from HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion
+      with reg.exe.
+    source:
+      type: art
+      art_guid: be3b5fe3-a575-4fb8-83f6-ad4a68dd5ce7
+      art_name: Discover OS Product Name via Registry
+      changes: None; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion" /v ProductName
+    success_criteria: reg.exe prints the ProductName value.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: reg.exe reading CurrentVersion values from scripts or new binaries.
+      false_positives: Installers and inventory tools.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 7cd0e561-ee90-4f15-8a5e-ed089c125562
+    name: Windows build number read from the registry
+    description: Reads the CurrentBuildNumber value from HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion with reg.exe,
+      to match exploits to the OS build.
+    source:
+      type: art
+      art_guid: acfcd709-0013-4f1e-b9ee-bc1e7bafaaec
+      art_name: Discover OS Build Number via Registry
+      changes: None; the exit code is the success check.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion" /v CurrentBuildNumber
+    success_criteria: reg.exe prints the CurrentBuildNumber value.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: reg.exe reading CurrentVersion values from scripts or new binaries.
+      false_positives: Installers and inventory tools.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml
+
+  - id: 6c94734b-2868-43a5-8730-e228079ce1b5
+    name: Hardware UUID with wmic csproduct (BlackCat)
+    description: Reads the system hardware UUID with wmic csproduct, which BlackCat ransomware used to build its recovery
+      URL. Skipped where wmic.exe is missing.
+    source:
+      type: art
+      art_guid: cd6fc00d-ad6e-431c-832c-33e97ab9218f
+      art_name: Get System Hardware UUID Via wmic.exe
+      changes: Skipped where wmic.exe is not installed; success checks wmic's exit code (PowerShell does not pass
+        it on by itself).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-Command wmic -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is installed
+    execute:
+      shell: powershell
+      command: |
+        wmic csproduct get UUID
+        if ($LASTEXITCODE -ne 0) { Write-Error "wmic failed"; exit 1 }
+    success_criteria: wmic prints the hardware UUID and exits 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: wmic csproduct get UUID launched by PowerShell or an unknown binary, especially near other ransomware
+        precursors.
+      false_positives: Asset inventory tools.
+    references:
+      - https://attack.mitre.org/techniques/T1082/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1082/T1082.yaml

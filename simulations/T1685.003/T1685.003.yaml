@@ -1,0 +1,450 @@
+attack_technique: T1685.003
+display_name: 'Disable or Modify Tools: Modify or Spoof Tool UI'
+tactics:
+  - defense-impairment
+description: |
+  Adversaries change or fake what security tools show the user, so warnings go unseen: suppressing notifications, hiding or spoofing notification-area icons, or making Windows Security look healthy while protection is off. The protection itself may still work, but users and helpdesk staff are no longer alerted.
+defenses:
+  - Central monitoring of protection status (EDR console, Intune) rather than relying on what the endpoint shows.
+  - Alerting on registry changes to notification and Security Center settings.
+tests:
+  - id: 91bd6550-0b9c-40ee-8e71-6394a9846c3a
+    name: Toast notifications suppressed through the registry
+    description: Stops toast notifications from showing while Do Not Disturb is on and turns on the policy that blocks
+      application toast notifications, so security warnings never pop up.
+    source:
+      type: art
+      art_guid: 2d6fa33d-49ee-483c-9cb6-c579dc29cc47
+      art_name: T1685.003 - Suppress Action Center and Security Notifications via Registry Modification
+      changes: The runner records and restores the exact previous values (ART deletes them, which removes a real setting
+        if one existed); errors are no longer silenced and success reads the values back; the policy key is created
+        if missing (ART's write fails silently without it).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Notifications\Settings
+        value: NOC_GLOBAL_SETTING_ALLOW_TOAST_WHILE_DND
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications
+        value: NoToastApplicationNotification
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Notifications\Settings"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty -Path $k -Name "NOC_GLOBAL_SETTING_ALLOW_TOAST_WHILE_DND" -Value 0 -PropertyType DWord -Force | Out-Null
+        if ("$((Get-ItemProperty -Path $k).'NOC_GLOBAL_SETTING_ALLOW_TOAST_WHILE_DND')" -ne "0") { Write-Error "NOC_GLOBAL_SETTING_ALLOW_TOAST_WHILE_DND was not set"; exit 1 }
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\PushNotifications"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty -Path $k -Name "NoToastApplicationNotification" -Value 1 -PropertyType DWord -Force | Out-Null
+        if ("$((Get-ItemProperty -Path $k).'NoToastApplicationNotification')" -ne "1") { Write-Error "NoToastApplicationNotification was not set"; exit 1 }
+    success_criteria: Both values are written.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes (Sysmon 13) to notification, Security Center and Defender UX settings by anything other
+        than Group Policy or the Settings app.
+      false_positives: Group Policy and device management; users changing notification preferences.
+    references:
+      - https://attack.mitre.org/techniques/T1685/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.003/T1685.003.yaml
+
+  - id: 67067ae8-60ff-40fe-8976-25c4f24f9834
+    name: Taskbar tray icon cache overwritten (IconStreams)
+    description: Overwrites the user's IconStreams value, the cache Explorer uses for notification-area icons, as
+      malware does to hide or spoof security product icons.
+    source:
+      type: art
+      art_guid: 1d103cba-6f51-4246-b984-3e6c90ecef70
+      art_name: T1685.003 - Modify TrayNotify Icon Streams to Simulate Taskbar Icon Spoofing
+      changes: The runner records and restores IconStreams exactly, so ART's extra T1685_Backup value is no longer
+        written into the user's registry; skipped where the TrayNotify key is missing (ART does nothing and reports
+        success); success reads the value back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\TrayNotify")
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The user's TrayNotify key exists (it does once Explorer has run for the user)
+    registry:
+      - key: HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\TrayNotify
+        value: IconStreams
+    execute:
+      shell: powershell
+      command: |
+        Set-ItemProperty -Path "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\TrayNotify" -Name "IconStreams" -Value ([byte[]](0..15))
+        if (((Get-ItemProperty -Path "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\TrayNotify").IconStreams -join ",") -ne ((0..15) -join ",")) { Write-Error "IconStreams was not changed"; exit 1 }
+    success_criteria: IconStreams holds the 16-byte test value.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes (Sysmon 13) to notification, Security Center and Defender UX settings by anything other
+        than Group Policy or the Settings app.
+      false_positives: Explorer itself rewrites IconStreams; writes by other processes are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1685/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.003/T1685.003.yaml
+
+  - id: 4894a16f-ce97-4535-b477-b702c86a6517
+    name: Windows Security Center notifications turned off (WSC DisableNotifications)
+    description: Sets DisableNotifications under the Windows Security Center key, so warnings about antivirus or firewall
+      problems are not shown.
+    source:
+      type: art
+      art_guid: d659c40d-df83-4975-8dfc-5c7de06bd666
+      art_name: T1685.003 - Disable Security Center Notifications via WSC Registry Modification
+      changes: The runner records and restores the exact previous values (ART deletes them, which removes a real setting
+        if one existed); errors are no longer silenced and success reads the values back.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\WSC
+        value: DisableNotifications
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WSC"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty -Path $k -Name "DisableNotifications" -Value 1 -PropertyType DWord -Force | Out-Null
+        if ("$((Get-ItemProperty -Path $k).'DisableNotifications')" -ne "1") { Write-Error "DisableNotifications was not set"; exit 1 }
+    success_criteria: DisableNotifications is 1.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes (Sysmon 13) to notification, Security Center and Defender UX settings by anything other
+        than Group Policy or the Settings app.
+      false_positives: Group Policy and device management; users changing notification preferences.
+    references:
+      - https://attack.mitre.org/techniques/T1685/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.003/T1685.003.yaml
+
+  - id: a11506ee-2edd-4d47-8fb6-844e6c4a3e5f
+    name: Taskbar auto-tray setting changed (EnableAutoTray)
+    description: Sets EnableAutoTray to 0 for the user, which changes how notification-area icons are shown.
+    source:
+      type: art
+      art_guid: 6b21a71a-4153-4354-8876-4da24ce3d6f1
+      art_name: T1685.003 - Modify Explorer Taskbar Tray Notification Policy Flags
+      changes: The runner records and restores the exact previous values (ART deletes them, which removes a real setting
+        if one existed); errors are no longer silenced and success reads the values back; success reads the value
+        back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer
+        value: EnableAutoTray
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty -Path $k -Name "EnableAutoTray" -Value 0 -PropertyType DWord -Force | Out-Null
+        if ("$((Get-ItemProperty -Path $k).'EnableAutoTray')" -ne "0") { Write-Error "EnableAutoTray was not set"; exit 1 }
+    success_criteria: EnableAutoTray is 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes (Sysmon 13) to notification, Security Center and Defender UX settings by anything other
+        than Group Policy or the Settings app.
+      false_positives: Users customising the taskbar.
+    references:
+      - https://attack.mitre.org/techniques/T1685/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.003/T1685.003.yaml
+
+  - id: 919f6cf7-957e-4a77-9eb8-dc7aae1ea071
+    name: Security Center UI notifications turned off (UINotification)
+    description: Sets UINotification to 0 under the Security Center key.
+    source:
+      type: art
+      art_guid: e42e28dc-394f-4afd-a9b1-8c5e2e9a595d
+      art_name: T1685.003 - Tamper with Security Center Client Notification Level Registry
+      changes: The runner records and restores the exact previous values (ART deletes them, which removes a real setting
+        if one existed); errors are no longer silenced and success reads the values back; skipped where the Security
+        Center key is missing (ART does nothing and reports success).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKLM:\SOFTWARE\Microsoft\Security Center") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The Security Center key exists
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Security Center
+        value: UINotification
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SOFTWARE\Microsoft\Security Center"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty -Path $k -Name "UINotification" -Value 0 -PropertyType DWord -Force | Out-Null
+        if ("$((Get-ItemProperty -Path $k).'UINotification')" -ne "0") { Write-Error "UINotification was not set"; exit 1 }
+    success_criteria: UINotification is 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes (Sysmon 13) to notification, Security Center and Defender UX settings by anything other
+        than Group Policy or the Settings app.
+      false_positives: Group Policy and device management; users changing notification preferences.
+    references:
+      - https://attack.mitre.org/techniques/T1685/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.003/T1685.003.yaml
+
+  - id: e6bc8ca3-5982-4ec0-9cbf-a9fe400cb126
+    name: Microsoft Defender notifications reduced by policy (Notification_Level)
+    description: Sets the Defender UX policy Notification_Level to 2, which hides non-critical Defender notifications
+      from the user.
+    source:
+      type: art
+      art_guid: ed14cb94-564c-4c5e-a0c2-b981bab5f53e
+      art_name: T1685.003 - Modify Windows Defender Notification Settings via Registry
+      changes: The runner records and restores the exact previous values (ART deletes them, which removes a real setting
+        if one existed); errors are no longer silenced and success reads the values back.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\UX Configuration
+        value: Notification_Level
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\UX Configuration"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty -Path $k -Name "Notification_Level" -Value 2 -PropertyType DWord -Force | Out-Null
+        if ("$((Get-ItemProperty -Path $k).'Notification_Level')" -ne "2") { Write-Error "Notification_Level was not set"; exit 1 }
+    success_criteria: Notification_Level is 2.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes (Sysmon 13) to notification, Security Center and Defender UX settings by anything other
+        than Group Policy or the Settings app.
+      false_positives: Group Policy and device management; users changing notification preferences.
+    references:
+      - https://attack.mitre.org/techniques/T1685/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.003/T1685.003.yaml
+
+  - id: e864fcf4-f826-445d-9906-5a9116ef2d5f
+    name: Taskbar tray icon history erased (PastIconsStream)
+    description: Deletes the user's PastIconsStream value, Explorer's history of notification-area icons.
+    source:
+      type: art
+      art_guid: c9c6f10e-fc1b-419d-83e1-311eea1540bd
+      art_name: T1685.003 - Clear PastIconsStream in TrayNotify to Simulate Tray Icon Erasure
+      changes: The runner records and restores PastIconsStream exactly, so ART's extra T1685_PastBackup value is no
+        longer written; skipped where the TrayNotify key is missing; success checks the value is gone.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\TrayNotify")
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The user's TrayNotify key exists (it does once Explorer has run for the user)
+    registry:
+      - key: HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\TrayNotify
+        value: PastIconsStream
+    execute:
+      shell: powershell
+      command: |
+        Remove-ItemProperty -Path "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\TrayNotify" -Name "PastIconsStream" -ErrorAction SilentlyContinue
+        if ($null -ne (Get-ItemProperty -Path "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\TrayNotify").PastIconsStream) { Write-Error "PastIconsStream is still there"; exit 1 }
+    success_criteria: PastIconsStream no longer exists.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes (Sysmon 13) to notification, Security Center and Defender UX settings by anything other
+        than Group Policy or the Settings app.
+      false_positives: Explorer itself rewrites this value.
+    references:
+      - https://attack.mitre.org/techniques/T1685/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.003/T1685.003.yaml
+
+  - id: 2dcb5dce-9b31-4628-9632-b8457c88f4fd
+    name: Action Center quick actions unpinned (PinnedQuickActions)
+    description: Sets PinnedQuickActions to None for the user, removing quick action tiles from the Action Center.
+    source:
+      type: art
+      art_guid: a158a220-6160-4c60-bfbc-83f8687f27f8
+      art_name: T1685.003 - Modify Action Center Quick Action Settings to Remove Security Tiles
+      changes: The runner records and restores the exact previous values (ART deletes them, which removes a real setting
+        if one existed); errors are no longer silenced and success reads the values back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\ActionCenter\Quick Actions
+        value: PinnedQuickActions
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKCU:\Software\Microsoft\Windows\CurrentVersion\ActionCenter\Quick Actions"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty -Path $k -Name "PinnedQuickActions" -Value "None" -PropertyType String -Force | Out-Null
+        if ("$((Get-ItemProperty -Path $k).'PinnedQuickActions')" -ne "None") { Write-Error "PinnedQuickActions was not set"; exit 1 }
+    success_criteria: PinnedQuickActions is None.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes (Sysmon 13) to notification, Security Center and Defender UX settings by anything other
+        than Group Policy or the Settings app.
+      false_positives: Users customising Action Center.
+    references:
+      - https://attack.mitre.org/techniques/T1685/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.003/T1685.003.yaml
+
+  - id: 6887e0f2-d764-49c7-8f7e-ea9505e4f73f
+    name: Security Health UI state overridden (UIStateOverride)
+    description: Sets UIStateOverride under the Security Health key, an undocumented value that can change what the
+      Windows Security app shows.
+    source:
+      type: art
+      art_guid: 10eff45e-b16c-4049-8651-9c33fa69dd01
+      art_name: T1685.003 - Modify Security Health UI Configuration Registry Keys
+      changes: The runner records and restores the exact previous values (ART deletes them, which removes a real setting
+        if one existed); errors are no longer silenced and success reads the values back.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Security Health
+        value: UIStateOverride
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SOFTWARE\Microsoft\Security Health"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty -Path $k -Name "UIStateOverride" -Value 1 -PropertyType DWord -Force | Out-Null
+        if ("$((Get-ItemProperty -Path $k).'UIStateOverride')" -ne "1") { Write-Error "UIStateOverride was not set"; exit 1 }
+    success_criteria: UIStateOverride is 1.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes (Sysmon 13) to notification, Security Center and Defender UX settings by anything other
+        than Group Policy or the Settings app.
+      false_positives: Group Policy and device management; users changing notification preferences.
+    references:
+      - https://attack.mitre.org/techniques/T1685/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.003/T1685.003.yaml
+
+  - id: 3d91fda2-20d1-4974-88c0-10915d4da382
+    name: Security Center check interval stretched (CheckInterval)
+    description: Sets the Security Center CheckInterval to 9999, so the Security Center refreshes its view of protection
+      status far less often.
+    source:
+      type: art
+      art_guid: 40dd86dd-f94c-4004-a953-d30eabcb61aa
+      art_name: T1685.003 - Modify Security Center CheckInterval to Desynchronize UI Updates
+      changes: The runner records and restores the exact previous values (ART deletes them, which removes a real setting
+        if one existed); errors are no longer silenced and success reads the values back; skipped where the Security
+        Center key is missing.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKLM:\SOFTWARE\Microsoft\Security Center") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The Security Center key exists
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Security Center
+        value: CheckInterval
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SOFTWARE\Microsoft\Security Center"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty -Path $k -Name "CheckInterval" -Value 9999 -PropertyType DWord -Force | Out-Null
+        if ("$((Get-ItemProperty -Path $k).'CheckInterval')" -ne "9999") { Write-Error "CheckInterval was not set"; exit 1 }
+    success_criteria: CheckInterval is 9999.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes (Sysmon 13) to notification, Security Center and Defender UX settings by anything other
+        than Group Policy or the Settings app.
+      false_positives: Group Policy and device management; users changing notification preferences.
+    references:
+      - https://attack.mitre.org/techniques/T1685/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685.003/T1685.003.yaml

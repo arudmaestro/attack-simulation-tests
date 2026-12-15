@@ -1,0 +1,918 @@
+# Third-party tools used by simulations.
+#
+# Simulations never hard-code download URLs. They reference a tool by name
+# (dependencies: [{tool: procdump}]) and use #{tool:procdump} in commands.
+# The runner resolves each tool in this order:
+#   1. local cache       (deps.cache_dir in config)
+#   2. internal mirror   (mirror:// sources, resolved against deps.mirror)
+#   3. upstream URL      (https:// sources, only with --allow-internet)
+# Every download is checked against sha256 before it is used.
+#
+# sha256 is the hash of the artifact AS DOWNLOADED (the zip, not the exe inside).
+# Pin it with:  simtest deps pin <tool> --allow-internet
+# then compare the printed hash with a source you trust before committing it.
+# Until a real hash is set, the runner refuses the tool unless --allow-unpinned is given.
+
+tools:
+  procdump:
+    description: Sysinternals ProcDump, used to dump process memory.
+    version: "11.0"
+    platforms: [windows]
+    license: Sysinternals Software License Terms
+    homepage: https://learn.microsoft.com/sysinternals/downloads/procdump
+    sources:
+      - mirror://procdump/11.0/Procdump.zip
+      # Unversioned upstream URL: Microsoft replaces the file in place, so the
+      # hash changes on every release. Prefer the mirror for repeatable runs.
+      - https://download.sysinternals.com/files/Procdump.zip
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: zip
+    entrypoint: procdump64.exe
+    av_sensitive: false
+
+  nanodump:
+    description: NanoDump by Fortra, an LSASS dumper with several dump methods (also used for Silent Process Exit).
+    version: "2c0b3d5"            # upstream commit; the same build Atomic Red Team uses
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/fortra/nanodump
+    sources:
+      - mirror://nanodump/2c0b3d5/nanodump.x64.exe
+      - https://github.com/fortra/nanodump/raw/2c0b3d5d59c56714312131de9665defb98551c27/dist/nanodump.x64.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: nanodump.x64.exe
+    av_sensitive: true             # most endpoint protection quarantines it on arrival
+
+  dumpert:
+    description: Outflank Dumpert, dumps LSASS with direct system calls and API unhooking. Writes C:\Windows\Temp\dumpert.dmp.
+    version: "5838c35"            # upstream commit; the build Atomic Red Team uses
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/outflanknl/Dumpert
+    sources:
+      - mirror://dumpert/5838c35/Outflank-Dumpert.exe
+      - https://github.com/clr2of8/Dumpert/raw/5838c357224cc9bc69618c80c2b5b2d17a394b10/Dumpert/x64/Release/Outflank-Dumpert.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: Outflank-Dumpert.exe
+    av_sensitive: true
+
+  mimikatz:
+    description: Mimikatz by Benjamin Delpy. Used by the offline dump-parsing test.
+    version: "2.2.0-20220919"
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/gentilkiwi/mimikatz
+    sources:
+      - mirror://mimikatz/2.2.0-20220919/mimikatz_trunk.zip
+      # Release URL not yet checked: confirm it with "simtest deps pin mimikatz --allow-internet".
+      - https://github.com/gentilkiwi/mimikatz/releases/download/2.2.0-20220919/mimikatz_trunk.zip
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: zip
+    entrypoint: x64/mimikatz.exe
+    av_sensitive: true
+
+  out-minidump:
+    description: PowerSploit Out-Minidump.ps1, writes a process dump with MiniDumpWriteDump from PowerShell.
+    version: "f650520"            # PowerSploit commit
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/PowerShellMafia/PowerSploit
+    sources:
+      - mirror://out-minidump/f650520/Out-Minidump.ps1
+      - https://raw.githubusercontent.com/PowerShellMafia/PowerSploit/f650520c4b1004daf8b3ec08007a0b945b91253a/Exfiltration/Out-Minidump.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: Out-Minidump.ps1
+    av_sensitive: true
+
+  invoke-mimikatz:
+    description: PowerSploit Invoke-Mimikatz.ps1, loads Mimikatz reflectively in PowerShell memory.
+    version: "f650520"            # PowerSploit commit; the one Atomic Red Team uses
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/PowerShellMafia/PowerSploit
+    sources:
+      - mirror://invoke-mimikatz/f650520/Invoke-Mimikatz.ps1
+      - https://raw.githubusercontent.com/PowerShellMafia/PowerSploit/f650520c4b1004daf8b3ec08007a0b945b91253a/Exfiltration/Invoke-Mimikatz.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: Invoke-Mimikatz.ps1
+    av_sensitive: true
+
+  xordump:
+    description: xordump, dumps LSASS through imported Microsoft DLLs and XOR-encodes the output.
+    version: "0.0.1"
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/audibleblink/xordump
+    sources:
+      - mirror://xordump/0.0.1/xordump.exe
+      - https://github.com/audibleblink/xordump/releases/download/v0.0.1/xordump.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: xordump.exe
+    av_sensitive: true
+
+  psexec:
+    description: Sysinternals PsExec (64-bit), used to run a tool as SYSTEM.
+    version: "sysinternals-current"   # upstream zip is unversioned; set the real version when you pin it
+    platforms: [windows]
+    license: See the upstream page; check it before mirroring or redistributing.
+    homepage: https://learn.microsoft.com/sysinternals/downloads/psexec
+    sources:
+      - mirror://psexec/sysinternals-current/PSTools.zip
+      - https://download.sysinternals.com/files/PSTools.zip
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: zip
+    entrypoint: PsExec64.exe
+    av_sensitive: false
+
+  ghosttask:
+    description: GhostTask, creates scheduled tasks by writing the Task Scheduler registry cache directly.
+    version: "1.0"
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/netero1010/GhostTask
+    sources:
+      - mirror://ghosttask/1.0/GhostTask.exe
+      - https://github.com/netero1010/GhostTask/releases/download/1.0/GhostTask.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: GhostTask.exe
+    av_sensitive: true
+
+  sharphound-ps1:
+    description: SharpHound PowerShell ingestor for BloodHound (legacy PowerShell version).
+    version: "8045039"            # BloodHound commit; the one Atomic Red Team uses
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/BloodHoundAD/BloodHound
+    sources:
+      - mirror://sharphound-ps1/8045039/SharpHound.ps1
+      - https://raw.githubusercontent.com/BloodHoundAD/BloodHound/804503962b6dc554ad7d324cfa7f2b4a566a14e2/Ingestors/SharpHound.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: SharpHound.ps1
+    av_sensitive: true
+
+  powerup:
+    description: PowerSploit PowerUp.ps1, checks for local privilege escalation paths.
+    version: "d943001"            # PowerSploit commit; the one Atomic Red Team uses
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/PowerShellMafia/PowerSploit
+    sources:
+      - mirror://powerup/d943001/PowerUp.ps1
+      - https://raw.githubusercontent.com/PowerShellMafia/PowerSploit/d943001a7defb5e0d1657085a77a0e78609be58f/Privesc/PowerUp.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: PowerUp.ps1
+    av_sensitive: true
+
+  soaphound:
+    description: SOAPHound by FalconForce, collects BloodHound data over AD Web Services (port 9389).
+    version: "art-a0e3f9b"        # the build shipped in Atomic Red Team at this commit
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/FalconForceTeam/SOAPHound
+    sources:
+      - mirror://soaphound/art-a0e3f9b/SOAPHound.exe
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1059.001/bin/SOAPHound.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: SOAPHound.exe
+    av_sensitive: true
+
+  griffon-recon:
+    description: Griffon recon script as modified for Atomic Red Team (prints results instead of exfiltrating them).
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: Part of Atomic Red Team (MIT); see the upstream repository.
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://griffon-recon/art-a0e3f9b/griffon_recon.vbs
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1082/src/griffon_recon.vbs
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: griffon_recon.vbs
+    av_sensitive: true
+
+  winpwn:
+    description: WinPwn PowerShell framework. Note that its functions download further scripts from GitHub when they run.
+    version: "121dcee"            # WinPwn commit; the one Atomic Red Team uses
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/S3cur3Th1sSh1t/WinPwn
+    sources:
+      - mirror://winpwn/121dcee/WinPwn.ps1
+      - https://raw.githubusercontent.com/S3cur3Th1sSh1t/WinPwn/121dcee26a7aca368821563cbe92b2b5638c5773/WinPwn.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: WinPwn.ps1
+    av_sensitive: true
+
+  invoke-sharpwatson:
+    description: PowerSharpPack Invoke-SharpWatson.ps1 (Watson, missing-patch finder, embedded in PowerShell).
+    version: "master"             # ART uses the master branch; the pinned sha256 is what makes runs repeatable
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/S3cur3Th1sSh1t/PowerSharpPack
+    sources:
+      - mirror://invoke-sharpwatson/master/Invoke-SharpWatson.ps1
+      - https://raw.githubusercontent.com/S3cur3Th1sSh1t/PowerSharpPack/master/PowerSharpBinaries/Invoke-SharpWatson.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: Invoke-SharpWatson.ps1
+    av_sensitive: true
+
+  invoke-sharpup:
+    description: PowerSharpPack Invoke-SharpUp.ps1 (SharpUp, privilege-escalation checks, embedded in PowerShell).
+    version: "master"             # ART uses the master branch; the pinned sha256 is what makes runs repeatable
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/S3cur3Th1sSh1t/PowerSharpPack
+    sources:
+      - mirror://invoke-sharpup/master/Invoke-SharpUp.ps1
+      - https://raw.githubusercontent.com/S3cur3Th1sSh1t/PowerSharpPack/master/PowerSharpBinaries/Invoke-SharpUp.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: Invoke-SharpUp.ps1
+    av_sensitive: true
+
+  invoke-seatbelt:
+    description: PowerSharpPack Invoke-Seatbelt.ps1 (Seatbelt host survey, embedded in PowerShell).
+    version: "master"             # ART uses the master branch; the pinned sha256 is what makes runs repeatable
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/S3cur3Th1sSh1t/PowerSharpPack
+    sources:
+      - mirror://invoke-seatbelt/master/Invoke-Seatbelt.ps1
+      - https://raw.githubusercontent.com/S3cur3Th1sSh1t/PowerSharpPack/master/PowerSharpBinaries/Invoke-Seatbelt.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: Invoke-Seatbelt.ps1
+    av_sensitive: true
+
+  azurestealth:
+    description: CyberArk SkyArk AzureStealth.ps1, scans an Azure AD tenant for privileged users.
+    version: "3293ee1"            # SkyArk commit; the one Atomic Red Team uses
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/cyberark/SkyArk
+    sources:
+      - mirror://azurestealth/3293ee1/AzureStealth.ps1
+      - https://raw.githubusercontent.com/cyberark/SkyArk/3293ee145e95061a8980dd7b5da0030edc4da5c0/AzureStealth/AzureStealth.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: AzureStealth.ps1
+    av_sensitive: false
+
+  plink:
+    description: PuTTY plink (64-bit), command-line SSH client.
+    version: "latest"             # upstream URL tracks the latest release; set the real version when you pin it
+    platforms: [windows]
+    license: PuTTY licence (MIT-style); see the upstream page.
+    homepage: https://www.chiark.greenend.org.uk/~sgtatham/putty/
+    sources:
+      - mirror://plink/latest/plink.exe
+      - https://the.earth.li/~sgtatham/putty/latest/w64/plink.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: plink.exe
+    av_sensitive: false
+
+  invoke-apppathbypass:
+    description: Invoke-AppPathBypass.ps1 by Matt Nelson (enigma0x3), UAC bypass through the control.exe App Path and sdclt.exe.
+    version: "a0dfca7"            # commit pinned by Atomic Red Team; the hash below was taken from that exact commit
+    platforms: [windows]
+    license: BSD 3-Clause (stated in the script).
+    homepage: https://github.com/enigma0x3/Misc-PowerShell-Stuff
+    sources:
+      - mirror://invoke-apppathbypass/a0dfca7/Invoke-AppPathBypass.ps1
+      - https://raw.githubusercontent.com/enigma0x3/Misc-PowerShell-Stuff/a0dfca7056ef20295b156b8207480dc2465f94c3/Invoke-AppPathBypass.ps1
+    sha256: 5c6f3d114f13f57e6730bc061b25751bd736e3d95711e5fb108cb9ca2d6785d5
+    archive: none
+    entrypoint: Invoke-AppPathBypass.ps1
+    av_sensitive: true
+
+  art-calc-dll:
+    description: Atomic Red Team's benign test DLL (launches calc.exe); used as the stand-in backdoor DLL in persistence tests.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: Part of Atomic Red Team (MIT); see the upstream repository.
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-calc-dll/art-a0e3f9b/calc.dll
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1047/bin/calc.dll
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: calc.dll
+    av_sensitive: false
+
+  adfind:
+    description: AdFind by joeware, command-line Active Directory query tool (the build shipped in Atomic Red Team).
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: Freeware by joeware.net; check its terms before mirroring or redistributing.
+    homepage: https://www.joeware.net/freetools/tools/adfind/
+    sources:
+      - mirror://adfind/art-a0e3f9b/AdFind.exe
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1087.002/bin/AdFind.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: AdFind.exe
+    av_sensitive: false
+
+  adrecon:
+    description: ADRecon, PowerShell tool that collects Active Directory information into a report.
+    version: "38e4aba"            # commit pinned by Atomic Red Team
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/sense-of-security/ADRecon
+    sources:
+      - mirror://adrecon/38e4aba/ADRecon.ps1
+      - https://raw.githubusercontent.com/sense-of-security/ADRecon/38e4abae3e26d0fa87281c1d0c65cabd4d3c6ebd/ADRecon.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: ADRecon.ps1
+    av_sensitive: true
+
+  powerview:
+    description: PowerSploit PowerView.ps1, Active Directory reconnaissance functions.
+    version: "f650520"            # PowerSploit commit (ART uses master; this is the same commit as the other PowerSploit scripts)
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/PowerShellMafia/PowerSploit
+    sources:
+      - mirror://powerview/f650520/PowerView.ps1
+      - https://raw.githubusercontent.com/PowerShellMafia/PowerSploit/f650520c4b1004daf8b3ec08007a0b945b91253a/Recon/PowerView.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: PowerView.ps1
+    av_sensitive: true
+
+  kerbrute:
+    description: Kerbrute by ropnop, Kerberos user enumeration and password spraying tool (32-bit Windows build ART uses).
+    version: "1.0.3"
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/ropnop/kerbrute
+    sources:
+      - mirror://kerbrute/1.0.3/kerbrute_windows_386.exe
+      - https://github.com/ropnop/kerbrute/releases/download/v1.0.3/kerbrute_windows_386.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: kerbrute_windows_386.exe
+    av_sensitive: true
+
+  netscan:
+    description: SoftPerfect Network Scanner, portable edition (the 64-bit build inside the zip is used).
+    version: "latest"             # upstream URL is unversioned; set the real version when you pin it
+    platforms: [windows]
+    license: SoftPerfect licence; the free edition has limits. Check it before mirroring or redistributing.
+    homepage: https://www.softperfect.com/products/networkscanner/
+    sources:
+      - mirror://netscan/latest/netscan_portable.zip
+      - https://www.softperfect.com/download/files/netscan_portable.zip
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: zip
+    entrypoint: 64-bit/netscan.exe
+    av_sensitive: false
+
+  gup:
+    description: Notepad++ updater (GUP.exe) as shipped in Atomic Red Team, abused to download and unzip arbitrary files.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: GPL (WinGUp); see the upstream repository.
+    homepage: https://github.com/notepad-plus-plus/wingup
+    sources:
+      - mirror://gup/art-a0e3f9b/GUP.exe
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1105/bin/GUP.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: GUP.exe
+    av_sensitive: false
+
+  art-redcanary-cab:
+    description: Atomic Red Team's sample cabinet file, copied with replace.exe in T1105.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: Part of Atomic Red Team (MIT); see the upstream repository.
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-redcanary-cab/art-a0e3f9b/redcanary.cab
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1105/src/redcanary.cab
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: redcanary.cab
+    av_sensitive: false
+
+  pscp:
+    description: PuTTY pscp (64-bit), command-line SCP client.
+    version: "latest"             # upstream URL tracks the latest release; set the real version when you pin it
+    platforms: [windows]
+    license: PuTTY licence (MIT-style); see the upstream page.
+    homepage: https://www.chiark.greenend.org.uk/~sgtatham/putty/
+    sources:
+      - mirror://pscp/latest/pscp.exe
+      - https://the.earth.li/~sgtatham/putty/latest/w64/pscp.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: pscp.exe
+    av_sensitive: false
+
+  nim:
+    description: Nim 1.6.6 for Windows; its bin folder holds nimgrab.exe, a small file-download tool.
+    version: "1.6.6"
+    platforms: [windows]
+    license: MIT; see the upstream site.
+    homepage: https://nim-lang.org/
+    sources:
+      - mirror://nim/1.6.6/nim-1.6.6_x64.zip
+      - https://nim-lang.org/download/nim-1.6.6_x64.zip
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: zip
+    entrypoint: nim-1.6.6/bin/nimgrab.exe   # confirm this path inside the zip when you pin it
+    av_sensitive: false
+
+  uacme:
+    description: UACME (Akagi) builds shipped in Atomic Red Team, one executable per UAC-bypass method ("23 Akagi64.exe", "31 Akagi64.exe", ...).
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: BSD 2-Clause (UACME); see the upstream repository.
+    homepage: https://github.com/hfiref0x/UACME
+    sources:
+      - mirror://uacme/art-a0e3f9b/uacme.zip
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1548.002/bin/uacme.zip
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: zip
+    entrypoint: 23 Akagi64.exe   # the other methods' executables sit next to it; confirm the layout when you pin it
+    av_sensitive: true
+
+  invoke-phant0m:
+    description: Invoke-Phant0m, a PowerShell script that kills the Windows Event Log service's worker threads so events stop being written.
+    version: "f1396c4"
+    platforms: [windows]
+    license: See the upstream repository.
+    homepage: https://github.com/hlldz/Invoke-Phant0m
+    sources:
+      - mirror://invoke-phant0m/f1396c4/Invoke-Phant0m.ps1
+      - https://raw.githubusercontent.com/hlldz/Invoke-Phant0m/f1396c411a867e1b471ef80c5c534466103440e0/Invoke-Phant0m.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: Invoke-Phant0m.ps1
+    av_sensitive: true
+
+  phant0m-exe:
+    description: Phant0m compiled executable as shipped in Atomic Red Team; kills the Event Log service's worker threads.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: See https://github.com/hlldz/Phant0m
+    homepage: https://github.com/hlldz/Phant0m
+    sources:
+      - mirror://phant0m-exe/art-a0e3f9b/Phant0m.exe
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1685.001/bin/Phant0m.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: Phant0m.exe
+    av_sensitive: true
+
+  advancedrun:
+    description: NirSoft AdvancedRun (64-bit), runs a program as another account, including TrustedInstaller.
+    version: "latest"             # upstream URL tracks the latest release; set the real version when you pin it
+    platforms: [windows]
+    license: Freeware (NirSoft); check redistribution terms before mirroring.
+    homepage: https://www.nirsoft.net/utils/advanced_run.html
+    sources:
+      - mirror://advancedrun/latest/advancedrun-x64.zip
+      - https://www.nirsoft.net/utils/advancedrun-x64.zip
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: zip
+    entrypoint: AdvancedRun.exe
+    av_sensitive: true
+
+  backstab:
+    description: Backstab, kills protected (PPL) processes through the Process Explorer driver.
+    version: "v1.0.1-beta"
+    platforms: [windows]
+    license: See https://github.com/Yaxser/Backstab
+    homepage: https://github.com/Yaxser/Backstab
+    sources:
+      - mirror://backstab/v1.0.1-beta/Backstab64.exe
+      - https://github.com/Yaxser/Backstab/releases/download/v1.0.1-beta/Backstab64.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: Backstab64.exe
+    av_sensitive: true
+
+  modified-sysinternals:
+    description: MITRE ATT&CK Evaluations APT29 "Modified Sysinternals Suite"; its accesschk.exe is a disguised Chrome password collector.
+    version: "attack-arsenal-66650ce"
+    platforms: [windows]
+    license: See https://github.com/mitre-attack/attack-arsenal
+    homepage: https://github.com/mitre-attack/attack-arsenal
+    sources:
+      - mirror://modified-sysinternals/66650ce/Modified-SysInternalsSuite.zip
+      - https://github.com/mitre-attack/attack-arsenal/raw/66650cebd33b9a1e180f7b31261da1789cdceb66/adversary_emulation/APT29/CALDERA_DIY/evals/payloads/Modified-SysInternalsSuite.zip
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: zip
+    entrypoint: accesschk.exe   # ART runs it from the zip root; confirm the layout when you pin it
+    av_sensitive: true
+
+  lazagne:
+    description: LaZagne credential recovery tool, Windows standalone build.
+    version: "v2.4.5"
+    platforms: [windows]
+    license: LGPL-3.0
+    homepage: https://github.com/AlessandroZ/LaZagne
+    sources:
+      - mirror://lazagne/v2.4.5/LaZagne.exe
+      - https://github.com/AlessandroZ/LaZagne/releases/download/v2.4.5/LaZagne.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: LaZagne.exe
+    av_sensitive: true
+
+  lazagne-src:
+    description: LaZagne source release (the Linux and macOS Python version).
+    version: "v2.4.5"
+    platforms: [linux, macos]
+    license: LGPL-3.0
+    homepage: https://github.com/AlessandroZ/LaZagne
+    sources:
+      - mirror://lazagne-src/v2.4.5/LaZagne-2.4.5.zip
+      - https://github.com/AlessandroZ/LaZagne/archive/refs/tags/v2.4.5.zip
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: zip
+    entrypoint: LaZagne-2.4.5/Linux/laZagne.py
+    av_sensitive: true
+
+  firepwd:
+    description: firepwd.py, decrypts Firefox saved passwords from key4.db and logins.json.
+    version: "167eabf"
+    platforms: [windows, linux, macos]
+    license: See https://github.com/lclevy/firepwd
+    homepage: https://github.com/lclevy/firepwd
+    sources:
+      - mirror://firepwd/167eabf/firepwd.py
+      - https://raw.githubusercontent.com/lclevy/firepwd/167eabf3b88d5a7ba8b8bc427283f827b6885982/firepwd.py
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: firepwd.py
+    av_sensitive: false
+
+  webbrowserpassview:
+    description: NirSoft WebBrowserPassView as shipped in Atomic Red Team.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: Freeware (NirSoft); check redistribution terms before mirroring.
+    homepage: https://www.nirsoft.net/utils/web_browser_password.html
+    sources:
+      - mirror://webbrowserpassview/art-a0e3f9b/WebBrowserPassView.exe
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1555.003/bin/WebBrowserPassView.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: WebBrowserPassView.exe
+    av_sensitive: true
+
+  browsercollector:
+    description: BrowserStealer's BrowserCollector (x64), dumps Chrome, Firefox and Edge saved credentials.
+    version: "1.0.0.4"
+    platforms: [windows]
+    license: See https://github.com/SaulBerrenson/BrowserStealer
+    homepage: https://github.com/SaulBerrenson/BrowserStealer
+    sources:
+      - mirror://browsercollector/1.0.0.4/BrowserCollector_x64.exe
+      - https://github.com/SaulBerrenson/BrowserStealer/releases/download/1.0.0.4/BrowserCollector_x64.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: BrowserCollector_x64.exe
+    av_sensitive: true
+
+  art-firefox-key4db:
+    description: Atomic Red Team's test Firefox key4.db (holds only test credentials).
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-firefox-key4db/art-a0e3f9b/key4.db
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1555.003/src/key4.db
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: key4.db
+    av_sensitive: false
+
+  art-firefox-logins:
+    description: Atomic Red Team's test Firefox logins.json (test credentials only).
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-firefox-logins/art-a0e3f9b/logins.json
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1555.003/src/logins.json
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: logins.json
+    av_sensitive: false
+
+  invoke-sharpweb:
+    description: PowerSharpPack Invoke-Sharpweb.ps1 (SharpWeb, browser credential dumping, embedded in PowerShell).
+    version: "master"             # ART uses the master branch; the pinned sha256 is what makes runs repeatable
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/S3cur3Th1sSh1t/PowerSharpPack
+    sources:
+      - mirror://invoke-sharpweb/master/Invoke-Sharpweb.ps1
+      - https://raw.githubusercontent.com/S3cur3Th1sSh1t/PowerSharpPack/master/PowerSharpBinaries/Invoke-Sharpweb.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: Invoke-Sharpweb.ps1
+    av_sensitive: true
+
+  autosuid:
+    description: AutoSUID.sh, finds SUID binaries that can be abused for privilege escalation.
+    version: "main"               # ART uses the main branch; the pinned sha256 is what makes runs repeatable
+    platforms: [linux]
+    license: See https://github.com/IvanGlinkin/AutoSUID
+    homepage: https://github.com/IvanGlinkin/AutoSUID
+    sources:
+      - mirror://autosuid/main/AutoSUID.sh
+      - https://raw.githubusercontent.com/IvanGlinkin/AutoSUID/main/AutoSUID.sh
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: AutoSUID.sh
+    av_sensitive: false
+
+  linenum:
+    description: LinEnum.sh, local Linux enumeration and privilege-escalation checks.
+    version: "c47f9b2"
+    platforms: [linux]
+    license: MIT
+    homepage: https://github.com/rebootuser/LinEnum
+    sources:
+      - mirror://linenum/c47f9b2/LinEnum.sh
+      - https://raw.githubusercontent.com/rebootuser/LinEnum/c47f9b226d3ce2848629f25fe142c1b2986bc427/LinEnum.sh
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: LinEnum.sh
+    av_sensitive: false
+
+  art-pcapdemo-linux:
+    description: Atomic Red Team's linux_pcapdemo.c, a small raw-socket or BPF packet capture program compiled on the target.
+    version: "art-a0e3f9b"
+    platforms: [linux]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-pcapdemo-linux/art-a0e3f9b/linux_pcapdemo.c
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1040/src/linux_pcapdemo.c
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: linux_pcapdemo.c
+    av_sensitive: false
+
+  art-pcapdemo-macos:
+    description: Atomic Red Team's macos_pcapdemo.c, a small raw-socket or BPF packet capture program compiled on the target.
+    version: "art-a0e3f9b"
+    platforms: [macos]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-pcapdemo-macos/art-a0e3f9b/macos_pcapdemo.c
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1040/src/macos_pcapdemo.c
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: macos_pcapdemo.c
+    av_sensitive: false
+
+  art-pcapdemo-freebsd:
+    description: Atomic Red Team's freebsd_pcapdemo.c, a small raw-socket or BPF packet capture program compiled on the target.
+    version: "art-a0e3f9b"
+    platforms: [linux]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-pcapdemo-freebsd/art-a0e3f9b/freebsd_pcapdemo.c
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1040/src/freebsd_pcapdemo.c
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: freebsd_pcapdemo.c
+    av_sensitive: false
+
+  art-t1218-sslhook-dll:
+    description: Atomic Red Team's x64 T1218.dll, a proof-of-concept that hooks SSPI EncryptMessage and DecryptMessage when injected.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1218-sslhook-dll/art-a0e3f9b/T1218.dll
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218/src/x64/T1218.dll
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: T1218.dll
+    av_sensitive: true
+
+  art-t1218-2-dll:
+    description: Atomic Red Team's 32-bit T1218-2.dll, starts calc.exe when loaded.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1218-2-dll/art-a0e3f9b/T1218-2.dll
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218/src/Win32/T1218-2.dll
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: T1218-2.dll
+    av_sensitive: true
+
+  art-t1218-calc-dll:
+    description: Atomic Red Team's T1218 calc.dll, starts calc.exe when loaded (used with wuauclt).
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1218-calc-dll/art-a0e3f9b/calc.dll
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218/bin/calc.dll
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: calc.dll
+    av_sensitive: true
+
+  art-allthethings-dll:
+    description: Atomic Red Team's AllTheThingsx64.dll (Casey Smith's test DLL with many entry points; DllRegisterServer starts calc.exe).
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-allthethings-dll/art-a0e3f9b/AllTheThingsx64.dll
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218.010/bin/AllTheThingsx64.dll
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: AllTheThingsx64.dll
+    av_sensitive: true
+
+  art-wt-init:
+    description: Atomic Red Team's _WT.init, a DLL with a .init extension whose krnl export shows a pop-up (Gamarue tradecraft).
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-wt-init/art-a0e3f9b/_WT.init
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218.011/bin/_WT.init
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: _WT.init
+    av_sensitive: true
+
+  powerview-f94a5d2:
+    description: PowerSploit PowerView.ps1 at the older commit Atomic Red Team pins for its local-admin hunting tests (Invoke-EnumerateLocalAdmin and Find-GPOComputerAdmin exist only in this older version).
+    version: "f94a5d2"
+    platforms: [windows]
+    license: BSD 3-Clause (PowerSploit)
+    homepage: https://github.com/PowerShellMafia/PowerSploit
+    sources:
+      - mirror://powerview-f94a5d2/f94a5d2/PowerView.ps1
+      - https://raw.githubusercontent.com/PowerShellMafia/PowerSploit/f94a5d298a1b4c5dfb1f30a246d9c73d13b22888/Recon/PowerView.ps1
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: PowerView.ps1
+    av_sensitive: true
+
+  teamviewer-setup:
+    description: TeamViewer full installer (x64).
+    version: "latest"
+    platforms: [windows]
+    license: Proprietary (TeamViewer); check licence terms before mirroring.
+    sources:
+      - mirror://teamviewer-setup/latest/TeamViewer_Setup_x64.exe
+      - "https://download.teamviewer.com/download/TeamViewer_Setup_x64.exe"
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: TeamViewer_Setup_x64.exe
+    av_sensitive: true
+
+  anydesk:
+    description: AnyDesk portable executable.
+    version: "latest"
+    platforms: [windows]
+    license: Proprietary (AnyDesk); check licence terms before mirroring.
+    sources:
+      - mirror://anydesk/latest/AnyDesk.exe
+      - "https://download.anydesk.com/AnyDesk.exe"
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: AnyDesk.exe
+    av_sensitive: true
+
+  logmein-ignition:
+    description: LogMeIn Ignition installer (MSI). The product is discontinued; the URL may no longer work.
+    version: "latest"
+    platforms: [windows]
+    license: Proprietary (GoTo).
+    sources:
+      - mirror://logmein-ignition/latest/LogMeInIgnition.msi
+      - "https://secure.logmein.com/LogMeInIgnition.msi"
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: LogMeInIgnition.msi
+    av_sensitive: true
+
+  gotoassist:
+    description: GoToAssist helper download as pinned by Atomic Red Team (the URL carries a session token that may have expired).
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: Proprietary (GoTo).
+    sources:
+      - mirror://gotoassist/art-a0e3f9b/GoToAssist.exe
+      - "https://launch.getgo.com/launcher2/helper?token=e0-FaCddxmtMoX8_cY4czssnTeGvy83ihp8CLREfvwQshiBW0_RcbdoaEp8IA-Qn8wpbKlpGIflS-39gW6RuWRM-XHwtkRVMLBsp5RSKp-a3PBM-Pb1Fliy73EDgoaxr-q83WtXbLKqD7-u3cfDl9gKsymmhdkTGsXcDXir90NqKj92LsN_KpyYwV06lIxsdRekhNZjNwhkWrBa_hG8RQJqWSGk6tkZLVMuMufmn37eC2Cqqiwq5bCGnH5dYiSUUsklSedRLjh4N46qPYT1bAU0qD25ZPr-Kvf4Kzu9bT02q3Yntj02ZA99TxL2-SKzgryizoopBPg4Ilfo5t78UxKTYeEwo4etQECfkCRvenkTRlIHmowdbd88zz7NiccXnbHJZehgs6_-JSVjQIdPTXZbF9T5z44mi4BQYMtZAS3DE86F0C3D4Tcd7fa5F6Ve8rQWt7pvqFCYyiJAailslxOw0LsGyFokoy65tMF980ReP8zhVcTKYP8s8mhGXihUQJQPNk20Sw&downloadTrigger=restart&renameFile=1"
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: GoToAssist.exe
+    av_sensitive: true
+
+  screenconnect-msi:
+    description: ConnectWise ScreenConnect client MSI 25.1.10.9197.
+    version: "25.1.10.9197"
+    platforms: [windows]
+    license: Proprietary (ConnectWise).
+    sources:
+      - mirror://screenconnect-msi/25.1.10.9197/ScreenConnect.msi
+      - "https://d1kuyuqowve5id.cloudfront.net/ScreenConnect_25.1.10.9197_Release.msi"
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: ScreenConnect.msi
+    av_sensitive: true
+
+  ammyy-admin:
+    description: Ammyy Admin v3 from the Internet Archive (the vendor site is gone).
+    version: "v3-2014"
+    platforms: [windows]
+    license: Freeware (Ammyy).
+    sources:
+      - mirror://ammyy-admin/v3-2014/AA_v3.exe
+      - "https://web.archive.org/web/20140625232737/http://www.ammyy.com/AA_v3.exe"
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: AA_v3.exe
+    av_sensitive: true
+
+  remotepc:
+    description: RemotePC installer as pinned by Atomic Red Team.
+    version: "140422"
+    platforms: [windows]
+    license: Proprietary (IDrive).
+    sources:
+      - mirror://remotepc/140422/RemotePC.exe
+      - "https://static.remotepc.com/downloads/rpc/140422/RemotePC.exe"
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: RemotePC.exe
+    av_sensitive: true
+
+  netsupport-setup:
+    description: NetSupport Manager 12.70 setup.
+    version: "12.70"
+    platforms: [windows]
+    license: Proprietary (NetSupport).
+    sources:
+      - mirror://netsupport-setup/12.70/Setup.exe
+      - "https://nsproducts.azureedge.net/nsm-1270/en/Setup.exe"
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: Setup.exe
+    av_sensitive: true
+
+  ultraviewer-setup:
+    description: UltraViewer 6.5 installer.
+    version: "6.5"
+    platforms: [windows]
+    license: Freeware (DucFabulous).
+    sources:
+      - mirror://ultraviewer-setup/6.5/UltraViewer_setup_6.5_en.exe
+      - "https://www.ultraviewer.net/en/UltraViewer_setup_6.5_en.exe"
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: UltraViewer_setup_6.5_en.exe
+    av_sensitive: true
+
+  rustdesk:
+    description: RustDesk 1.2.3-1 portable executable.
+    version: "1.2.3-1"
+    platforms: [windows]
+    license: AGPL-3.0
+    sources:
+      - mirror://rustdesk/1.2.3-1/rustdesk-1.2.3-1-x86_64.exe
+      - "https://github.com/rustdesk/rustdesk/releases/download/1.2.3-1/rustdesk-1.2.3-1-x86_64.exe"
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: rustdesk-1.2.3-1-x86_64.exe
+    av_sensitive: true
