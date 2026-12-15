@@ -1,0 +1,510 @@
+attack_technique: T1201
+display_name: Password Policy Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries read password and lockout policies so their password guessing and spraying stays under the lockout threshold and matches the complexity rules. On Windows that is net accounts, secedit and Active Directory queries; on Linux the PAM and pwquality files; on macOS pwpolicy; in the cloud the provider's password policy API.
+defenses:
+  - Alerting on password policy queries from unusual accounts or hosts, especially followed by many failed logons.
+  - Lockout thresholds and smart lockout that slow password spraying regardless of what attackers learn.
+tests:
+  - id: 02006880-44d8-4aae-b699-5ad809f33bab
+    name: Password complexity read from /etc/pam.d/common-password (Debian, Ubuntu)
+    description: Reads the PAM password stack on Debian and Ubuntu to learn the complexity rules before guessing or
+      spraying passwords.
+    source:
+      type: art
+      art_guid: 085fe567-ac84-47c7-ac4c-2688ce28265b
+      art_name: Examine password complexity policy - Ubuntu
+      changes: Skipped where the file does not exist (other distributions); success checks the file was read.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -r "/etc/pam.d/common-password" ]'
+        shell: sh
+        description: /etc/pam.d/common-password exists and is readable
+    execute:
+      shell: sh
+      command: |
+        cat /etc/pam.d/common-password || exit 1
+    success_criteria: The policy file is printed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Reads of PAM and password-quality files (/etc/pam.d/*, /etc/security/pwquality.conf, /etc/login.defs)
+        by shells and scripts (auditd file watches); net accounts, secedit /export, Get-ADDefaultDomainPasswordPolicy,
+        PowerView Get-DomainPolicy and pwpolicy in process and script logs; iam:GetAccountPasswordPolicy in CloudTrail.
+      false_positives: Administrators, compliance scanners and configuration management read password policies routinely;
+        look at who and from where.
+    references:
+      - https://attack.mitre.org/techniques/T1201/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1201/T1201.yaml
+
+  - id: a2d296b6-140f-4a98-b668-981503a06fc7
+    name: PAM rules for passwd read from /etc/pam.d/passwd
+    description: Reads the PAM configuration for the passwd command, which names the modules that enforce password
+      rules.
+    source:
+      type: art
+      art_guid: a7893624-a3d7-4aed-9676-80498f31820f
+      art_name: Examine password complexity policy - FreeBSD
+      changes: Runs on any Linux with /etc/pam.d/passwd (ART lists it for FreeBSD only, but Linux has the same file);
+        skipped where it does not exist; success checks the file was read.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -r "/etc/pam.d/passwd" ]'
+        shell: sh
+        description: /etc/pam.d/passwd exists and is readable
+    execute:
+      shell: sh
+      command: |
+        cat /etc/pam.d/passwd || exit 1
+    success_criteria: The policy file is printed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Reads of PAM and password-quality files (/etc/pam.d/*, /etc/security/pwquality.conf, /etc/login.defs)
+        by shells and scripts (auditd file watches); net accounts, secedit /export, Get-ADDefaultDomainPasswordPolicy,
+        PowerView Get-DomainPolicy and pwpolicy in process and script logs; iam:GetAccountPasswordPolicy in CloudTrail.
+      false_positives: Administrators, compliance scanners and configuration management read password policies routinely;
+        look at who and from where.
+    references:
+      - https://attack.mitre.org/techniques/T1201/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1201/T1201.yaml
+
+  - id: 8d94be37-88e2-485f-8b80-51cf6802703c
+    name: Password quality rules read from /etc/security/pwquality.conf
+    description: Reads libpwquality's settings (minimum length, character classes) used by RHEL, CentOS, Fedora and
+      many other distributions.
+    source:
+      type: art
+      art_guid: 78a12e65-efff-4617-bc01-88f17d71315d
+      art_name: Examine password complexity policy - CentOS/RHEL 7.x
+      changes: Runs wherever pwquality.conf exists (ART only runs on RHEL 7, with a check that needs grep -P); success
+        checks the file was read.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -r "/etc/security/pwquality.conf" ]'
+        shell: sh
+        description: /etc/security/pwquality.conf exists and is readable
+    execute:
+      shell: sh
+      command: |
+        cat /etc/security/pwquality.conf || exit 1
+    success_criteria: The policy file is printed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Reads of PAM and password-quality files (/etc/pam.d/*, /etc/security/pwquality.conf, /etc/login.defs)
+        by shells and scripts (auditd file watches); net accounts, secedit /export, Get-ADDefaultDomainPasswordPolicy,
+        PowerView Get-DomainPolicy and pwpolicy in process and script logs; iam:GetAccountPasswordPolicy in CloudTrail.
+      false_positives: Administrators, compliance scanners and configuration management read password policies routinely;
+        look at who and from where.
+    references:
+      - https://attack.mitre.org/techniques/T1201/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1201/T1201.yaml
+
+  - id: 37de198b-9188-4584-acfa-0d222fae6523
+    name: PAM system-auth and pwquality read (RHEL family)
+    description: Reads /etc/pam.d/system-auth and pwquality.conf, where RHEL-family systems keep their password rules.
+    source:
+      type: art
+      art_guid: 6ce12552-0adb-4f56-89ff-95ce268f6358
+      art_name: Examine password complexity policy - CentOS/RHEL 6.x
+      changes: Runs wherever system-auth exists (ART's RHEL 6 check uses exit /b, which sh does not understand, so
+        it never passes); pwquality.conf is read where it exists; success checks the file was read.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -r "/etc/pam.d/system-auth" ]'
+        shell: sh
+        description: /etc/pam.d/system-auth exists and is readable
+    execute:
+      shell: sh
+      command: |
+        cat /etc/pam.d/system-auth || exit 1
+        [ -r /etc/security/pwquality.conf ] && cat /etc/security/pwquality.conf
+        exit 0
+    success_criteria: The policy file is printed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Reads of PAM and password-quality files (/etc/pam.d/*, /etc/security/pwquality.conf, /etc/login.defs)
+        by shells and scripts (auditd file watches); net accounts, secedit /export, Get-ADDefaultDomainPasswordPolicy,
+        PowerView Get-DomainPolicy and pwpolicy in process and script logs; iam:GetAccountPasswordPolicy in CloudTrail.
+      false_positives: Administrators, compliance scanners and configuration management read password policies routinely;
+        look at who and from where.
+    references:
+      - https://attack.mitre.org/techniques/T1201/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1201/T1201.yaml
+
+  - id: 6a57490a-e009-45ac-bc71-ac51c684a7a1
+    name: Password ageing rules read from /etc/login.defs
+    description: Reads /etc/login.defs, which sets password lifetimes and warning periods.
+    source:
+      type: art
+      art_guid: 7c86c55c-70fa-4a05-83c9-3aa19b145d1a
+      art_name: Examine password expiration policy - All Linux
+      changes: Skipped where the file does not exist; success checks the file was read.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -r "/etc/login.defs" ]'
+        shell: sh
+        description: /etc/login.defs exists and is readable
+    execute:
+      shell: sh
+      command: |
+        cat /etc/login.defs || exit 1
+    success_criteria: The policy file is printed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Reads of PAM and password-quality files (/etc/pam.d/*, /etc/security/pwquality.conf, /etc/login.defs)
+        by shells and scripts (auditd file watches); net accounts, secedit /export, Get-ADDefaultDomainPasswordPolicy,
+        PowerView Get-DomainPolicy and pwpolicy in process and script logs; iam:GetAccountPasswordPolicy in CloudTrail.
+      false_positives: Administrators, compliance scanners and configuration management read password policies routinely;
+        look at who and from where.
+    references:
+      - https://attack.mitre.org/techniques/T1201/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1201/T1201.yaml
+
+  - id: 7624bee8-c818-4db9-bb78-6a33262a9148
+    name: Local password policy shown with net accounts
+    description: Shows the local password and lockout policy with net accounts.
+    source:
+      type: art
+      art_guid: 4588d243-f24e-4549-b2e3-e627acc089f6
+      art_name: Examine local password policy - Windows
+      changes: Success checks net accounts answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        net accounts || exit /b 1
+    success_criteria: net accounts prints the policy.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Reads of PAM and password-quality files (/etc/pam.d/*, /etc/security/pwquality.conf, /etc/login.defs)
+        by shells and scripts (auditd file watches); net accounts, secedit /export, Get-ADDefaultDomainPasswordPolicy,
+        PowerView Get-DomainPolicy and pwpolicy in process and script logs; iam:GetAccountPasswordPolicy in CloudTrail.
+      false_positives: Administrators, compliance scanners and configuration management read password policies routinely;
+        look at who and from where.
+    references:
+      - https://attack.mitre.org/techniques/T1201/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1201/T1201.yaml
+
+  - id: b36a5ff9-4c30-4484-b1e1-9a4057569438
+    name: Domain password policy shown with net accounts /domain
+    description: Asks a domain controller for the domain password and lockout policy with net accounts /domain.
+    source:
+      type: art
+      art_guid: 46c2c362-2679-4ef5-aec9-0e958e135be4
+      art_name: Examine domain password policy - Windows
+      changes: Skipped unless domain-joined; success checks net accounts answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: cmd
+      command: |
+        net accounts /domain || exit /b 1
+    success_criteria: net accounts /domain prints the domain policy.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Reads of PAM and password-quality files (/etc/pam.d/*, /etc/security/pwquality.conf, /etc/login.defs)
+        by shells and scripts (auditd file watches); net accounts, secedit /export, Get-ADDefaultDomainPasswordPolicy,
+        PowerView Get-DomainPolicy and pwpolicy in process and script logs; iam:GetAccountPasswordPolicy in CloudTrail.
+      false_positives: Administrators, compliance scanners and configuration management read password policies routinely;
+        look at who and from where.
+    references:
+      - https://attack.mitre.org/techniques/T1201/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1201/T1201.yaml
+
+  - id: 83ec0c14-ba4a-4945-a8f1-112644756ef3
+    name: Account policies read with pwpolicy (macOS)
+    description: Reads the macOS account password policies with pwpolicy getaccountpolicies.
+    source:
+      type: art
+      art_guid: 4b7fa042-9482-45e1-b348-4b756b2a0742
+      art_name: Examine password policy - macOS
+      changes: Success checks pwpolicy answered (a Mac with no policy prints an empty policy list).
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        pwpolicy getaccountpolicies || exit 1
+    success_criteria: pwpolicy prints the account policies.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Reads of PAM and password-quality files (/etc/pam.d/*, /etc/security/pwquality.conf, /etc/login.defs)
+        by shells and scripts (auditd file watches); net accounts, secedit /export, Get-ADDefaultDomainPasswordPolicy,
+        PowerView Get-DomainPolicy and pwpolicy in process and script logs; iam:GetAccountPasswordPolicy in CloudTrail.
+      false_positives: Administrators, compliance scanners and configuration management read password policies routinely;
+        look at who and from where.
+    references:
+      - https://attack.mitre.org/techniques/T1201/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1201/T1201.yaml
+
+  - id: 775fd940-633f-4725-aa66-07edfca43a3e
+    name: Domain policy read with PowerView Get-DomainPolicy
+    description: Loads PowerView and runs Get-DomainPolicy, which reads the password and Kerberos policy from the
+      Default Domain Policy GPO.
+    source:
+      type: art
+      art_guid: 3177f4da-3d4b-4592-8bdc-aa23d0b2e843
+      art_name: Get-DomainPolicy with PowerView
+      changes: PowerView comes from the hash-pinned manifest at PowerSploit's master commit (ART downloads master
+        at run time), where Get-DomainPolicy is an alias of Get-DomainPolicyData; skipped unless domain-joined; success
+        checks the function loaded and ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: powerview
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview}")
+        if (-not (Get-Command Get-DomainPolicy -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Get-DomainPolicy -Verbose -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+    success_criteria: Get-DomainPolicy returns the domain policy.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Reads of PAM and password-quality files (/etc/pam.d/*, /etc/security/pwquality.conf, /etc/login.defs)
+        by shells and scripts (auditd file watches); net accounts, secedit /export, Get-ADDefaultDomainPasswordPolicy,
+        PowerView Get-DomainPolicy and pwpolicy in process and script logs; iam:GetAccountPasswordPolicy in CloudTrail.
+        SMB reads of GptTmpl.inf in SYSVOL from a workstation.
+      false_positives: Administrators, compliance scanners and configuration management read password policies routinely;
+        look at who and from where.
+    references:
+      - https://attack.mitre.org/techniques/T1201/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1201/T1201.yaml
+
+  - id: 79d6e179-8820-48c6-9226-0d9ba63ef6cf
+    name: Domain password policy read with Get-ADDefaultDomainPasswordPolicy
+    description: Reads the domain's default password policy with the ActiveDirectory module's Get-ADDefaultDomainPasswordPolicy.
+    source:
+      type: art
+      art_guid: b2698b33-984c-4a1c-93bb-e4ba72a0babb
+      art_name: Enumerate Active Directory Password Policy with get-addefaultdomainpasswordpolicy
+      changes: Skipped unless domain-joined with the ActiveDirectory PowerShell module (RSAT) installed; success checks
+        the policy came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: if (Get-Module -ListAvailable ActiveDirectory) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The ActiveDirectory PowerShell module (RSAT) is installed
+    execute:
+      shell: powershell
+      command: |
+        $p = Get-ADDefaultDomainPasswordPolicy -ErrorAction Stop
+        $p
+        if (-not $p) { exit 1 }
+        exit 0
+    success_criteria: The cmdlet returns the domain password policy.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Reads of PAM and password-quality files (/etc/pam.d/*, /etc/security/pwquality.conf, /etc/login.defs)
+        by shells and scripts (auditd file watches); net accounts, secedit /export, Get-ADDefaultDomainPasswordPolicy,
+        PowerView Get-DomainPolicy and pwpolicy in process and script logs; iam:GetAccountPasswordPolicy in CloudTrail.
+      false_positives: Administrators, compliance scanners and configuration management read password policies routinely;
+        look at who and from where.
+    references:
+      - https://attack.mitre.org/techniques/T1201/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1201/T1201.yaml
+
+  - id: 521e0c7f-b77c-4352-ad6f-554d4df1e67b
+    name: Local security policy exported with secedit /export
+    description: Exports the local security policy, including password and lockout settings, to a file with secedit
+      /export.
+    source:
+      type: art
+      art_guid: 510cc97f-56ac-4cd3-a198-d3218c23d889
+      art_name: Use of SecEdit.exe to export the local security policy (including the password policy)
+      changes: The export goes to TEMP rather than the current folder and is removed in cleanup, which is verified;
+        success checks the file holds the password settings.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        secedit.exe /export /areas SECURITYPOLICY /cfg "%TEMP%\simtest-T1201-secpol.txt" || exit /b 1
+        findstr /i "MinimumPasswordLength" "%TEMP%\simtest-T1201-secpol.txt" || exit /b 1
+    success_criteria: The exported file contains the password policy.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-T1201-secpol.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1201-secpol.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Reads of PAM and password-quality files (/etc/pam.d/*, /etc/security/pwquality.conf, /etc/login.defs)
+        by shells and scripts (auditd file watches); net accounts, secedit /export, Get-ADDefaultDomainPasswordPolicy,
+        PowerView Get-DomainPolicy and pwpolicy in process and script logs; iam:GetAccountPasswordPolicy in CloudTrail.
+      false_positives: Administrators, compliance scanners and configuration management read password policies routinely;
+        look at who and from where.
+    references:
+      - https://attack.mitre.org/techniques/T1201/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1201/T1201.yaml
+
+  - id: 2e630338-a053-4780-b471-2bc01f35f2b9
+    name: AWS account password policy read with the AWS CLI
+    description: Reads the AWS account's IAM password policy with aws iam get-account-password-policy.
+    source:
+      type: art
+      art_guid: 15330820-d405-450b-bd08-16b5be5be9f4
+      art_name: Examine AWS Password Policy
+      changes: Uses whatever credentials the AWS CLI resolves (ART only checks for a default profile in ~/.aws/credentials);
+        skipped unless they work; an account with no custom policy answers NoSuchEntity, which still counts because
+        the call was made; success checks the API was called.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: aws sts get-caller-identity >/dev/null 2>&1
+        shell: sh
+        description: The AWS CLI is installed and has working credentials
+    execute:
+      shell: sh
+      command: |
+        out=$(aws iam get-account-password-policy 2>&1); rc=$?
+        echo "$out"
+        [ $rc -eq 0 ] || echo "$out" | grep -q NoSuchEntity || exit 1
+    success_criteria: The CLI returns the policy, or NoSuchEntity when none is set.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Reads of PAM and password-quality files (/etc/pam.d/*, /etc/security/pwquality.conf, /etc/login.defs)
+        by shells and scripts (auditd file watches); net accounts, secedit /export, Get-ADDefaultDomainPasswordPolicy,
+        PowerView Get-DomainPolicy and pwpolicy in process and script logs; iam:GetAccountPasswordPolicy in CloudTrail.
+      false_positives: Administrators, compliance scanners and configuration management read password policies routinely;
+        look at who and from where.
+    references:
+      - https://attack.mitre.org/techniques/T1201/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1201/T1201.yaml

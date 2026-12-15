@@ -1,0 +1,608 @@
+attack_technique: T1140
+display_name: Deobfuscate/Decode Files or Information
+tactics:
+  - stealth
+description: |
+  Adversaries ship payloads encoded, compressed or encrypted and decode them on the target just before use, so file scanners and network sensors see nothing recognisable. Common tools are certutil (often renamed), expand.exe, base64, xxd, b64decode and one-liners in Python and Perl, frequently piped straight into a shell.
+defenses:
+  - Alerting on certutil -decode and on renamed system binaries (original file name differs from the image name).
+  - Alerting on decoded data piped directly into shells and interpreters.
+tests:
+  - id: 235b4064-61b9-4a89-ba3f-8f606ebf9f61
+    name: Executable encoded and decoded with certutil
+    description: Base64-encodes an executable with certutil -encode and decodes it back to an .exe with certutil -decode,
+      as droppers do.
+    source:
+      type: art
+      art_guid: dc6fe391-69e6-4506-bd06-ea5eeb4082f8
+      art_name: Deobfuscate/Decode Files Or Information
+      changes: Success checks the decoded file matches the original; cleanup removes both files and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      executable:
+        description: File to encode and decode.
+        type: string
+        default: C:\Windows\System32\calc.exe
+    execute:
+      shell: cmd
+      command: |
+        certutil -encode "#{executable}" "%TEMP%\simtest-T1140_calc.txt" || exit /b 1
+        certutil -decode "%TEMP%\simtest-T1140_calc.txt" "%TEMP%\simtest-T1140_calc_decoded.exe" || exit /b 1
+        fc /b "#{executable}" "%TEMP%\simtest-T1140_calc_decoded.exe" >nul || exit /b 1
+    success_criteria: certutil recreates an identical executable.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-T1140_calc.txt" >nul 2>&1
+        del /q "%TEMP%\simtest-T1140_calc_decoded.exe" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1140_calc.txt" exit /b 1
+        if exist "%TEMP%\simtest-T1140_calc_decoded.exe" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: certutil -decode or -decodehex, renamed copies of certutil, base64 -d, xxd -r, b64decode, python -c
+        with b64decode, perl decode_base64, expand.exe on CAB files, and decoded output piped straight into a shell
+        (Sysmon 1, auditd execve, EDR command lines).
+      false_positives: Developers and administrators decode data routinely; decoding followed by execution, or certutil
+        decoding into an executable, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1140/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1140/T1140.yaml
+
+  - id: 19d68031-ef9c-4cd6-ac91-38f26810f75a
+    name: Executable decoded with a renamed copy of certutil
+    description: Copies certutil.exe to TEMP as tcm.tmp and uses the renamed copy to encode and decode an executable,
+      evading detections that match the name certutil.
+    source:
+      type: art
+      art_guid: 71abc534-3c05-4d0c-80f7-cbe93cb2aa94
+      art_name: Certutil Rename and Decode
+      changes: Success checks the decoded file matches the original; cleanup removes the copy and both files and is
+        verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      executable:
+        description: File to encode and decode.
+        type: string
+        default: C:\Windows\System32\calc.exe
+    execute:
+      shell: cmd
+      command: |
+        copy /y "%windir%\system32\certutil.exe" "%TEMP%\simtest-tcm.tmp" || exit /b 1
+        "%TEMP%\simtest-tcm.tmp" -encode "#{executable}" "%TEMP%\simtest-T1140_calc2.txt" || exit /b 1
+        "%TEMP%\simtest-tcm.tmp" -decode "%TEMP%\simtest-T1140_calc2.txt" "%TEMP%\simtest-T1140_calc2_decoded.exe" || exit /b 1
+        fc /b "#{executable}" "%TEMP%\simtest-T1140_calc2_decoded.exe" >nul || exit /b 1
+    success_criteria: The renamed certutil recreates an identical executable.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-tcm.tmp" >nul 2>&1
+        del /q "%TEMP%\simtest-T1140_calc2.txt" >nul 2>&1
+        del /q "%TEMP%\simtest-T1140_calc2_decoded.exe" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-tcm.tmp" exit /b 1
+        if exist "%TEMP%\simtest-T1140_calc2.txt" exit /b 1
+        if exist "%TEMP%\simtest-T1140_calc2_decoded.exe" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: certutil -decode or -decodehex, renamed copies of certutil, base64 -d, xxd -r, b64decode, python -c
+        with b64decode, perl decode_base64, expand.exe on CAB files, and decoded output piped straight into a shell
+        (Sysmon 1, auditd execve, EDR command lines). A process whose original file name is CertUtil.exe running under
+        another name (Sysmon 1 OriginalFileName).
+      false_positives: Developers and administrators decode data routinely; decoding followed by execution, or certutil
+        decoding into an executable, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1140/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1140/T1140.yaml
+
+  - id: d40f6f00-e6b9-48f7-90b8-f1106c8cf4f7
+    name: Base64 decoded with Python one-liners
+    description: Encodes a message with Python and decodes it six different ways (import styles, stdin, a file), as
+      scripts hiding payloads do.
+    source:
+      type: art
+      art_guid: 356dc0e8-684f-4428-bb94-9313998ad608
+      art_name: Base64 decoding with Python
+      changes: The encoded file goes to /tmp/simtest-T1140.encoded and is removed in cleanup, which is verified (ART
+        leaves it); success checks the decoded text matches.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      message:
+        description: Text to encode and decode.
+        type: string
+        default: Hello from Atomic Red Team test T1140!
+    dependencies:
+      - check: command -v python3 >/dev/null 2>&1
+        shell: sh
+        description: python3 is installed
+    execute:
+      shell: sh
+      command: |
+        ENCODED=$(python3 -c 'import base64;enc=base64.b64encode("#{message}".encode());print(enc.decode())') || exit 1
+        python3 -c "import base64;dec=base64.b64decode(\"$ENCODED\");print(dec.decode())"
+        python3 -c "import base64 as d;dec=d.b64decode(\"$ENCODED\");print(dec.decode())"
+        python3 -c "from base64 import b64decode;dec=b64decode(\"$ENCODED\");print(dec.decode())"
+        python3 -c "from base64 import b64decode as d;dec=d(\"$ENCODED\");print(dec.decode())"
+        echo $ENCODED | python3 -c "import base64,sys;dec=base64.b64decode(sys.stdin.read());print(dec.decode())"
+        echo $ENCODED > /tmp/simtest-T1140.encoded && out=$(python3 -c "import base64;dec=base64.b64decode(open('/tmp/simtest-T1140.encoded').read());print(dec.decode())") || exit 1
+        echo "$out"
+        [ "$out" = "#{message}" ] || exit 1
+    success_criteria: Every decode prints the original message.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1140.encoded"
+      verify: '[ ! -e "/tmp/simtest-T1140.encoded" ]'
+    analyst_notes:
+      triage: certutil -decode or -decodehex, renamed copies of certutil, base64 -d, xxd -r, b64decode, python -c
+        with b64decode, perl decode_base64, expand.exe on CAB files, and decoded output piped straight into a shell
+        (Sysmon 1, auditd execve, EDR command lines).
+      false_positives: Developers and administrators decode data routinely; decoding followed by execution, or certutil
+        decoding into an executable, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1140/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1140/T1140.yaml
+
+  - id: 69c6ad59-eee8-47a7-8ae3-2c3eb31cc052
+    name: Base64 decoded with Perl one-liners
+    description: Encodes a message with Perl's MIME::Base64 and decodes it from an argument, stdin and a file.
+    source:
+      type: art
+      art_guid: 6604d964-b9f6-4d4b-8ce8-499829a14d0a
+      art_name: Base64 decoding with Perl
+      changes: The encoded file is removed in cleanup, which is verified; success checks the decoded text matches.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      message:
+        description: Text to encode and decode.
+        type: string
+        default: Hello from Atomic Red Team test T1140!
+    dependencies:
+      - check: command -v perl >/dev/null 2>&1
+        shell: sh
+        description: perl is installed
+    execute:
+      shell: sh
+      command: |
+        ENCODED=$(perl -e "use MIME::Base64;print(encode_base64('#{message}'));") || exit 1
+        perl -le "use MIME::Base64;print(decode_base64('$ENCODED'));"
+        echo $ENCODED | perl -le 'use MIME::Base64;print(decode_base64(<STDIN>));'
+        echo $ENCODED > /tmp/simtest-T1140.encoded && out=$(perl -le 'use MIME::Base64;open($f,"<","/tmp/simtest-T1140.encoded");print(decode_base64(<$f>));') || exit 1
+        echo "$out"
+        [ "$out" = "#{message}" ] || exit 1
+    success_criteria: Every decode prints the original message.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1140.encoded"
+      verify: '[ ! -e "/tmp/simtest-T1140.encoded" ]'
+    analyst_notes:
+      triage: certutil -decode or -decodehex, renamed copies of certutil, base64 -d, xxd -r, b64decode, python -c
+        with b64decode, perl decode_base64, expand.exe on CAB files, and decoded output piped straight into a shell
+        (Sysmon 1, auditd execve, EDR command lines).
+      false_positives: Developers and administrators decode data routinely; decoding followed by execution, or certutil
+        decoding into an executable, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1140/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1140/T1140.yaml
+
+  - id: e24d28ce-f780-438f-85b9-1e8352164a3f
+    name: Base64 decoded with base64 -d in eight shell idioms
+    description: Encodes a message with base64 and decodes it with base64 -d in the many shell forms attackers use
+      (printf, echo, a file, cat, brace expansion).
+    source:
+      type: art
+      art_guid: b4f6a567-a27a-41e5-b8ef-ac4b4008bb7e
+      art_name: Base64 decoding with shell utilities
+      changes: The encoded file is removed in cleanup, which is verified; success checks the decoded text matches.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      message:
+        description: Text to encode and decode.
+        type: string
+        default: Hello from Atomic Red Team test T1140!
+    execute:
+      shell: sh
+      command: |
+        ENCODED=$(echo '#{message}' | base64) || exit 1
+        printf $ENCODED | base64 -d
+        echo $ENCODED | base64 -d
+        echo $(echo $ENCODED) | base64 -d
+        echo $ENCODED > /tmp/simtest-T1140.encoded && base64 -d /tmp/simtest-T1140.encoded
+        echo $ENCODED > /tmp/simtest-T1140.encoded && base64 -d < /tmp/simtest-T1140.encoded
+        echo $ENCODED > /tmp/simtest-T1140.encoded && cat /tmp/simtest-T1140.encoded | base64 -d
+        echo $ENCODED > /tmp/simtest-T1140.encoded && cat < /tmp/simtest-T1140.encoded | base64 -d
+        bash -c "{echo,\"$(echo $ENCODED)\"}|{base64,-d}"
+        out=$(echo $ENCODED | base64 -d) || exit 1
+        [ "$out" = "#{message}" ] || exit 1
+    success_criteria: Every decode prints the original message.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1140.encoded"
+      verify: '[ ! -e "/tmp/simtest-T1140.encoded" ]'
+    analyst_notes:
+      triage: certutil -decode or -decodehex, renamed copies of certutil, base64 -d, xxd -r, b64decode, python -c
+        with b64decode, perl decode_base64, expand.exe on CAB files, and decoded output piped straight into a shell
+        (Sysmon 1, auditd execve, EDR command lines).
+      false_positives: Developers and administrators decode data routinely; decoding followed by execution, or certutil
+        decoding into an executable, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1140/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1140/T1140.yaml
+
+  - id: 22f80624-ec72-48f6-874f-442dc89bf19c
+    name: Base64 decoded with b64encode and b64decode
+    description: Encodes and decodes a message with the BSD b64encode and b64decode utilities in several shell idioms.
+    source:
+      type: art
+      art_guid: b6097712-c42e-4174-b8f2-4b1e1a5bbb3d
+      art_name: Base64 decoding with shell utilities (freebsd)
+      changes: Runs wherever b64decode exists (ART lists FreeBSD; on Linux it is skipped unless installed); ART's
+        fourth line runs b64encode where b64decode is meant, so it decodes nothing, and is fixed; the encoded file
+        is removed in cleanup, which is verified; success checks the decoded text matches.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      message:
+        description: Text to encode and decode.
+        type: string
+        default: Hello from Atomic Red Team test T1140!
+    dependencies:
+      - check: command -v b64decode >/dev/null 2>&1 && command -v b64encode >/dev/null 2>&1
+        shell: sh
+        description: b64encode and b64decode are installed
+    execute:
+      shell: sh
+      command: |
+        ENCODED=$(echo '#{message}' | b64encode -r -) || exit 1
+        printf $ENCODED | b64decode -r
+        echo $ENCODED | b64decode -r
+        echo $(echo $ENCODED) | b64decode -r
+        echo $ENCODED > /tmp/simtest-T1140.encoded && b64decode -r < /tmp/simtest-T1140.encoded
+        echo $ENCODED > /tmp/simtest-T1140.encoded && cat /tmp/simtest-T1140.encoded | b64decode -r
+        echo $ENCODED > /tmp/simtest-T1140.encoded && cat < /tmp/simtest-T1140.encoded | b64decode -r
+        out=$(echo $ENCODED | b64decode -r) || exit 1
+        [ "$out" = "#{message}" ] || exit 1
+    success_criteria: Every decode prints the original message.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1140.encoded"
+      verify: '[ ! -e "/tmp/simtest-T1140.encoded" ]'
+    analyst_notes:
+      triage: certutil -decode or -decodehex, renamed copies of certutil, base64 -d, xxd -r, b64decode, python -c
+        with b64decode, perl decode_base64, expand.exe on CAB files, and decoded output piped straight into a shell
+        (Sysmon 1, auditd execve, EDR command lines).
+      false_positives: Developers and administrators decode data routinely; decoding followed by execution, or certutil
+        decoding into an executable, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1140/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1140/T1140.yaml
+
+  - id: b95b0623-eaf2-4f56-b061-c73ec03f2c7e
+    name: Base64 scripts decoded with b64decode and piped into sh
+    description: Decodes base64-encoded scripts with b64decode and pipes them straight into sh, so the script never
+      touches disk. The scripts only echo a line.
+    source:
+      type: art
+      art_guid: 18ee2002-66e8-4518-87c5-c0ec9c8299ac
+      art_name: FreeBSD b64encode Shebang in CLI
+      changes: Runs wherever b64decode exists; success checks every script ran.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      bash_encoded:
+        description: Base64 script run through a shell (bash variant; ART's harmless echo).
+        type: string
+        default: IyEvYmluL2Jhc2gKZWNobyAiaHR0cHM6Ly93d3cueW91dHViZS5jb20vQGF0b21pY3NvbmFmcmlkYXkgRlRXIgo=
+      dash_encoded:
+        description: Base64 script run through a shell (dash variant; ART's harmless echo).
+        type: string
+        default: IyEvYmluL2Rhc2gKZWNobyAiaHR0cHM6Ly93d3cueW91dHViZS5jb20vQGF0b21pY3NvbmFmcmlkYXkgRlRXIgo=
+      fish_encoded:
+        description: Base64 script run through a shell (fish variant; ART's harmless echo).
+        type: string
+        default: IyEvYmluL2Rhc2gKZWNobyAiaHR0cHM6Ly93d3cueW91dHViZS5jb20vQGF0b21pY3NvbmFmcmlkYXkgRlRXIgo=
+      sh_encoded:
+        description: Base64 script run through a shell (sh variant; ART's harmless echo).
+        type: string
+        default: IyEvYmluL3NoCmVjaG8gImh0dHBzOi8vd3d3LnlvdXR1YmUuY29tL0BhdG9taWNzb25hZnJpZGF5IEZUVyIK
+    dependencies:
+      - check: command -v b64decode >/dev/null 2>&1
+        shell: sh
+        description: b64decode is installed
+    execute:
+      shell: sh
+      command: |
+        n=$( (echo #{bash_encoded} | b64decode -r | sh; echo #{dash_encoded} | b64decode -r | sh; echo #{fish_encoded} | b64decode -r | sh; echo #{sh_encoded} | b64decode -r | sh) | grep -c FTW)
+        [ "$n" = 4 ] || exit 1
+    success_criteria: All four decoded scripts run.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: certutil -decode or -decodehex, renamed copies of certutil, base64 -d, xxd -r, b64decode, python -c
+        with b64decode, perl decode_base64, expand.exe on CAB files, and decoded output piped straight into a shell
+        (Sysmon 1, auditd execve, EDR command lines).
+      false_positives: Developers and administrators decode data routinely; decoding followed by execution, or certutil
+        decoding into an executable, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1140/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1140/T1140.yaml
+
+  - id: 14572ddf-3da8-454c-88a8-04a532d88cf6
+    name: Hex decoded with xxd -r -p in seven shell idioms
+    description: Hex-encodes a message with xxd and decodes it with xxd -r -p in several shell idioms.
+    source:
+      type: art
+      art_guid: 005943f9-8dd5-4349-8b46-0313c0a9f973
+      art_name: Hex decoding with shell utilities
+      changes: The encoded file is removed in cleanup, which is verified; success checks the decoded text matches.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      message:
+        description: Text to encode and decode.
+        type: string
+        default: Hello from Atomic Red Team test T1140!
+    dependencies:
+      - check: command -v xxd >/dev/null 2>&1
+        shell: sh
+        description: xxd is installed
+    execute:
+      shell: sh
+      command: |
+        ENCODED=$(echo '#{message}' | xxd -ps -c 256) || exit 1
+        printf $ENCODED | xxd -r -p
+        echo $ENCODED | xxd -r -p
+        echo $(echo $ENCODED) | xxd -r -p
+        echo $ENCODED > /tmp/simtest-T1140.encoded && xxd -r -p /tmp/simtest-T1140.encoded
+        echo $ENCODED > /tmp/simtest-T1140.encoded && xxd -r -p < /tmp/simtest-T1140.encoded
+        echo $ENCODED > /tmp/simtest-T1140.encoded && cat /tmp/simtest-T1140.encoded | xxd -r -p
+        echo $ENCODED > /tmp/simtest-T1140.encoded && cat < /tmp/simtest-T1140.encoded | xxd -r -p
+        out=$(echo $ENCODED | xxd -r -p) || exit 1
+        [ "$out" = "#{message}" ] || exit 1
+    success_criteria: Every decode prints the original message.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1140.encoded"
+      verify: '[ ! -e "/tmp/simtest-T1140.encoded" ]'
+    analyst_notes:
+      triage: certutil -decode or -decodehex, renamed copies of certutil, base64 -d, xxd -r, b64decode, python -c
+        with b64decode, perl decode_base64, expand.exe on CAB files, and decoded output piped straight into a shell
+        (Sysmon 1, auditd execve, EDR command lines).
+      false_positives: Developers and administrators decode data routinely; decoding followed by execution, or certutil
+        decoding into an executable, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1140/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1140/T1140.yaml
+
+  - id: a4f8afdb-dde1-49bd-afa4-cc88943fbbf0
+    name: Base64 scripts decoded with base64 -d and piped into bash
+    description: Decodes base64-encoded scripts with base64 -d and pipes them straight into bash. The scripts only
+      echo a line.
+    source:
+      type: art
+      art_guid: 3a15c372-67c1-4430-ac8e-ec06d641ce4d
+      art_name: Linux Base64 Encoded Shebang in CLI
+      changes: Success checks every script ran.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      bash_encoded:
+        description: Base64 script run through a shell (bash variant; ART's harmless echo).
+        type: string
+        default: IyEvYmluL2Jhc2gKZWNobyAiaHR0cHM6Ly93d3cueW91dHViZS5jb20vQGF0b21pY3NvbmFmcmlkYXkgRlRXIgo=
+      dash_encoded:
+        description: Base64 script run through a shell (dash variant; ART's harmless echo).
+        type: string
+        default: IyEvYmluL2Rhc2gKZWNobyAiaHR0cHM6Ly93d3cueW91dHViZS5jb20vQGF0b21pY3NvbmFmcmlkYXkgRlRXIgo=
+      fish_encoded:
+        description: Base64 script run through a shell (fish variant; ART's harmless echo).
+        type: string
+        default: IyEvYmluL2Rhc2gKZWNobyAiaHR0cHM6Ly93d3cueW91dHViZS5jb20vQGF0b21pY3NvbmFmcmlkYXkgRlRXIgo=
+      sh_encoded:
+        description: Base64 script run through a shell (sh variant; ART's harmless echo).
+        type: string
+        default: IyEvYmluL3NoCmVjaG8gImh0dHBzOi8vd3d3LnlvdXR1YmUuY29tL0BhdG9taWNzb25hZnJpZGF5IEZUVyIK
+    execute:
+      shell: sh
+      command: |
+        n=$( (echo #{bash_encoded} | base64 -d | bash; echo #{dash_encoded} | base64 -d | bash; echo #{fish_encoded} | base64 -d | bash; echo #{sh_encoded} | base64 -d | bash) | grep -c FTW)
+        [ "$n" = 4 ] || exit 1
+    success_criteria: All four decoded scripts run.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: certutil -decode or -decodehex, renamed copies of certutil, base64 -d, xxd -r, b64decode, python -c
+        with b64decode, perl decode_base64, expand.exe on CAB files, and decoded output piped straight into a shell
+        (Sysmon 1, auditd execve, EDR command lines). base64 -d piped into a shell.
+      false_positives: Developers and administrators decode data routinely; decoding followed by execution, or certutil
+        decoding into an executable, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1140/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1140/T1140.yaml
+
+  - id: 619fbfed-b098-4dee-a14b-96d3902dc80c
+    name: Command XOR-decoded and run by Python
+    description: Decodes an XOR-encrypted, base64-encoded command with Python and runs it through the shell (the default
+      command is whoami).
+    source:
+      type: art
+      art_guid: c3b65cd5-ee51-4e98-b6a3-6cbdec138efc
+      art_name: XOR decoding and command execution using Python
+      changes: Success checks the decoded command ran and printed the user name.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      xor_key:
+        description: XOR key.
+        type: string
+        default: waEHleblxiQjoxFJQaIMLdHKz
+      encrypted_command:
+        description: Base64 of the XOR-encrypted command (whoami).
+        type: string
+        default: AAkqKQEM
+    dependencies:
+      - check: command -v python3 >/dev/null 2>&1
+        shell: sh
+        description: python3 is installed
+    execute:
+      shell: bash
+      command: |
+        out=$(python3 -c 'import base64; import subprocess; xor_decrypt = lambda text, key: "".join([chr(c ^ ord(k)) for c, k in zip(base64.b64decode(text.encode()), key)]); command = "#{encrypted_command}"; key = "#{xor_key}"; exec = xor_decrypt(command, key); subprocess.call(exec, shell=True)') || exit 1
+        echo "$out"
+        [ -n "$out" ] || exit 1
+    success_criteria: The decoded command (whoami) runs and prints the user.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: certutil -decode or -decodehex, renamed copies of certutil, base64 -d, xxd -r, b64decode, python -c
+        with b64decode, perl decode_base64, expand.exe on CAB files, and decoded output piped straight into a shell
+        (Sysmon 1, auditd execve, EDR command lines). python -c with subprocess and XOR loops.
+      false_positives: Developers and administrators decode data routinely; decoding followed by execution, or certutil
+        decoding into an executable, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1140/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1140/T1140.yaml
+
+  - id: 809d457d-e205-4ff1-b4ff-eb05b578f086
+    name: File unpacked from a CAB with expand.exe
+    description: Packs a text file into a CAB with makecab and unpacks it with expand.exe -F:*, as droppers do with
+      payloads shipped as cabinet files.
+    source:
+      type: art
+      art_guid: 9f8b1c54-cb76-4d5e-bb1f-2f5c0e8f5a11
+      art_name: Expand CAB with expand.exe
+      changes: The source file is written to the test's folder instead of ART's atomics folder; success checks the
+        file was unpacked; cleanup removes the folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        set "D=%TEMP%\simtest-T1140-expand"
+        rmdir /s /q "%D%" >nul 2>&1
+        mkdir "%D%\out" || exit /b 1
+        echo hello from atomic red team> "%D%\art-expand-source.txt"
+        makecab "%D%\art-expand-source.txt" "%D%\art-expand-test.cab" >nul || exit /b 1
+        pushd "%D%\out"
+        expand "%D%\art-expand-test.cab" -F:* .
+        popd
+        if not exist "%D%\out\art-expand-source.txt" exit /b 1
+        exit /b 0
+    success_criteria: expand.exe unpacks the file from the CAB.
+    cleanup:
+      shell: cmd
+      command: |
+        rmdir /s /q "%TEMP%\simtest-T1140-expand" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1140-expand" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: certutil -decode or -decodehex, renamed copies of certutil, base64 -d, xxd -r, b64decode, python -c
+        with b64decode, perl decode_base64, expand.exe on CAB files, and decoded output piped straight into a shell
+        (Sysmon 1, auditd execve, EDR command lines).
+      false_positives: Developers and administrators decode data routinely; decoding followed by execution, or certutil
+        decoding into an executable, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1140/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1140/T1140.yaml

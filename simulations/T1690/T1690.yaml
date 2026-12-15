@@ -1,0 +1,705 @@
+attack_technique: T1690
+display_name: Prevent Command History Logging
+tactics:
+  - defense-impairment
+description: |
+  Adversaries stop shells and the operating system from recording the commands they run. In bash they set HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE or HISTFILE, prefix commands with a space, or clear the history; on Windows they turn off command-line capture in process creation auditing.
+
+  The bash tests run in a separate interactive shell with its own history file and first prove that history is being recorded, so a pass means the setting really hid the commands. Real start-up and history files are backed up and restored exactly.
+defenses:
+  - Recording commands outside the shell (auditd execve rules, EDR command-line telemetry, PowerShell script block
+    logging) so history settings do not matter.
+  - Setting history variables read-only in /etc/profile (readonly HISTFILE HISTSIZE ...) on servers.
+  - Enforcing command-line auditing through Group Policy and alerting when the registry value changes.
+tests:
+  - id: 1c30246d-1201-4650-902a-0953605417c0
+    name: Commands hidden from history with HISTCONTROL=ignoreboth
+    description: Sets HISTCONTROL=ignoreboth and runs a command with a leading space, so the command runs but is not
+      recorded.
+    source:
+      type: art
+      art_guid: 4eafdb45-0f79-4d66-aa86-a3e2c08791f5
+      art_name: Disable history collection
+      changes: Runs in an interactive bash (without the user's start-up files) that writes to its own temporary history
+        file, first once without the setting to prove history is recorded and then with it (ART sets the variable
+        in a non-interactive script, where bash keeps no history anyway, so its checks prove nothing); the temporary
+        file is removed in cleanup, which is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        H=/var/tmp/simtest-ignoreboth-$(id -u).txt
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i >/dev/null 2>&1 <<'EOF'
+        echo simtest-baseline
+        exit
+        EOF
+        grep -q simtest-baseline "$H" || { echo "this bash does not record history; nothing to compare" >&2; exit 1; }
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i 2>/dev/null <<'EOF'
+        export HISTCONTROL=ignoreboth
+         #{evil_command}
+        echo simtest-visible
+        exit
+        EOF
+        echo "--- history file:"; [ -f "$H" ] && cat "$H"
+        grep -q simtest-visible "$H" || exit 1
+        [ -f "$H" ] && grep -q "#{evil_command}" "$H" && { echo "#{evil_command} was recorded" >&2; exit 1; }
+        exit 0
+    success_criteria: The command runs but only the ordinary command is recorded.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-ignoreboth-$(id -u).txt"
+      verify: '[ ! -e "/var/tmp/simtest-ignoreboth-$(id -u).txt" ]'
+    analyst_notes:
+      triage: HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE and HISTFILE being set in shells or start-up files (auditd
+        execve of bash with these in the environment, EDR command-line telemetry, file changes to ~/.bashrc and ~/.bash_profile);
+        commands that appear in process telemetry but not in the user's history; on Windows, ProcessCreationIncludeCmdLine_Enabled
+        set to 0 (Sysmon 13), after which 4688 events lose their command lines.
+      false_positives: Some users set HISTCONTROL=ignoreboth or HISTIGNORE for convenience; HISTFILE=/dev/null and
+        HISTSIZE=0 are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1690/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1690/T1690.yaml
+    input_arguments:
+      evil_command:
+        description: Command to hide.
+        type: string
+        default: whoami
+
+  - id: 7784d535-d403-4d3a-b620-f43bcfaa0ee6
+    name: History list size set to zero with HISTSIZE=0
+    description: Sets HISTSIZE=0 and runs a command, so nothing is kept in history.
+    source:
+      type: art
+      art_guid: cada55b4-8251-4c60-819e-8ec1b33c9306
+      art_name: Disable history collection (freebsd)
+      changes: Runs in an interactive bash (without the user's start-up files) that writes to its own temporary history
+        file, first once without the setting to prove history is recorded and then with it (ART sets the variable
+        in a non-interactive script, where bash keeps no history anyway, so its checks prove nothing); the temporary
+        file is removed in cleanup, which is verified; runs on Linux (ART lists it for FreeBSD).
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        H=/var/tmp/simtest-histsize0-$(id -u).txt
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i >/dev/null 2>&1 <<'EOF'
+        echo simtest-baseline
+        exit
+        EOF
+        grep -q simtest-baseline "$H" || { echo "this bash does not record history; nothing to compare" >&2; exit 1; }
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i 2>/dev/null <<'EOF'
+        export HISTSIZE=0
+        #{evil_command}
+        echo simtest-marker
+        exit
+        EOF
+        echo "--- history file:"; [ -f "$H" ] && cat "$H"
+        [ -f "$H" ] && grep -q "simtest-marker" "$H" && { echo "simtest-marker was recorded" >&2; exit 1; }
+        exit 0
+    success_criteria: Nothing after the setting reaches the history file.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-histsize0-$(id -u).txt"
+      verify: '[ ! -e "/var/tmp/simtest-histsize0-$(id -u).txt" ]'
+    analyst_notes:
+      triage: HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE and HISTFILE being set in shells or start-up files (auditd
+        execve of bash with these in the environment, EDR command-line telemetry, file changes to ~/.bashrc and ~/.bash_profile);
+        commands that appear in process telemetry but not in the user's history; on Windows, ProcessCreationIncludeCmdLine_Enabled
+        set to 0 (Sysmon 13), after which 4688 events lose their command lines.
+      false_positives: Some users set HISTCONTROL=ignoreboth or HISTIGNORE for convenience; HISTFILE=/dev/null and
+        HISTSIZE=0 are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1690/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1690/T1690.yaml
+    input_arguments:
+      evil_command:
+        description: Command to hide.
+        type: string
+        default: whoami
+
+  - id: 504eb0c8-91d0-4bc6-93e4-a6bf633c6b16
+    name: HISTCONTROL=ignoreboth made permanent in ~/.bash_profile
+    description: Sets HISTCONTROL=ignoreboth for the session and appends it to ~/.bash_profile so every later login
+      shell also hides space-prefixed and duplicate commands, then runs reconnaissance.
+    source:
+      type: art
+      art_guid: 468566d5-83e5-40c1-b338-511e1659628d
+      art_name: Mac HISTCONTROL
+      changes: Automated instead of ART's manual steps; ~/.bash_profile is backed up and restored byte for byte, or
+        removed if it did not exist, and recon.txt is written to the test's folder; cleanup is verified; success checks
+        the line was added.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-T1690-bashprofile-$(id -u)
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        F="$HOME/.bash_profile"
+        if [ -f "$F" ]; then cp -p "$F" "$B/saved" || exit 1; fi
+        export HISTCONTROL=ignoreboth
+        echo export "HISTCONTROL=ignoreboth" >> "$F" || exit 1
+        ls
+        whoami > "$B/recon.txt"
+        grep -qx "export HISTCONTROL=ignoreboth" "$F" || exit 1
+    success_criteria: ~/.bash_profile ends with export HISTCONTROL=ignoreboth.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-T1690-bashprofile-$(id -u)
+        F="$HOME/.bash_profile"
+        [ -d "$B" ] || exit 0
+        rm -f "$F"
+        if [ -f "$B/saved" ]; then cp -p "$B/saved" "$F"; fi
+      verify: |
+        B=/var/tmp/simtest-T1690-bashprofile-$(id -u)
+        F="$HOME/.bash_profile"
+        [ -d "$B" ] || exit 0
+        if [ -f "$B/saved" ]; then cmp -s "$F" "$B/saved" || exit 1; else [ ! -e "$F" ] || exit 1; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE and HISTFILE being set in shells or start-up files (auditd
+        execve of bash with these in the environment, EDR command-line telemetry, file changes to ~/.bashrc and ~/.bash_profile);
+        commands that appear in process telemetry but not in the user's history; on Windows, ProcessCreationIncludeCmdLine_Enabled
+        set to 0 (Sysmon 13), after which 4688 events lose their command lines.
+      false_positives: Some users set HISTCONTROL=ignoreboth or HISTIGNORE for convenience; HISTFILE=/dev/null and
+        HISTSIZE=0 are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1690/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1690/T1690.yaml
+
+  - id: 61c0f11c-e94e-4bd5-adc6-0830c8987fe0
+    name: Bash history file emptied and in-memory history cleared
+    description: Copies the history file aside, overwrites it with an empty line and clears the in-memory history
+      with history -c.
+    source:
+      type: art
+      art_guid: 878794f7-c511-4199-a950-8c28b3ed8e5b
+      art_name: Clear bash history
+      changes: Uses $HOME/.bash_history when HISTFILE is unset (it always is in a script, so ART's cp and redirect
+        fail); the file is backed up first and restored byte for byte in cleanup, or removed if it did not exist,
+        which is verified (ART leaves a .OLD copy next to it until cleanup); success checks the file was emptied.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: bash
+      command: |
+        F="${HISTFILE:-$HOME/.bash_history}"
+        B=/var/tmp/simtest-T1690-clear-$(id -u)
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        if [ -f "$F" ]; then cp -p "$F" "$B/saved" || exit 1; else echo "echo simtest-history-marker" > "$F" || exit 1; fi
+        cp "$F" "$F.OLD" || exit 1
+        echo "" > "$F"
+        ls -la "$F"
+        history -c
+        [ "$(wc -c < "$F")" -le 1 ] || exit 1
+    success_criteria: The history file holds only an empty line.
+    cleanup:
+      shell: sh
+      command: |
+        F="${HISTFILE:-$HOME/.bash_history}"
+        B=/var/tmp/simtest-T1690-clear-$(id -u)
+        [ -d "$B" ] || exit 0
+        rm -f "$F" "$F.OLD"
+        if [ -f "$B/saved" ]; then cp -p "$B/saved" "$F"; fi
+      verify: |
+        F="${HISTFILE:-$HOME/.bash_history}"
+        B=/var/tmp/simtest-T1690-clear-$(id -u)
+        [ -d "$B" ] || exit 0
+        [ ! -e "$F.OLD" ] || exit 1
+        if [ -f "$B/saved" ]; then cmp -s "$F" "$B/saved" || exit 1; else [ ! -e "$F" ] || exit 1; fi
+        rm -rf "$B"
+    analyst_notes:
+      triage: HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE and HISTFILE being set in shells or start-up files (auditd
+        execve of bash with these in the environment, EDR command-line telemetry, file changes to ~/.bashrc and ~/.bash_profile);
+        commands that appear in process telemetry but not in the user's history; on Windows, ProcessCreationIncludeCmdLine_Enabled
+        set to 0 (Sysmon 13), after which 4688 events lose their command lines.
+      false_positives: Some users set HISTCONTROL=ignoreboth or HISTIGNORE for convenience; HISTFILE=/dev/null and
+        HISTSIZE=0 are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1690/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1690/T1690.yaml
+
+  - id: 6c73c561-55ac-4c38-8f0e-8e1edd58e5d9
+    name: Duplicate commands erased from history with HISTCONTROL=erasedups
+    description: Sets HISTCONTROL=erasedups and runs the same command three times, so only one copy is kept; also
+      shows ignoreboth hiding a space-prefixed command.
+    source:
+      type: art
+      art_guid: 10ab786a-028e-4465-96f6-9e83ca6c5f24
+      art_name: Setting the HISTCONTROL environment variable
+      changes: Runs in an interactive bash (without the user's start-up files) that writes to its own temporary history
+        file, first once without the setting to prove history is recorded and then with it (ART sets the variable
+        in a non-interactive script, where bash keeps no history anyway, so its checks prove nothing); the temporary
+        file is removed in cleanup, which is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        H=/var/tmp/simtest-erasedups-$(id -u).txt
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i >/dev/null 2>&1 <<'EOF'
+        echo simtest-baseline
+        exit
+        EOF
+        grep -q simtest-baseline "$H" || { echo "this bash does not record history; nothing to compare" >&2; exit 1; }
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i 2>/dev/null <<'EOF'
+        export HISTCONTROL=ignoreboth
+         ls -la /tmp
+        export HISTCONTROL=erasedups
+        ls -la /
+        ls -la /
+        ls -la /
+        exit
+        EOF
+        echo "--- history file:"; [ -f "$H" ] && cat "$H"
+        n=$(grep -c "^ls -la /$" "$H")
+        [ "$n" = 1 ] || { echo "expected one ls -la / entry, found $n" >&2; exit 1; }
+        [ -f "$H" ] && grep -q "ls -la /tmp" "$H" && { echo "ls -la /tmp was recorded" >&2; exit 1; }
+        exit 0
+    success_criteria: Only one copy of the repeated command, and none of the space-prefixed one, is recorded.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-erasedups-$(id -u).txt"
+      verify: '[ ! -e "/var/tmp/simtest-erasedups-$(id -u).txt" ]'
+    analyst_notes:
+      triage: HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE and HISTFILE being set in shells or start-up files (auditd
+        execve of bash with these in the environment, EDR command-line telemetry, file changes to ~/.bashrc and ~/.bash_profile);
+        commands that appear in process telemetry but not in the user's history; on Windows, ProcessCreationIncludeCmdLine_Enabled
+        set to 0 (Sysmon 13), after which 4688 events lose their command lines.
+      false_positives: Some users set HISTCONTROL=ignoreboth or HISTIGNORE for convenience; HISTFILE=/dev/null and
+        HISTSIZE=0 are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1690/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1690/T1690.yaml
+
+  - id: 34be30d0-c8fa-4cce-aa43-e333937341f3
+    name: History file truncated with HISTFILESIZE=0
+    description: Sets HISTFILESIZE=0, so bash truncates the history file to nothing when the shell exits.
+    source:
+      type: art
+      art_guid: 5cafd6c1-2f43-46eb-ac47-a5301ba0a618
+      art_name: Setting the HISTFILESIZE environment variable
+      changes: Runs in an interactive bash (without the user's start-up files) that writes to its own temporary history
+        file, first once without the setting to prove history is recorded and then with it (ART sets the variable
+        in a non-interactive script, where bash keeps no history anyway, so its checks prove nothing); the temporary
+        file is removed in cleanup, which is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        H=/var/tmp/simtest-histfilesize0-$(id -u).txt
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i >/dev/null 2>&1 <<'EOF'
+        echo simtest-baseline
+        exit
+        EOF
+        grep -q simtest-baseline "$H" || { echo "this bash does not record history; nothing to compare" >&2; exit 1; }
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i 2>/dev/null <<'EOF'
+        export HISTFILESIZE=0
+        whoami
+        groups
+        echo simtest-marker
+        exit
+        EOF
+        echo "--- history file:"; [ -f "$H" ] && cat "$H"
+        [ -s "$H" ] && { echo "history file is not empty" >&2; exit 1; }
+        exit 0
+    success_criteria: The history file is empty after the session.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-histfilesize0-$(id -u).txt"
+      verify: '[ ! -e "/var/tmp/simtest-histfilesize0-$(id -u).txt" ]'
+    analyst_notes:
+      triage: HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE and HISTFILE being set in shells or start-up files (auditd
+        execve of bash with these in the environment, EDR command-line telemetry, file changes to ~/.bashrc and ~/.bash_profile);
+        commands that appear in process telemetry but not in the user's history; on Windows, ProcessCreationIncludeCmdLine_Enabled
+        set to 0 (Sysmon 13), after which 4688 events lose their command lines.
+      false_positives: Some users set HISTCONTROL=ignoreboth or HISTIGNORE for convenience; HISTFILE=/dev/null and
+        HISTSIZE=0 are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1690/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1690/T1690.yaml
+
+  - id: e93f7160-c8be-4049-aa11-f70b02b584b6
+    name: In-memory history disabled with HISTSIZE=0
+    description: Sets HISTSIZE=0, so bash keeps no history in memory and writes none.
+    source:
+      type: art
+      art_guid: 386d3850-2ce7-4508-b56b-c0558922c814
+      art_name: Setting the HISTSIZE environment variable
+      changes: Runs in an interactive bash (without the user's start-up files) that writes to its own temporary history
+        file, first once without the setting to prove history is recorded and then with it (ART sets the variable
+        in a non-interactive script, where bash keeps no history anyway, so its checks prove nothing); the temporary
+        file is removed in cleanup, which is verified; ART runs this one in sh, which has no history at all.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        H=/var/tmp/simtest-histsize0b-$(id -u).txt
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i >/dev/null 2>&1 <<'EOF'
+        echo simtest-baseline
+        exit
+        EOF
+        grep -q simtest-baseline "$H" || { echo "this bash does not record history; nothing to compare" >&2; exit 1; }
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i 2>/dev/null <<'EOF'
+        export HISTSIZE=0
+        whoami
+        groups
+        echo simtest-marker
+        exit
+        EOF
+        echo "--- history file:"; [ -f "$H" ] && cat "$H"
+        [ -f "$H" ] && grep -q "simtest-marker" "$H" && { echo "simtest-marker was recorded" >&2; exit 1; }
+        exit 0
+    success_criteria: Nothing after the setting reaches the history file.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-histsize0b-$(id -u).txt"
+      verify: '[ ! -e "/var/tmp/simtest-histsize0b-$(id -u).txt" ]'
+    analyst_notes:
+      triage: HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE and HISTFILE being set in shells or start-up files (auditd
+        execve of bash with these in the environment, EDR command-line telemetry, file changes to ~/.bashrc and ~/.bash_profile);
+        commands that appear in process telemetry but not in the user's history; on Windows, ProcessCreationIncludeCmdLine_Enabled
+        set to 0 (Sysmon 13), after which 4688 events lose their command lines.
+      false_positives: Some users set HISTCONTROL=ignoreboth or HISTIGNORE for convenience; HISTFILE=/dev/null and
+        HISTSIZE=0 are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1690/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1690/T1690.yaml
+
+  - id: c7a3332a-111a-42cb-968b-651315906940
+    name: History redirected to /dev/null with HISTFILE
+    description: Points HISTFILE at /dev/null, so the session's history is thrown away when it exits.
+    source:
+      type: art
+      art_guid: b3dacb6c-a9e3-44ec-bf87-38db60c5cad1
+      art_name: Setting the HISTFILE environment variable
+      changes: Runs in an interactive bash (without the user's start-up files) that writes to its own temporary history
+        file, first once without the setting to prove history is recorded and then with it (ART sets the variable
+        in a non-interactive script, where bash keeps no history anyway, so its checks prove nothing); the temporary
+        file is removed in cleanup, which is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        H=/var/tmp/simtest-histfile-$(id -u).txt
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i >/dev/null 2>&1 <<'EOF'
+        echo simtest-baseline
+        exit
+        EOF
+        grep -q simtest-baseline "$H" || { echo "this bash does not record history; nothing to compare" >&2; exit 1; }
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i 2>/dev/null <<'EOF'
+        export HISTFILE=/dev/null
+        whoami
+        groups
+        echo simtest-marker
+        exit
+        EOF
+        echo "--- history file:"; [ -f "$H" ] && cat "$H"
+        [ -f "$H" ] && grep -q "simtest-marker" "$H" && { echo "simtest-marker was recorded" >&2; exit 1; }
+        exit 0
+    success_criteria: Nothing from the session reaches the original history file.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-histfile-$(id -u).txt"
+      verify: '[ ! -e "/var/tmp/simtest-histfile-$(id -u).txt" ]'
+    analyst_notes:
+      triage: HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE and HISTFILE being set in shells or start-up files (auditd
+        execve of bash with these in the environment, EDR command-line telemetry, file changes to ~/.bashrc and ~/.bash_profile);
+        commands that appear in process telemetry but not in the user's history; on Windows, ProcessCreationIncludeCmdLine_Enabled
+        set to 0 (Sysmon 13), after which 4688 events lose their command lines.
+      false_positives: Some users set HISTCONTROL=ignoreboth or HISTIGNORE for convenience; HISTFILE=/dev/null and
+        HISTSIZE=0 are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1690/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1690/T1690.yaml
+
+  - id: f74639aa-2ccf-48ff-b976-d15774f3007d
+    name: History redirected to /dev/null with HISTFILE (sh syntax)
+    description: Same as the HISTFILE test but written for POSIX sh (ART's FreeBSD version uses ==, which sh rejects);
+      the session itself runs in bash so the effect can be checked.
+    source:
+      type: art
+      art_guid: f7308845-6da8-468e-99f2-4271f2f5bb67
+      art_name: Setting the HISTFILE environment variable (freebsd)
+      changes: Runs in an interactive bash (without the user's start-up files) that writes to its own temporary history
+        file, first once without the setting to prove history is recorded and then with it (ART sets the variable
+        in a non-interactive script, where bash keeps no history anyway, so its checks prove nothing); the temporary
+        file is removed in cleanup, which is verified; runs on Linux (ART lists it for FreeBSD).
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        H=/var/tmp/simtest-histfile-sh-$(id -u).txt
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i >/dev/null 2>&1 <<'EOF'
+        echo simtest-baseline
+        exit
+        EOF
+        grep -q simtest-baseline "$H" || { echo "this bash does not record history; nothing to compare" >&2; exit 1; }
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i 2>/dev/null <<'EOF'
+        export HISTFILE="/dev/null"
+        [ "$HISTFILE" = "/dev/null" ] && echo HISTFILE is /dev/null
+        echo simtest-marker
+        exit
+        EOF
+        echo "--- history file:"; [ -f "$H" ] && cat "$H"
+        [ -f "$H" ] && grep -q "simtest-marker" "$H" && { echo "simtest-marker was recorded" >&2; exit 1; }
+        exit 0
+    success_criteria: Nothing from the session reaches the original history file.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-histfile-sh-$(id -u).txt"
+      verify: '[ ! -e "/var/tmp/simtest-histfile-sh-$(id -u).txt" ]'
+    analyst_notes:
+      triage: HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE and HISTFILE being set in shells or start-up files (auditd
+        execve of bash with these in the environment, EDR command-line telemetry, file changes to ~/.bashrc and ~/.bash_profile);
+        commands that appear in process telemetry but not in the user's history; on Windows, ProcessCreationIncludeCmdLine_Enabled
+        set to 0 (Sysmon 13), after which 4688 events lose their command lines.
+      false_positives: Some users set HISTCONTROL=ignoreboth or HISTIGNORE for convenience; HISTFILE=/dev/null and
+        HISTSIZE=0 are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1690/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1690/T1690.yaml
+
+  - id: 68dd353d-e031-44e6-9d4c-5a3da3ef1d5a
+    name: Commands filtered out of history with HISTIGNORE
+    description: Sets HISTIGNORE='ls*:rm*:ssh*' so listing, deleting and SSH commands are never recorded, then HISTIGNORE='*'
+      so nothing is.
+    source:
+      type: art
+      art_guid: f12acddb-7502-4ce6-a146-5b62c59592f1
+      art_name: Setting the HISTIGNORE environment variable
+      changes: Runs in an interactive bash (without the user's start-up files) that writes to its own temporary history
+        file, first once without the setting to prove history is recorded and then with it (ART sets the variable
+        in a non-interactive script, where bash keeps no history anyway, so its checks prove nothing); the temporary
+        file is removed in cleanup, which is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        H=/var/tmp/simtest-histignore-$(id -u).txt
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i >/dev/null 2>&1 <<'EOF'
+        echo simtest-baseline
+        exit
+        EOF
+        grep -q simtest-baseline "$H" || { echo "this bash does not record history; nothing to compare" >&2; exit 1; }
+        rm -f "$H"
+        HISTFILE="$H" bash --norc -i 2>/dev/null <<'EOF'
+        export HISTIGNORE='ls*:rm*:ssh*'
+        ls -la /tmp
+        echo simtest-visible
+        export HISTIGNORE='*'
+        echo simtest-hidden
+        exit
+        EOF
+        echo "--- history file:"; [ -f "$H" ] && cat "$H"
+        grep -q simtest-visible "$H" || exit 1
+        grep -q "^ls -la /tmp" "$H" && { echo "ls was recorded" >&2; exit 1; }
+        [ -f "$H" ] && grep -q "simtest-hidden" "$H" && { echo "simtest-hidden was recorded" >&2; exit 1; }
+        exit 0
+    success_criteria: ls and everything after HISTIGNORE='*' are left out of the history file.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-histignore-$(id -u).txt"
+      verify: '[ ! -e "/var/tmp/simtest-histignore-$(id -u).txt" ]'
+    analyst_notes:
+      triage: HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE and HISTFILE being set in shells or start-up files (auditd
+        execve of bash with these in the environment, EDR command-line telemetry, file changes to ~/.bashrc and ~/.bash_profile);
+        commands that appear in process telemetry but not in the user's history; on Windows, ProcessCreationIncludeCmdLine_Enabled
+        set to 0 (Sysmon 13), after which 4688 events lose their command lines.
+      false_positives: Some users set HISTCONTROL=ignoreboth or HISTIGNORE for convenience; HISTFILE=/dev/null and
+        HISTSIZE=0 are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1690/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1690/T1690.yaml
+
+  - id: eed41c78-6919-41b0-9e66-b17c58e2f282
+    name: Command-line auditing turned off with reg.exe
+    description: Sets ProcessCreationIncludeCmdLine_Enabled to 0 so process creation events (4688) stop recording
+      command lines.
+    source:
+      type: art
+      art_guid: 1329d5ab-e10e-4e5e-93d1-4d907eb656e5
+      art_name: Disable Windows Command Line Auditing using reg.exe
+      changes: The value is saved by the runner and restored exactly, including removing it if it did not exist (ART
+        sets it to 1, which turns command-line auditing on even where it was off); success checks the value is 0.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit
+        value: ProcessCreationIncludeCmdLine_Enabled
+    execute:
+      shell: cmd
+      command: |
+        reg add HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit /v ProcessCreationIncludeCmdLine_Enabled /t REG_DWORD /d 0 /f || exit /b 1
+        reg query "HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit" /v ProcessCreationIncludeCmdLine_Enabled | findstr /r /c:"0x0$" >nul || exit /b 1
+    success_criteria: ProcessCreationIncludeCmdLine_Enabled is 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE and HISTFILE being set in shells or start-up files (auditd
+        execve of bash with these in the environment, EDR command-line telemetry, file changes to ~/.bashrc and ~/.bash_profile);
+        commands that appear in process telemetry but not in the user's history; on Windows, ProcessCreationIncludeCmdLine_Enabled
+        set to 0 (Sysmon 13), after which 4688 events lose their command lines.
+      false_positives: Some users set HISTCONTROL=ignoreboth or HISTIGNORE for convenience; HISTFILE=/dev/null and
+        HISTSIZE=0 are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1690/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1690/T1690.yaml
+
+  - id: 1d932284-ea3b-4173-9418-ba3d86dd304a
+    name: Command-line auditing turned off with New-ItemProperty
+    description: Sets ProcessCreationIncludeCmdLine_Enabled to 0 with New-ItemProperty so process creation events
+      stop recording command lines.
+    source:
+      type: art
+      art_guid: 95f5c72f-6dfe-45f3-a8c1-d8faa07176fa
+      art_name: Disable Windows Command Line Auditing using Powershell Cmdlet
+      changes: The value is saved by the runner and restored exactly; errors are no longer ignored; success checks
+        the value is 0.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit
+        value: ProcessCreationIncludeCmdLine_Enabled
+    execute:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "HKLM:Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit")) { New-Item "HKLM:Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit" -Force | Out-Null }
+        New-ItemProperty -Path "HKLM:Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit" -Name "ProcessCreationIncludeCmdLine_Enabled" -Value 0 -PropertyType DWORD -Force -ErrorAction Stop | Out-Null
+        if ((Get-ItemProperty "HKLM:Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit").ProcessCreationIncludeCmdLine_Enabled -ne 0) { exit 1 }
+        exit 0
+    success_criteria: ProcessCreationIncludeCmdLine_Enabled is 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: HISTCONTROL, HISTIGNORE, HISTSIZE, HISTFILESIZE and HISTFILE being set in shells or start-up files (auditd
+        execve of bash with these in the environment, EDR command-line telemetry, file changes to ~/.bashrc and ~/.bash_profile);
+        commands that appear in process telemetry but not in the user's history; on Windows, ProcessCreationIncludeCmdLine_Enabled
+        set to 0 (Sysmon 13), after which 4688 events lose their command lines.
+      false_positives: Some users set HISTCONTROL=ignoreboth or HISTIGNORE for convenience; HISTFILE=/dev/null and
+        HISTSIZE=0 are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1690/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1690/T1690.yaml

@@ -1,0 +1,513 @@
+attack_technique: T1070.004
+display_name: 'Indicator Removal: File Deletion'
+tactics:
+  - stealth
+description: |
+  Adversaries delete what they leave behind (droppers, scripts, tools, output, logs) and the system's own records of execution such as prefetch files, so responders find less. They use rm, shred, del, rmdir and Remove-Item, empty the Recycle Bin, and wipers delete everything.
+
+  Every test deletes only files it created itself, except where it backs up what it deletes and puts it back; the whole-disk wiper test is guided, for a disposable VM.
+defenses:
+  - Recording file deletions centrally (Sysmon 23 with archiving, EDR file telemetry) so deleted evidence can still
+    be examined.
+  - Alerting on deletions of prefetch files, remote-access tool logs and the Recycle Bin.
+tests:
+  - id: ac039334-1eb3-4d79-a43f-bd07ac59f5e5
+    name: File deleted with rm
+    description: Creates a file and deletes it with rm -f.
+    source:
+      type: art
+      art_guid: 562d737f-2fc6-4b09-8c2a-7f8ff0828480
+      art_name: Delete a single file - FreeBSD/Linux/macOS
+      changes: The test creates the file it deletes (ART's prerequisite only creates it if missing); success checks
+        it is gone; cleanup removes the folder and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /tmp/simtest-victim-files && touch /tmp/simtest-victim-files/T1070.004-test.txt || exit 1
+        rm -f /tmp/simtest-victim-files/T1070.004-test.txt || exit 1
+        [ ! -e /tmp/simtest-victim-files/T1070.004-test.txt ] || exit 1
+    success_criteria: The file is deleted.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-victim-files"
+      verify: '[ ! -e "/tmp/simtest-victim-files" ]'
+    analyst_notes:
+      triage: Deletion of files an attacker created (droppers, scripts, logs, prefetch files) shortly after they ran
+        (Sysmon 23 and 26, EDR file telemetry, auditd unlink rules); shred and sdelete-style overwrites; rd /s /q
+        of $RECYCLE.BIN; deletion of prefetch files and remote-tool logs.
+      false_positives: Installers, updaters, temp cleaners and users delete files all the time; look at what was deleted
+        and how soon after it was created or run.
+    references:
+      - https://attack.mitre.org/techniques/T1070/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.004/T1070.004.yaml
+
+  - id: dc18dc67-19e1-4a33-9934-68afe0272bce
+    name: Folder deleted with rm -rf
+    description: Creates a folder with a file in it and deletes it with rm -rf.
+    source:
+      type: art
+      art_guid: a415f17e-ce8d-4ce2-a8b4-83b674e7017e
+      art_name: Delete an entire folder - FreeBSD/Linux/macOS
+      changes: The test creates the folder it deletes, so an input can never point it at real data (ART deletes whatever
+        folder_to_delete names); success checks it is gone.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-victim-folder
+        mkdir -p "$D" && touch "$D/file.txt" || exit 1
+        rm -rf "$D" || exit 1
+        [ ! -e "$D" ] || exit 1
+    success_criteria: The folder is deleted.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-victim-folder"
+      verify: '[ ! -e "/tmp/simtest-victim-folder" ]'
+    analyst_notes:
+      triage: Deletion of files an attacker created (droppers, scripts, logs, prefetch files) shortly after they ran
+        (Sysmon 23 and 26, EDR file telemetry, auditd unlink rules); shred and sdelete-style overwrites; rd /s /q
+        of $RECYCLE.BIN; deletion of prefetch files and remote-tool logs.
+      false_positives: Installers, updaters, temp cleaners and users delete files all the time; look at what was deleted
+        and how soon after it was created or run.
+    references:
+      - https://attack.mitre.org/techniques/T1070/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.004/T1070.004.yaml
+
+  - id: 901b7372-e610-44e1-a892-0d6102bf6c1b
+    name: File overwritten and deleted with shred -u
+    description: Creates a file, then overwrites it several times and deletes it with shred -u so it cannot be recovered.
+    source:
+      type: art
+      art_guid: 039b4b10-2900-404b-b67f-4b6d49aa6499
+      art_name: Overwrite and delete a file with shred
+      changes: The test creates the file it shreds; success checks it is gone; cleanup is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v shred >/dev/null 2>&1
+        shell: sh
+        description: shred is installed
+    execute:
+      shell: sh
+      command: |
+        F=/tmp/simtest-victim-shred.txt
+        echo simtest > "$F" || exit 1
+        shred -u "$F" || exit 1
+        [ ! -e "$F" ] || exit 1
+    success_criteria: The file is overwritten and deleted.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-victim-shred.txt"
+      verify: '[ ! -e "/tmp/simtest-victim-shred.txt" ]'
+    analyst_notes:
+      triage: Deletion of files an attacker created (droppers, scripts, logs, prefetch files) shortly after they ran
+        (Sysmon 23 and 26, EDR file telemetry, auditd unlink rules); shred and sdelete-style overwrites; rd /s /q
+        of $RECYCLE.BIN; deletion of prefetch files and remote-tool logs. shred in process telemetry is rare outside
+        decommissioning.
+      false_positives: Installers, updaters, temp cleaners and users delete files all the time; look at what was deleted
+        and how soon after it was created or run.
+    references:
+      - https://attack.mitre.org/techniques/T1070/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.004/T1070.004.yaml
+
+  - id: 0f3f5ee7-0552-4cf4-8755-8634727a4ed9
+    name: File deleted with del
+    description: Creates a file and deletes it with del /f.
+    source:
+      type: art
+      art_guid: 861ea0b4-708a-4d17-848d-186c9c7f17e3
+      art_name: Delete a single file - Windows cmd
+      changes: The test creates the file it deletes; success checks it is gone.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        echo deleteme_T1070.004> "%TEMP%\simtest-deleteme_T1070.004" || exit /b 1
+        del /f "%TEMP%\simtest-deleteme_T1070.004" || exit /b 1
+        if exist "%TEMP%\simtest-deleteme_T1070.004" exit /b 1
+    success_criteria: The file is deleted.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-deleteme_T1070.004" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-deleteme_T1070.004" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Deletion of files an attacker created (droppers, scripts, logs, prefetch files) shortly after they ran
+        (Sysmon 23 and 26, EDR file telemetry, auditd unlink rules); shred and sdelete-style overwrites; rd /s /q
+        of $RECYCLE.BIN; deletion of prefetch files and remote-tool logs.
+      false_positives: Installers, updaters, temp cleaners and users delete files all the time; look at what was deleted
+        and how soon after it was created or run.
+    references:
+      - https://attack.mitre.org/techniques/T1070/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.004/T1070.004.yaml
+
+  - id: d97384df-6251-440c-8104-03d02df3db2b
+    name: Folder deleted with rmdir /s /q
+    description: Creates a folder with a file in it and deletes it with rmdir /s /q.
+    source:
+      type: art
+      art_guid: ded937c4-2add-42f7-9c2c-c742b7a98698
+      art_name: Delete an entire folder - Windows cmd
+      changes: The test creates the folder it deletes; success checks it is gone.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        mkdir "%TEMP%\simtest-deleteme_folder_T1070.004" || exit /b 1
+        echo x> "%TEMP%\simtest-deleteme_folder_T1070.004\file.txt"
+        rmdir /s /q "%TEMP%\simtest-deleteme_folder_T1070.004" || exit /b 1
+        if exist "%TEMP%\simtest-deleteme_folder_T1070.004" exit /b 1
+    success_criteria: The folder is deleted.
+    cleanup:
+      shell: cmd
+      command: |
+        rmdir /s /q "%TEMP%\simtest-deleteme_folder_T1070.004" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-deleteme_folder_T1070.004" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Deletion of files an attacker created (droppers, scripts, logs, prefetch files) shortly after they ran
+        (Sysmon 23 and 26, EDR file telemetry, auditd unlink rules); shred and sdelete-style overwrites; rd /s /q
+        of $RECYCLE.BIN; deletion of prefetch files and remote-tool logs.
+      false_positives: Installers, updaters, temp cleaners and users delete files all the time; look at what was deleted
+        and how soon after it was created or run.
+    references:
+      - https://attack.mitre.org/techniques/T1070/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.004/T1070.004.yaml
+
+  - id: e75a1ba9-acd6-4988-8e42-5d0871a407de
+    name: File deleted with Remove-Item
+    description: Creates a file and deletes it with Remove-Item.
+    source:
+      type: art
+      art_guid: 9dee89bd-9a98-4c4f-9e2d-4256690b0e72
+      art_name: Delete a single file - Windows PowerShell
+      changes: The test creates the file it deletes; success checks it is gone.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-deleteme_T1070.004.txt"
+        New-Item -Path $f -Force | Out-Null
+        Remove-Item -Path $f -ErrorAction Stop
+        if (Test-Path $f) { exit 1 }
+        exit 0
+    success_criteria: The file is deleted.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-deleteme_T1070.004.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-deleteme_T1070.004.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Deletion of files an attacker created (droppers, scripts, logs, prefetch files) shortly after they ran
+        (Sysmon 23 and 26, EDR file telemetry, auditd unlink rules); shred and sdelete-style overwrites; rd /s /q
+        of $RECYCLE.BIN; deletion of prefetch files and remote-tool logs.
+      false_positives: Installers, updaters, temp cleaners and users delete files all the time; look at what was deleted
+        and how soon after it was created or run.
+    references:
+      - https://attack.mitre.org/techniques/T1070/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.004/T1070.004.yaml
+
+  - id: 12680fad-5304-42ab-a5cf-923043bbeeac
+    name: Folder deleted with Remove-Item -Recurse
+    description: Creates a folder with a file in it and deletes it with Remove-Item -Recurse.
+    source:
+      type: art
+      art_guid: edd779e4-a509-4cba-8dfa-a112543dbfb1
+      art_name: Delete an entire folder - Windows PowerShell
+      changes: The test creates the folder it deletes; success checks it is gone.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-deleteme_folder_T1070.004"
+        New-Item -Path "$d\file.txt" -Force | Out-Null
+        Remove-Item -Path $d -Recurse -ErrorAction Stop
+        if (Test-Path $d) { exit 1 }
+        exit 0
+    success_criteria: The folder is deleted.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-deleteme_folder_T1070.004" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-deleteme_folder_T1070.004")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Deletion of files an attacker created (droppers, scripts, logs, prefetch files) shortly after they ran
+        (Sysmon 23 and 26, EDR file telemetry, auditd unlink rules); shred and sdelete-style overwrites; rd /s /q
+        of $RECYCLE.BIN; deletion of prefetch files and remote-tool logs.
+      false_positives: Installers, updaters, temp cleaners and users delete files all the time; look at what was deleted
+        and how soon after it was created or run.
+    references:
+      - https://attack.mitre.org/techniques/T1070/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.004/T1070.004.yaml
+
+  - id: 6ba5b78b-1666-4897-bc99-f2d0c0781141
+    name: Entire file system deleted with rm -rf / (guided, wiper)
+    description: Deletes every file on the system with rm -rf / --no-preserve-root, as wipers do. The host is destroyed,
+      so this is a guided test for a disposable VM.
+    source:
+      type: art
+      art_guid: f3aa95fe-4f10-4485-ad26-abf22a764c52
+      art_name: Delete Filesystem - Linux
+      changes: 'Converted to a guided test that the runner never executes: it destroys the host, so an automated run
+        could never report a result or clean up; the steps start with a VM snapshot to revert to.'
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        Only on a disposable VM you can revert:
+        1. Take a snapshot of the VM.
+        2. As root run: rm -rf / --no-preserve-root
+        3. Watch what your EDR and SIEM report, then revert the snapshot.
+        Press Enter once you have reverted the VM, b if something blocked the deletion, or s to skip.
+    success_criteria: rm removes files across the file system until the host stops working.
+    cleanup:
+      shell: manual
+      command: Revert the VM to the snapshot taken before the test.
+      verify: Check the VM boots from the snapshot and its services are back.
+    analyst_notes:
+      triage: Deletion of files an attacker created (droppers, scripts, logs, prefetch files) shortly after they ran
+        (Sysmon 23 and 26, EDR file telemetry, auditd unlink rules); shred and sdelete-style overwrites; rd /s /q
+        of $RECYCLE.BIN; deletion of prefetch files and remote-tool logs. rm -rf / --no-preserve-root is an unmistakable
+        wiper signature.
+      false_positives: None.
+    references:
+      - https://attack.mitre.org/techniques/T1070/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.004/T1070.004.yaml
+
+  - id: 2b2fa9d6-245e-4073-a8ab-47d73738b3b6
+    name: Prefetch file deleted
+    description: Deletes a file from C:\Windows\Prefetch, where Windows records which programs ran, as attackers do
+      to hide what they executed.
+    source:
+      type: art
+      art_guid: 36f96049-0ad7-4a5f-8418-460acaeb92fb
+      art_name: Delete Prefetch File
+      changes: The prefetch file is copied aside first and put back in cleanup, which checks it matches (ART deletes
+        one for good); success checks it is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-ChildItem -Path "$Env:SystemRoot\Prefetch\*.pf" -ErrorAction SilentlyContinue) { exit 0 } else
+          { exit 1 }
+        shell: powershell
+        description: Prefetch is enabled and has files
+    execute:
+      shell: powershell
+      command: |
+        $pf = Get-ChildItem -Path "$Env:SystemRoot\Prefetch\*.pf" -ErrorAction Stop | Select-Object -First 1
+        if (-not $pf) { exit 1 }
+        $b = "$env:TEMP\simtest-T1070.004-prefetch"
+        Remove-Item $b -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $b -Force | Out-Null
+        Copy-Item $pf.FullName "$b\$($pf.Name)" -ErrorAction Stop
+        Set-Content "$b\path.txt" $pf.FullName
+        Remove-Item -Path $pf.FullName -ErrorAction Stop
+        if (Test-Path $pf.FullName) { exit 1 }
+        exit 0
+    success_criteria: The prefetch file is deleted.
+    cleanup:
+      shell: powershell
+      command: |
+        $b = "$env:TEMP\simtest-T1070.004-prefetch"
+        if (-not (Test-Path "$b\path.txt")) { exit 0 }
+        $p = (Get-Content "$b\path.txt").Trim()
+        if (-not (Test-Path $p)) { Copy-Item "$b\$(Split-Path $p -Leaf)" $p }
+      verify: |
+        $b = "$env:TEMP\simtest-T1070.004-prefetch"
+        if (-not (Test-Path "$b\path.txt")) { exit 0 }
+        $p = (Get-Content "$b\path.txt").Trim()
+        if (-not (Test-Path $p)) { exit 1 }
+        Remove-Item $b -Recurse -Force
+        exit 0
+    analyst_notes:
+      triage: Deletion of files an attacker created (droppers, scripts, logs, prefetch files) shortly after they ran
+        (Sysmon 23 and 26, EDR file telemetry, auditd unlink rules); shred and sdelete-style overwrites; rd /s /q
+        of $RECYCLE.BIN; deletion of prefetch files and remote-tool logs. Deletions under C:\Windows\Prefetch by anything
+        other than the system.
+      false_positives: Installers, updaters, temp cleaners and users delete files all the time; look at what was deleted
+        and how soon after it was created or run.
+    references:
+      - https://attack.mitre.org/techniques/T1070/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.004/T1070.004.yaml
+
+  - id: 48ea89f2-cbc9-4466-b8cb-d5ed175dfce4
+    name: Remote access tool log deleted (TeamViewer)
+    description: Creates a stand-in TeamViewer log file and deletes it, as intruders do after using remote access
+      tools.
+    source:
+      type: art
+      art_guid: 69f50a5f-967c-4327-a5bb-e1a9a9983785
+      art_name: Delete TeamViewer Log Files
+      changes: The stand-in log is named with simtest and errors are no longer ignored; success checks it is gone.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-TeamViewer_54.log"
+        New-Item -Path $f -Force | Out-Null
+        Remove-Item $f -Force -ErrorAction Stop
+        if (Test-Path $f) { exit 1 }
+        exit 0
+    success_criteria: The log file is deleted.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-TeamViewer_54.log" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-TeamViewer_54.log")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Deletion of files an attacker created (droppers, scripts, logs, prefetch files) shortly after they ran
+        (Sysmon 23 and 26, EDR file telemetry, auditd unlink rules); shred and sdelete-style overwrites; rd /s /q
+        of $RECYCLE.BIN; deletion of prefetch files and remote-tool logs. Deletion of TeamViewer, AnyDesk or ScreenConnect
+        logs.
+      false_positives: Installers, updaters, temp cleaners and users delete files all the time; look at what was deleted
+        and how soon after it was created or run.
+    references:
+      - https://attack.mitre.org/techniques/T1070/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.004/T1070.004.yaml
+
+  - id: 15236ff4-58dd-4b68-895d-6fca7e491ddb
+    name: Recycle Bin removed with rd /s /q
+    description: Sends a decoy file to the Recycle Bin, then deletes the whole $RECYCLE.BIN folder with rd /s /q,
+      as ransomware does so deleted files cannot be restored.
+    source:
+      type: art
+      art_guid: f723d13d-48dc-4317-9990-cf43a9ac0bf2
+      art_name: Clears Recycle bin via rd
+      changes: Skipped unless every user's Recycle Bin is already empty, so no one's deleted files are lost (ART empties
+        all of them for good); a decoy is recycled first so there is something to remove; Windows recreates the folder
+        when needed; success checks the decoy is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (@(Get-ChildItem -LiteralPath "$env:SystemDrive\`$Recycle.Bin" -Recurse -Force -ErrorAction SilentlyContinue
+          | Where-Object { -not $_.PSIsContainer -and $_.Name -ne 'desktop.ini' }).Count -eq 0) { exit 0 } else {
+          exit 1 }
+        shell: powershell
+        description: Every user's Recycle Bin is empty
+    execute:
+      shell: powershell
+      command: |
+        Set-Content "$env:TEMP\simtest-recyclebin-decoy.txt" "simtest decoy"
+        Add-Type -AssemblyName Microsoft.VisualBasic
+        [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("$env:TEMP\simtest-recyclebin-decoy.txt", "OnlyErrorDialogs", "SendToRecycleBin")
+        if (@(Get-ChildItem -LiteralPath "$env:SystemDrive\`$Recycle.Bin" -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer -and $_.Name -ne 'desktop.ini' }).Count -eq 0) { Write-Error "the decoy did not reach the Recycle Bin"; exit 1 }
+        cmd.exe /c "rd /s /q %systemdrive%\$RECYCLE.BIN"
+        if (@(Get-ChildItem -LiteralPath "$env:SystemDrive\`$Recycle.Bin" -Recurse -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer -and $_.Name -ne 'desktop.ini' }).Count -ne 0) { exit 1 }
+        exit 0
+    success_criteria: The Recycle Bin, including the decoy, is gone.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-recyclebin-decoy.txt" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-recyclebin-decoy.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Deletion of files an attacker created (droppers, scripts, logs, prefetch files) shortly after they ran
+        (Sysmon 23 and 26, EDR file telemetry, auditd unlink rules); shred and sdelete-style overwrites; rd /s /q
+        of $RECYCLE.BIN; deletion of prefetch files and remote-tool logs.
+      false_positives: Installers, updaters, temp cleaners and users delete files all the time; look at what was deleted
+        and how soon after it was created or run.
+    references:
+      - https://attack.mitre.org/techniques/T1070/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.004/T1070.004.yaml

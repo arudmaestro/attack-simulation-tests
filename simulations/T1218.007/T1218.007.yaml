@@ -1,0 +1,634 @@
+attack_technique: T1218.007
+display_name: 'System Binary Proxy Execution: Msiexec'
+tactics:
+  - stealth
+description: |
+  Adversaries use the signed Windows Installer, msiexec.exe, to run their code: MSI packages whose custom actions run scripts, DLLs or programs, packages installed straight from a URL, Win32_Product installs through WMI, and DLL registration functions called with /y or /z.
+
+  The packages are Atomic Red Team's, hash-pinned; their custom actions only print a line from PowerShell, and anything a test leaves installed is removed in cleanup.
+defenses:
+  - Restricting Windows Installer for non-administrators (DisableMSI policy) and blocking MSI execution from user-writable
+    folders with application control.
+  - Alerting on msiexec with URLs or /y and /z, and on script hosts started by msiexec custom actions.
+tests:
+  - id: da7e0a77-8b72-4363-86a7-5c6676a138be
+    name: MSI with an embedded JScript custom action run with msiexec /i
+    description: Installs ART's MSI quietly with msiexec /q /i; its custom action runs embedded JScript, which starts
+      PowerShell.
+    source:
+      type: art
+      art_guid: a059b6c4-e7d6-4b2e-bcd7-9b2b33191a04
+      art_name: Msiexec.exe - Execute Local MSI file with embedded JScript
+      changes: The MSI comes from the hash-pinned manifest (ART downloads it from master); its custom action only
+        runs PowerShell to print a line; skipped if ART's test installer is already installed, and uninstalled in
+        cleanup if the run left it installed, which is verified (ART leaves it); success checks msiexec finished without
+        error.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      msi_exe:
+        description: msiexec to use.
+        type: string
+        default: c:\windows\system32\msiexec.exe
+      action:
+        description: msiexec action switch.
+        type: string
+        default: i
+    dependencies:
+      - tool: art-t1218-007-jscript-msi
+      - check: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+          'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+          { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: ART's test installer is not already installed
+    execute:
+      shell: cmd
+      command: |
+        "#{msi_exe}" /q /#{action} "#{tool:art-t1218-007-jscript-msi}" || exit /b 1
+    success_criteria: msiexec runs the package and its JScript custom action.
+    cleanup:
+      shell: powershell
+      command: |
+        foreach ($p in @((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Atomic Red Team Test Installer' }))) { if ($p.PSChildName -match '^{') { Start-Process msiexec.exe -ArgumentList '/x', $p.PSChildName, '/qn', '/norestart' -Wait } }
+      verify: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+        { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: msiexec.exe installing from user-writable folders or URLs, msiexec /y or /z registering DLLs, Win32_Product
+        Install calls, and children of msiexec (powershell, cmd, wscript) started by custom actions (Sysmon 1, MsiInstaller
+        events 1033, 1040 and 11707).
+      false_positives: Software deployment installs MSIs constantly; MSIs from TEMP, Downloads or the internet that
+        start script hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1218/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.007/T1218.007.yaml
+
+  - id: 2256e229-5d90-4ad4-be56-6e9f6b04a06e
+    name: MSI with an embedded VBScript custom action run with msiexec /i
+    description: Installs ART's MSI quietly with msiexec /q /i; its custom action runs embedded VBScript, which starts
+      PowerShell.
+    source:
+      type: art
+      art_guid: 8d73c7b0-c2b1-4ac1-881a-4aa644f76064
+      art_name: Msiexec.exe - Execute Local MSI file with embedded VBScript
+      changes: The MSI comes from the hash-pinned manifest (ART downloads it from master); its custom action only
+        runs PowerShell to print a line; skipped if ART's test installer is already installed, and uninstalled in
+        cleanup if the run left it installed, which is verified (ART leaves it); success checks msiexec finished without
+        error.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      msi_exe:
+        description: msiexec to use.
+        type: string
+        default: c:\windows\system32\msiexec.exe
+      action:
+        description: msiexec action switch.
+        type: string
+        default: i
+    dependencies:
+      - tool: art-t1218-007-vbscript-msi
+      - check: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+          'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+          { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: ART's test installer is not already installed
+    execute:
+      shell: cmd
+      command: |
+        "#{msi_exe}" /q /#{action} "#{tool:art-t1218-007-vbscript-msi}" || exit /b 1
+    success_criteria: msiexec runs the package and its VBScript custom action.
+    cleanup:
+      shell: powershell
+      command: |
+        foreach ($p in @((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Atomic Red Team Test Installer' }))) { if ($p.PSChildName -match '^{') { Start-Process msiexec.exe -ArgumentList '/x', $p.PSChildName, '/qn', '/norestart' -Wait } }
+      verify: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+        { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: msiexec.exe installing from user-writable folders or URLs, msiexec /y or /z registering DLLs, Win32_Product
+        Install calls, and children of msiexec (powershell, cmd, wscript) started by custom actions (Sysmon 1, MsiInstaller
+        events 1033, 1040 and 11707).
+      false_positives: Software deployment installs MSIs constantly; MSIs from TEMP, Downloads or the internet that
+        start script hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1218/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.007/T1218.007.yaml
+
+  - id: 274db233-5530-48d2-b4a0-545a092863fb
+    name: MSI with an embedded DLL custom action run with msiexec /i
+    description: Installs ART's MSI quietly with msiexec /q /i; its custom action runs embedded a DLL, which starts
+      PowerShell.
+    source:
+      type: art
+      art_guid: 628fa796-76c5-44c3-93aa-b9d8214fd568
+      art_name: Msiexec.exe - Execute Local MSI file with an embedded DLL
+      changes: The MSI comes from the hash-pinned manifest (ART downloads it from master); its custom action only
+        runs PowerShell to print a line; skipped if ART's test installer is already installed, and uninstalled in
+        cleanup if the run left it installed, which is verified (ART leaves it); success checks msiexec finished without
+        error.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      msi_exe:
+        description: msiexec to use.
+        type: string
+        default: c:\windows\system32\msiexec.exe
+      action:
+        description: msiexec action switch.
+        type: string
+        default: i
+    dependencies:
+      - tool: art-t1218-007-dll-msi
+      - check: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+          'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+          { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: ART's test installer is not already installed
+    execute:
+      shell: cmd
+      command: |
+        "#{msi_exe}" /q /#{action} "#{tool:art-t1218-007-dll-msi}" || exit /b 1
+    success_criteria: msiexec runs the package and its DLL custom action.
+    cleanup:
+      shell: powershell
+      command: |
+        foreach ($p in @((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Atomic Red Team Test Installer' }))) { if ($p.PSChildName -match '^{') { Start-Process msiexec.exe -ArgumentList '/x', $p.PSChildName, '/qn', '/norestart' -Wait } }
+      verify: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+        { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: msiexec.exe installing from user-writable folders or URLs, msiexec /y or /z registering DLLs, Win32_Product
+        Install calls, and children of msiexec (powershell, cmd, wscript) started by custom actions (Sysmon 1, MsiInstaller
+        events 1033, 1040 and 11707).
+      false_positives: Software deployment installs MSIs constantly; MSIs from TEMP, Downloads or the internet that
+        start script hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1218/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.007/T1218.007.yaml
+
+  - id: 3bc6c0bb-446e-45ce-ae4c-9020bda9c15e
+    name: MSI with an embedded EXE custom action run with msiexec /i
+    description: Installs ART's MSI quietly with msiexec /q /i; its custom action runs embedded an EXE, which starts
+      PowerShell.
+    source:
+      type: art
+      art_guid: ed3fa08a-ca18-4009-973e-03d13014d0e8
+      art_name: Msiexec.exe - Execute Local MSI file with an embedded EXE
+      changes: The MSI comes from the hash-pinned manifest (ART downloads it from master); its custom action only
+        runs PowerShell to print a line; skipped if ART's test installer is already installed, and uninstalled in
+        cleanup if the run left it installed, which is verified (ART leaves it); success checks msiexec finished without
+        error.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      msi_exe:
+        description: msiexec to use.
+        type: string
+        default: c:\windows\system32\msiexec.exe
+      action:
+        description: msiexec action switch.
+        type: string
+        default: i
+    dependencies:
+      - tool: art-t1218-007-exe-msi
+      - check: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+          'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+          { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: ART's test installer is not already installed
+    execute:
+      shell: cmd
+      command: |
+        "#{msi_exe}" /q /#{action} "#{tool:art-t1218-007-exe-msi}" || exit /b 1
+    success_criteria: msiexec runs the package and its EXE custom action.
+    cleanup:
+      shell: powershell
+      command: |
+        foreach ($p in @((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Atomic Red Team Test Installer' }))) { if ($p.PSChildName -match '^{') { Start-Process msiexec.exe -ArgumentList '/x', $p.PSChildName, '/qn', '/norestart' -Wait } }
+      verify: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+        { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: msiexec.exe installing from user-writable folders or URLs, msiexec /y or /z registering DLLs, Win32_Product
+        Install calls, and children of msiexec (powershell, cmd, wscript) started by custom actions (Sysmon 1, MsiInstaller
+        events 1033, 1040 and 11707).
+      false_positives: Software deployment installs MSIs constantly; MSIs from TEMP, Downloads or the internet that
+        start script hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1218/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.007/T1218.007.yaml
+
+  - id: c722fa56-b5b8-4835-b6ef-6b7ac4b38247
+    name: MSI with an embedded JScript custom action installed through WMI Win32_Product
+    description: Installs ART's MSI through WMI's Win32_Product Install method instead of msiexec, so the parent is
+      the WMI provider; its custom action runs embedded JScript.
+    source:
+      type: art
+      art_guid: 882082f0-27c6-4eec-a43c-9aa80bccdb30
+      art_name: WMI Win32_Product Class - Execute Local MSI file with embedded JScript
+      changes: The MSI comes from the hash-pinned manifest (ART downloads it from master); its custom action only
+        runs PowerShell to print a line; skipped if ART's test installer is already installed, and uninstalled in
+        cleanup if the run left it installed, which is verified (ART leaves it); success checks Win32_Product returned
+        0.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      action:
+        description: Win32_Product method.
+        type: string
+        default: Install
+    dependencies:
+      - tool: art-t1218-007-jscript-msi
+      - check: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+          'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+          { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: ART's test installer is not already installed
+    execute:
+      shell: powershell
+      command: |
+        $r = Invoke-CimMethod -ClassName Win32_Product -MethodName #{action} -Arguments @{ PackageLocation = '#{tool:art-t1218-007-jscript-msi}' }
+        $r
+        if ($r.ReturnValue -ne 0) { exit 1 }
+        exit 0
+    success_criteria: Win32_Product installs the package and its JScript custom action runs.
+    cleanup:
+      shell: powershell
+      command: |
+        foreach ($p in @((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Atomic Red Team Test Installer' }))) { if ($p.PSChildName -match '^{') { Start-Process msiexec.exe -ArgumentList '/x', $p.PSChildName, '/qn', '/norestart' -Wait } }
+      verify: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+        { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: msiexec.exe installing from user-writable folders or URLs, msiexec /y or /z registering DLLs, Win32_Product
+        Install calls, and children of msiexec (powershell, cmd, wscript) started by custom actions (Sysmon 1, MsiInstaller
+        events 1033, 1040 and 11707). Win32_Product Install from PowerShell (WMI-Activity 5857/5861).
+      false_positives: Software deployment installs MSIs constantly; MSIs from TEMP, Downloads or the internet that
+        start script hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1218/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.007/T1218.007.yaml
+
+  - id: 533ac8af-8e9d-4451-8df4-7bee8877a592
+    name: MSI with an embedded VBScript custom action installed through WMI Win32_Product
+    description: Installs ART's MSI through WMI's Win32_Product Install method instead of msiexec, so the parent is
+      the WMI provider; its custom action runs embedded VBScript.
+    source:
+      type: art
+      art_guid: cf470d9a-58e7-43e5-b0d2-805dffc05576
+      art_name: WMI Win32_Product Class - Execute Local MSI file with embedded VBScript
+      changes: The MSI comes from the hash-pinned manifest (ART downloads it from master); its custom action only
+        runs PowerShell to print a line; skipped if ART's test installer is already installed, and uninstalled in
+        cleanup if the run left it installed, which is verified (ART leaves it); success checks Win32_Product returned
+        0.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      action:
+        description: Win32_Product method.
+        type: string
+        default: Install
+    dependencies:
+      - tool: art-t1218-007-vbscript-msi
+      - check: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+          'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+          { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: ART's test installer is not already installed
+    execute:
+      shell: powershell
+      command: |
+        $r = Invoke-CimMethod -ClassName Win32_Product -MethodName #{action} -Arguments @{ PackageLocation = '#{tool:art-t1218-007-vbscript-msi}' }
+        $r
+        if ($r.ReturnValue -ne 0) { exit 1 }
+        exit 0
+    success_criteria: Win32_Product installs the package and its VBScript custom action runs.
+    cleanup:
+      shell: powershell
+      command: |
+        foreach ($p in @((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Atomic Red Team Test Installer' }))) { if ($p.PSChildName -match '^{') { Start-Process msiexec.exe -ArgumentList '/x', $p.PSChildName, '/qn', '/norestart' -Wait } }
+      verify: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+        { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: msiexec.exe installing from user-writable folders or URLs, msiexec /y or /z registering DLLs, Win32_Product
+        Install calls, and children of msiexec (powershell, cmd, wscript) started by custom actions (Sysmon 1, MsiInstaller
+        events 1033, 1040 and 11707). Win32_Product Install from PowerShell (WMI-Activity 5857/5861).
+      false_positives: Software deployment installs MSIs constantly; MSIs from TEMP, Downloads or the internet that
+        start script hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1218/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.007/T1218.007.yaml
+
+  - id: ffb38e7f-c25b-456a-9eee-8ba1e6cd8a4d
+    name: MSI with an embedded DLL custom action installed through WMI Win32_Product
+    description: Installs ART's MSI through WMI's Win32_Product Install method instead of msiexec, so the parent is
+      the WMI provider; its custom action runs embedded a DLL.
+    source:
+      type: art
+      art_guid: 32eb3861-30da-4993-897a-42737152f5f8
+      art_name: WMI Win32_Product Class - Execute Local MSI file with an embedded DLL
+      changes: The MSI comes from the hash-pinned manifest (ART downloads it from master); its custom action only
+        runs PowerShell to print a line; skipped if ART's test installer is already installed, and uninstalled in
+        cleanup if the run left it installed, which is verified (ART leaves it); success checks Win32_Product returned
+        0.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      action:
+        description: Win32_Product method.
+        type: string
+        default: Install
+    dependencies:
+      - tool: art-t1218-007-dll-msi
+      - check: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+          'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+          { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: ART's test installer is not already installed
+    execute:
+      shell: powershell
+      command: |
+        $r = Invoke-CimMethod -ClassName Win32_Product -MethodName #{action} -Arguments @{ PackageLocation = '#{tool:art-t1218-007-dll-msi}' }
+        $r
+        if ($r.ReturnValue -ne 0) { exit 1 }
+        exit 0
+    success_criteria: Win32_Product installs the package and its DLL custom action runs.
+    cleanup:
+      shell: powershell
+      command: |
+        foreach ($p in @((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Atomic Red Team Test Installer' }))) { if ($p.PSChildName -match '^{') { Start-Process msiexec.exe -ArgumentList '/x', $p.PSChildName, '/qn', '/norestart' -Wait } }
+      verify: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+        { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: msiexec.exe installing from user-writable folders or URLs, msiexec /y or /z registering DLLs, Win32_Product
+        Install calls, and children of msiexec (powershell, cmd, wscript) started by custom actions (Sysmon 1, MsiInstaller
+        events 1033, 1040 and 11707). Win32_Product Install from PowerShell (WMI-Activity 5857/5861).
+      false_positives: Software deployment installs MSIs constantly; MSIs from TEMP, Downloads or the internet that
+        start script hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1218/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.007/T1218.007.yaml
+
+  - id: f21df1f0-2cb6-49ec-b3d8-068baf7a134e
+    name: MSI with an embedded EXE custom action installed through WMI Win32_Product
+    description: Installs ART's MSI through WMI's Win32_Product Install method instead of msiexec, so the parent is
+      the WMI provider; its custom action runs embedded an EXE.
+    source:
+      type: art
+      art_guid: 55080eb0-49ae-4f55-a440-4167b7974f79
+      art_name: WMI Win32_Product Class - Execute Local MSI file with an embedded EXE
+      changes: The MSI comes from the hash-pinned manifest (ART downloads it from master); its custom action only
+        runs PowerShell to print a line; skipped if ART's test installer is already installed, and uninstalled in
+        cleanup if the run left it installed, which is verified (ART leaves it); success checks Win32_Product returned
+        0.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      action:
+        description: Win32_Product method.
+        type: string
+        default: Install
+    dependencies:
+      - tool: art-t1218-007-exe-msi
+      - check: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+          'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+          { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: ART's test installer is not already installed
+    execute:
+      shell: powershell
+      command: |
+        $r = Invoke-CimMethod -ClassName Win32_Product -MethodName #{action} -Arguments @{ PackageLocation = '#{tool:art-t1218-007-exe-msi}' }
+        $r
+        if ($r.ReturnValue -ne 0) { exit 1 }
+        exit 0
+    success_criteria: Win32_Product installs the package and its EXE custom action runs.
+    cleanup:
+      shell: powershell
+      command: |
+        foreach ($p in @((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Atomic Red Team Test Installer' }))) { if ($p.PSChildName -match '^{') { Start-Process msiexec.exe -ArgumentList '/x', $p.PSChildName, '/qn', '/norestart' -Wait } }
+      verify: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+        { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: msiexec.exe installing from user-writable folders or URLs, msiexec /y or /z registering DLLs, Win32_Product
+        Install calls, and children of msiexec (powershell, cmd, wscript) started by custom actions (Sysmon 1, MsiInstaller
+        events 1033, 1040 and 11707). Win32_Product Install from PowerShell (WMI-Activity 5857/5861).
+      false_positives: Software deployment installs MSIs constantly; MSIs from TEMP, Downloads or the internet that
+        start script hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1218/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.007/T1218.007.yaml
+
+  - id: 4e0c9c2b-13c6-43e3-8bfe-83f8bbfd835d
+    name: DLL's DllRegisterServer run with msiexec /y
+    description: Calls a DLL's DllRegisterServer export through msiexec /y; ART's DLL starts PowerShell to print a
+      line.
+    source:
+      type: art
+      art_guid: 0106ffa5-fab6-4c7d-82e3-e6b8867d5e5d
+      art_name: Msiexec.exe - Execute the DllRegisterServer function of a DLL
+      changes: The DLL comes from the hash-pinned manifest (ART downloads it from master); success checks msiexec
+        returned 0.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      msi_exe:
+        description: msiexec to use.
+        type: string
+        default: c:\windows\system32\msiexec.exe
+    dependencies:
+      - tool: art-t1218-007-msirunner-dll
+    execute:
+      shell: cmd
+      command: |
+        "#{msi_exe}" /y "#{tool:art-t1218-007-msirunner-dll}" || exit /b 1
+    success_criteria: msiexec loads the DLL and runs DllRegisterServer.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: msiexec.exe installing from user-writable folders or URLs, msiexec /y or /z registering DLLs, Win32_Product
+        Install calls, and children of msiexec (powershell, cmd, wscript) started by custom actions (Sysmon 1, MsiInstaller
+        events 1033, 1040 and 11707).
+      false_positives: Software deployment installs MSIs constantly; MSIs from TEMP, Downloads or the internet that
+        start script hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1218/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.007/T1218.007.yaml
+
+  - id: 7f5eff9e-bfc4-4803-8017-6d359b93d9cf
+    name: DLL's DllUnregisterServer run with msiexec /z
+    description: Calls a DLL's DllUnregisterServer export through msiexec /z; ART's DLL starts PowerShell to print
+      a line.
+    source:
+      type: art
+      art_guid: ab09ec85-4955-4f9c-b8e0-6851baf4d47f
+      art_name: Msiexec.exe - Execute the DllUnregisterServer function of a DLL
+      changes: The DLL comes from the hash-pinned manifest; success checks msiexec returned 0.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      msi_exe:
+        description: msiexec to use.
+        type: string
+        default: c:\windows\system32\msiexec.exe
+    dependencies:
+      - tool: art-t1218-007-msirunner-dll
+    execute:
+      shell: cmd
+      command: |
+        "#{msi_exe}" /z "#{tool:art-t1218-007-msirunner-dll}" || exit /b 1
+    success_criteria: msiexec loads the DLL and runs DllUnregisterServer.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: msiexec.exe installing from user-writable folders or URLs, msiexec /y or /z registering DLLs, Win32_Product
+        Install calls, and children of msiexec (powershell, cmd, wscript) started by custom actions (Sysmon 1, MsiInstaller
+        events 1033, 1040 and 11707).
+      false_positives: Software deployment installs MSIs constantly; MSIs from TEMP, Downloads or the internet that
+        start script hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1218/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.007/T1218.007.yaml
+
+  - id: db2e256e-16fb-4824-9dc2-caaca0fca2ad
+    name: MSI installed straight from a URL with msiexec
+    description: Installs an MSI straight from a URL with msiexec /q /i, so the package never sits in a user folder
+      first.
+    source:
+      type: art
+      art_guid: 44a4bedf-ffe3-452e-bee4-6925ab125662
+      art_name: Msiexec.exe - Execute Remote MSI file
+      changes: The URL is pinned to ART commit a0e3f9b (ART uses master); skipped if ART's test installer is already
+        installed and uninstalled in cleanup, which is verified; success checks msiexec returned 0.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      msi_payload:
+        description: MSI URL.
+        type: string
+        default: https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218.007/bin/T1218.007_JScript.msi
+      msi_exe:
+        description: msiexec to use.
+        type: string
+        default: c:\windows\system32\msiexec.exe
+    dependencies:
+      - check: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+          'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+          { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: ART's test installer is not already installed
+    execute:
+      shell: cmd
+      command: |
+        "#{msi_exe}" /q /i "#{msi_payload}" || exit /b 1
+    success_criteria: msiexec downloads and runs the package.
+    cleanup:
+      shell: powershell
+      command: |
+        foreach ($p in @((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq 'Atomic Red Team Test Installer' }))) { if ($p.PSChildName -match '^{') { Start-Process msiexec.exe -ArgumentList '/x', $p.PSChildName, '/qn', '/norestart' -Wait } }
+      verify: if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object
+        { $_.DisplayName -eq 'Atomic Red Team Test Installer' })) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: msiexec.exe installing from user-writable folders or URLs, msiexec /y or /z registering DLLs, Win32_Product
+        Install calls, and children of msiexec (powershell, cmd, wscript) started by custom actions (Sysmon 1, MsiInstaller
+        events 1033, 1040 and 11707). msiexec with an http(s) URL on its command line.
+      false_positives: Software deployment installs MSIs constantly; MSIs from TEMP, Downloads or the internet that
+        start script hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1218/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.007/T1218.007.yaml

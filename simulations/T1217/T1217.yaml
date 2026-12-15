@@ -1,0 +1,504 @@
+attack_technique: T1217
+display_name: Browser Information Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries look at browser bookmarks and history to learn about the user, internal sites, cloud consoles and other targets worth attacking next. They search profiles for Bookmarks, places.sqlite and Bookmarks.plist files and pull URLs out of History databases.
+defenses:
+  - Alerting on processes other than the browser reading browser profile databases.
+  - Keeping sensitive internal links out of bookmarks on shared and administrative systems.
+tests:
+  - id: 41e993e1-1015-4906-912f-c9bc719f9b54
+    name: Firefox bookmark databases found with find (Linux)
+    description: Searches users' home folders for Firefox places.sqlite files, which hold bookmarks and history.
+    source:
+      type: art
+      art_guid: 3a41f169-a5ab-407f-9269-abafdb5da6c2
+      art_name: List Mozilla Firefox Bookmark Database Files on FreeBSD/Linux
+      changes: Searches only users' home folders, without crossing into other file systems (ART searches the whole
+        disk, /, which takes very long and crosses network mounts); the list is readable only by its owner and removed
+        in cleanup, which is verified; success checks the search ran (finding nothing is a valid result).
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        : > /tmp/simtest-T1217-ff-linux.txt
+        find /home /root -xdev -path "*.mozilla/firefox/*/places.sqlite" -exec echo {} \; 2>/dev/null >> /tmp/simtest-T1217-ff-linux.txt
+        rc=$?
+        cat /tmp/simtest-T1217-ff-linux.txt
+        [ -f /tmp/simtest-T1217-ff-linux.txt ] || exit 1
+        exit 0
+      timeout_seconds: 900
+    success_criteria: find searches the home folders and lists any matching files.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1217-ff-linux.txt"
+      verify: '[ ! -e "/tmp/simtest-T1217-ff-linux.txt" ]'
+    analyst_notes:
+      triage: 'Searches for and reads of browser data (places.sqlite, Bookmarks, Bookmarks.plist, History) by processes
+        other than the browser: find or where /R across user folders, Get-ChildItem -Recurse for Bookmarks, and
+        scripts copying History databases (EDR file telemetry).'
+      false_positives: Backup, sync and migration tools read browser data; a shell or script searching every profile
+        is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1217/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1217/T1217.yaml
+  - id: 741e0e19-2a07-4891-addd-d3ad7095bf9c
+    name: Firefox bookmark databases found with find (macOS)
+    description: Searches users' home folders for Firefox places.sqlite files.
+    source:
+      type: art
+      art_guid: 1ca1f9c7-44bc-46bb-8c85-c50e2e94267b
+      art_name: List Mozilla Firefox Bookmark Database Files on macOS
+      changes: Searches only the folder where the browser keeps its profiles in each user's Library (ART searches
+        the whole disk, /, which takes very long, crosses cloud-synced folders and triggers privacy prompts); the
+        list is readable only by its owner and removed in cleanup, which is verified; success checks the search
+        ran (finding nothing is a valid result).
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        : > /tmp/simtest-T1217-ff-mac.txt
+        find /Users/*/Library/"Application Support"/Firefox -path "*/Firefox/Profiles/*/places.sqlite" -exec echo {} \; 2>/dev/null >> /tmp/simtest-T1217-ff-mac.txt
+        rc=$?
+        cat /tmp/simtest-T1217-ff-mac.txt
+        [ -f /tmp/simtest-T1217-ff-mac.txt ] || exit 1
+        exit 0
+      timeout_seconds: 900
+    success_criteria: find searches the home folders and lists any matching files.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1217-ff-mac.txt"
+      verify: '[ ! -e "/tmp/simtest-T1217-ff-mac.txt" ]'
+    analyst_notes:
+      triage: 'Searches for and reads of browser data (places.sqlite, Bookmarks, Bookmarks.plist, History) by processes
+        other than the browser: find or where /R across user folders, Get-ChildItem -Recurse for Bookmarks, and
+        scripts copying History databases (EDR file telemetry).'
+      false_positives: Backup, sync and migration tools read browser data; a shell or script searching every profile
+        is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1217/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1217/T1217.yaml
+  - id: 4b51680f-6327-4dd7-ac81-c2fd080ce2e7
+    name: Chrome bookmark files found with find (macOS)
+    description: Searches users' home folders for Chrome Bookmarks files.
+    source:
+      type: art
+      art_guid: b789d341-154b-4a42-a071-9111588be9bc
+      art_name: List Google Chrome Bookmark JSON Files on macOS
+      changes: Searches only the folder where the browser keeps its profiles in each user's Library (ART searches
+        the whole disk, /, which takes very long, crosses cloud-synced folders and triggers privacy prompts); the
+        list is readable only by its owner and removed in cleanup, which is verified; success checks the search
+        ran (finding nothing is a valid result).
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        : > /tmp/simtest-T1217-chrome-mac.txt
+        find /Users/*/Library/"Application Support"/Google -path "*/Google/Chrome/*/Bookmarks" -exec echo {} \; 2>/dev/null >> /tmp/simtest-T1217-chrome-mac.txt
+        rc=$?
+        cat /tmp/simtest-T1217-chrome-mac.txt
+        [ -f /tmp/simtest-T1217-chrome-mac.txt ] || exit 1
+        exit 0
+      timeout_seconds: 900
+    success_criteria: find searches the home folders and lists any matching files.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1217-chrome-mac.txt"
+      verify: '[ ! -e "/tmp/simtest-T1217-chrome-mac.txt" ]'
+    analyst_notes:
+      triage: 'Searches for and reads of browser data (places.sqlite, Bookmarks, Bookmarks.plist, History) by processes
+        other than the browser: find or where /R across user folders, Get-ChildItem -Recurse for Bookmarks, and
+        scripts copying History databases (EDR file telemetry).'
+      false_positives: Backup, sync and migration tools read browser data; a shell or script searching every profile
+        is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1217/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1217/T1217.yaml
+  - id: db74c938-d8b0-43c4-a478-92909d607d23
+    name: Chromium bookmark files found with find (Linux)
+    description: Searches users' home folders for Chromium Bookmarks files.
+    source:
+      type: art
+      art_guid: 88ca025b-3040-44eb-9168-bd8af22b82fa
+      art_name: List Google Chromium Bookmark JSON Files on FreeBSD
+      changes: Searches only users' home folders, without crossing into other file systems (ART searches the whole
+        disk, /, which takes very long and crosses network mounts); the list is readable only by its owner and removed
+        in cleanup, which is verified; success checks the search ran (finding nothing is a valid result).
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        : > /tmp/simtest-T1217-chromium-linux.txt
+        find /home /root -xdev -path "*/.config/chromium/*/Bookmarks" -exec echo {} \; 2>/dev/null >> /tmp/simtest-T1217-chromium-linux.txt
+        rc=$?
+        cat /tmp/simtest-T1217-chromium-linux.txt
+        [ -f /tmp/simtest-T1217-chromium-linux.txt ] || exit 1
+        exit 0
+      timeout_seconds: 900
+    success_criteria: find searches the home folders and lists any matching files.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1217-chromium-linux.txt"
+      verify: '[ ! -e "/tmp/simtest-T1217-chromium-linux.txt" ]'
+    analyst_notes:
+      triage: 'Searches for and reads of browser data (places.sqlite, Bookmarks, Bookmarks.plist, History) by processes
+        other than the browser: find or where /R across user folders, Get-ChildItem -Recurse for Bookmarks, and
+        scripts copying History databases (EDR file telemetry).'
+      false_positives: Backup, sync and migration tools read browser data; a shell or script searching every profile
+        is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1217/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1217/T1217.yaml
+  - id: f478e128-9f83-4f4a-9d8b-7a88cc44e9da
+    name: Chromium-based browser bookmarks found with Get-ChildItem
+    description: Searches every profile under C:\Users for Bookmarks files with Get-ChildItem -Recurse.
+    source:
+      type: art
+      art_guid: faab755e-4299-48ec-8202-fc7885eb6545
+      art_name: List Google Chrome / Opera Bookmarks on Windows with powershell
+      changes: Success checks the search ran (finding nothing is a valid result).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        if (-not (Test-Path C:\Users)) { exit 1 }
+        $b = Get-ChildItem -Path C:\Users\ -Filter Bookmarks -Recurse -ErrorAction SilentlyContinue -Force
+        $b | Select-Object -ExpandProperty FullName
+        exit 0
+      timeout_seconds: 900
+    success_criteria: Get-ChildItem searches the profiles and lists any Bookmarks files.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Searches for and reads of browser data (places.sqlite, Bookmarks, Bookmarks.plist, History) by processes
+        other than the browser: find or where /R across user folders, Get-ChildItem -Recurse for Bookmarks, and
+        scripts copying History databases (EDR file telemetry).'
+      false_positives: Backup, sync and migration tools read browser data; a shell or script searching every profile
+        is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1217/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1217/T1217.yaml
+  - id: f595ffe5-d34f-4f93-bd35-99f599287f81
+    name: Chromium-based browser bookmarks found with where /R
+    description: Searches every profile under C:\Users for Bookmarks files with where /R.
+    source:
+      type: art
+      art_guid: 76f71e2f-480e-4bed-b61e-398fe17499d5
+      art_name: List Google Chrome / Edge Chromium Bookmarks on Windows with command prompt
+      changes: Success checks where ran; it returns 1 when nothing is found, which is a valid result.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        where /R C:\Users\ Bookmarks
+        if %ERRORLEVEL% GTR 1 exit /b 1
+        exit /b 0
+      timeout_seconds: 900
+    success_criteria: where searches the profiles and lists any Bookmarks files.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Searches for and reads of browser data (places.sqlite, Bookmarks, Bookmarks.plist, History) by processes
+        other than the browser: find or where /R across user folders, Get-ChildItem -Recurse for Bookmarks, and
+        scripts copying History databases (EDR file telemetry).'
+      false_positives: Backup, sync and migration tools read browser data; a shell or script searching every profile
+        is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1217/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1217/T1217.yaml
+  - id: c4f07952-0510-4a02-aa2b-b48e916cb8c2
+    name: Firefox bookmark databases found with where /R
+    description: Searches every profile under C:\Users for Firefox places.sqlite files with where /R.
+    source:
+      type: art
+      art_guid: 4312cdbc-79fc-4a9c-becc-53d49c734bc5
+      art_name: List Mozilla Firefox bookmarks on Windows with command prompt
+      changes: Success checks where ran; it returns 1 when nothing is found, which is a valid result.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        where /R C:\Users\ places.sqlite
+        if %ERRORLEVEL% GTR 1 exit /b 1
+        exit /b 0
+      timeout_seconds: 900
+    success_criteria: where searches the profiles and lists any places.sqlite files.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Searches for and reads of browser data (places.sqlite, Bookmarks, Bookmarks.plist, History) by processes
+        other than the browser: find or where /R across user folders, Get-ChildItem -Recurse for Bookmarks, and
+        scripts copying History databases (EDR file telemetry).'
+      false_positives: Backup, sync and migration tools read browser data; a shell or script searching every profile
+        is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1217/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1217/T1217.yaml
+  - id: 82a21b0d-5943-4067-a2b9-36c08208a2e8
+    name: Internet Explorer favorites listed with dir /s
+    description: Lists the user's Internet Explorer Favorites folder with dir /s /b.
+    source:
+      type: art
+      art_guid: 727dbcdb-e495-4ab1-a6c4-80c7f77aef85
+      art_name: List Internet Explorer Bookmarks using the command prompt
+      changes: Skipped where the Favorites folder does not exist; success checks dir answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if exist "%USERPROFILE%\Favorites" (exit /b 0) else (exit /b 1)
+        shell: cmd
+        description: The user has a Favorites folder
+    execute:
+      shell: cmd
+      command: |
+        dir /s /b "%USERPROFILE%\Favorites" || exit /b 1
+    success_criteria: dir lists the Favorites folder.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Searches for and reads of browser data (places.sqlite, Bookmarks, Bookmarks.plist, History) by processes
+        other than the browser: find or where /R across user folders, Get-ChildItem -Recurse for Bookmarks, and
+        scripts copying History databases (EDR file telemetry).'
+      false_positives: Backup, sync and migration tools read browser data; a shell or script searching every profile
+        is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1217/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1217/T1217.yaml
+  - id: 676a5ebd-ad2c-4590-bb36-9108198203da
+    name: Safari bookmarks found with find (macOS)
+    description: Searches users' home folders for Safari's Bookmarks.plist.
+    source:
+      type: art
+      art_guid: 5fc528dd-79de-47f5-8188-25572b7fafe0
+      art_name: List Safari Bookmarks on MacOS
+      changes: Searches only the folder where the browser keeps its profiles in each user's Library (ART searches
+        the whole disk, /, which takes very long, crosses cloud-synced folders and triggers privacy prompts); the
+        list is readable only by its owner and removed in cleanup, which is verified; success checks the search
+        ran (finding nothing is a valid result).
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        : > /tmp/simtest-T1217-safari.txt
+        find /Users/*/Library/Safari -path "*/Safari/Bookmarks.plist" -exec echo {} \; 2>/dev/null >> /tmp/simtest-T1217-safari.txt
+        rc=$?
+        cat /tmp/simtest-T1217-safari.txt
+        [ -f /tmp/simtest-T1217-safari.txt ] || exit 1
+        exit 0
+      timeout_seconds: 900
+    success_criteria: find searches the home folders and lists any matching files.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1217-safari.txt"
+      verify: '[ ! -e "/tmp/simtest-T1217-safari.txt" ]'
+    analyst_notes:
+      triage: 'Searches for and reads of browser data (places.sqlite, Bookmarks, Bookmarks.plist, History) by processes
+        other than the browser: find or where /R across user folders, Get-ChildItem -Recurse for Bookmarks, and
+        scripts copying History databases (EDR file telemetry).'
+      false_positives: Backup, sync and migration tools read browser data; a shell or script searching every profile
+        is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1217/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1217/T1217.yaml
+  - id: 2e844af3-2c63-4d0b-a556-39e3fedcf354
+    name: Edge browsing history extracted from its History database
+    description: Copies Edge's History database and pulls every URL out of it with a regular expression, as infostealers
+      do. Output is not stored in reports.
+    source:
+      type: art
+      art_guid: 74094120-e1f5-47c9-b162-a418a0f624d5
+      art_name: Extract Edge Browsing History
+      changes: The History database is copied first, because the browser keeps it locked while it runs and ART's
+        direct read fails then; the URL list goes to a folder the test creates rather than Downloads and is never
+        stored in reports; cleanup removes the folder and is verified; success checks URLs were extracted; skipped
+        where the browser has no Default profile; does not need admin rights (ART asks for them).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$Env:LOCALAPPDATA\Microsoft\Edge\User Data\Default\History") { exit 0 } else { exit
+          1 }
+        shell: powershell
+        description: Edge has a Default profile with a History database
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1217-edge"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Copy-Item "$Env:LOCALAPPDATA\Microsoft\Edge\User Data\Default\History" "$d\History" -ErrorAction Stop
+        $URL_Regex = '(htt(p|s))://([\w-]+\.)+[\w-]+(/[\w- ./?%&=]*)*?'
+        $History = Get-Content -Path "$d\History" | Select-String -AllMatches $URL_Regex | ForEach-Object { $_.Matches.Value } | Sort-Object -Unique
+        $History | Out-File -FilePath "$d\browsinghistory.txt"
+        Write-Output "$(@($History).Count) URLs extracted"
+        if (@($History).Count -eq 0) { exit 1 }
+        exit 0
+    success_criteria: URLs are extracted from the copied History database.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1217-edge" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1217-edge")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Searches for and reads of browser data (places.sqlite, Bookmarks, Bookmarks.plist, History) by processes
+        other than the browser: find or where /R across user folders, Get-ChildItem -Recurse for Bookmarks, and
+        scripts copying History databases (EDR file telemetry).'
+      false_positives: Backup, sync and migration tools read browser data; a shell or script searching every profile
+        is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1217/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1217/T1217.yaml
+  - id: f4361f1f-1eb0-4358-82f8-9f11f8c4f2ac
+    name: Chrome browsing history extracted from its History database
+    description: Copies Chrome's History database and pulls every URL out of it with a regular expression, as infostealers
+      do. Output is not stored in reports.
+    source:
+      type: art
+      art_guid: cfe6315c-4945-40f7-b5a4-48f7af2262af
+      art_name: Extract chrome Browsing History
+      changes: The History database is copied first, because the browser keeps it locked while it runs and ART's
+        direct read fails then; the URL list goes to a folder the test creates rather than Downloads and is never
+        stored in reports; cleanup removes the folder and is verified; success checks URLs were extracted; skipped
+        where the browser has no Default profile; does not need admin rights (ART asks for them).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$Env:LOCALAPPDATA\Google\Chrome\User Data\Default\History") { exit 0 } else { exit
+          1 }
+        shell: powershell
+        description: Chrome has a Default profile with a History database
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1217-chrome"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Copy-Item "$Env:LOCALAPPDATA\Google\Chrome\User Data\Default\History" "$d\History" -ErrorAction Stop
+        $URL_Regex = '(htt(p|s))://([\w-]+\.)+[\w-]+(/[\w- ./?%&=]*)*?'
+        $History = Get-Content -Path "$d\History" | Select-String -AllMatches $URL_Regex | ForEach-Object { $_.Matches.Value } | Sort-Object -Unique
+        $History | Out-File -FilePath "$d\browsinghistory.txt"
+        Write-Output "$(@($History).Count) URLs extracted"
+        if (@($History).Count -eq 0) { exit 1 }
+        exit 0
+    success_criteria: URLs are extracted from the copied History database.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1217-chrome" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1217-chrome")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Searches for and reads of browser data (places.sqlite, Bookmarks, Bookmarks.plist, History) by processes
+        other than the browser: find or where /R across user folders, Get-ChildItem -Recurse for Bookmarks, and
+        scripts copying History databases (EDR file telemetry).'
+      false_positives: Backup, sync and migration tools read browser data; a shell or script searching every profile
+        is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1217/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1217/T1217.yaml

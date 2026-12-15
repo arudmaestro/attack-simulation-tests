@@ -61,16 +61,45 @@ class LocalTarget(Target):
                 if not command.endswith("\n"):
                     fh.write("\n")
             full_env = {**os.environ, **(env or {})}
-            try:
-                proc = subprocess.run(
-                    self._argv(shell, script), capture_output=True, text=True, timeout=timeout,
-                    env=full_env, errors="replace",
-                )
-                return ExecResult(proc.returncode, proc.stdout, proc.stderr)
-            except subprocess.TimeoutExpired as exc:
-                return ExecResult(-1, exc.stdout or "", (exc.stderr or "") + "\n[timed out]", timed_out=True)
+            return self._run_group(self._argv(shell, script), timeout, full_env)
         finally:
             script.unlink(missing_ok=True)
+
+    @staticmethod
+    def _run_group(argv: list[str], timeout: float, env: dict) -> ExecResult:
+        """Run argv in its own process group with no stdin, and kill the whole group on timeout.
+
+        subprocess.run(timeout=...) kills only the direct child and then waits for its pipes,
+        so a grandchild that keeps stdout open (a tool started in the background, a hung
+        network client) would block the run forever. Closing stdin stops tools that prompt
+        from waiting for an answer that never comes.
+        """
+        windows = os.name == "nt"
+        kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if windows else {"start_new_session": True}
+        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, errors="replace", env=env, **kwargs)
+        try:
+            out, err = proc.communicate(timeout=timeout)
+            return ExecResult(proc.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            if windows:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+            else:
+                import signal
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            try:
+                out, err = proc.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                # Something outside the group still holds the pipes; stop waiting for it.
+                proc.kill()
+                for stream in (proc.stdout, proc.stderr):
+                    if stream:
+                        stream.close()
+                out, err = "", ""
+            return ExecResult(-1, out or "", (err or "") + "\n[timed out]", timed_out=True)
 
     # -------------------------------------------------------------- files
     def put_file(self, local: Path, remote: str) -> None:

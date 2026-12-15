@@ -1,0 +1,592 @@
+attack_technique: T1027
+display_name: Obfuscated Files or Information
+tactics:
+  - stealth
+description: |
+  Adversaries encode, compress, encrypt and otherwise disguise their code and data so it gets past file scanners, command-line detections and DLP. Examples are base64 and -EncodedCommand, encoded commands stored in the registry, payloads inside archives, PowerShell string obfuscation, Unicode look-alike characters in command lines, sensitive data hidden inside macros, and hidden system files.
+defenses:
+  - PowerShell script block logging and AMSI, which see code after it is decoded.
+  - Normalising command lines (Unicode, case, quotes) before matching detections.
+  - Inspecting archives and Office macros at mail and web gateways.
+tests:
+  - id: 49d0ce7d-a671-4343-bdea-49d0e069b65f
+    name: Base64 data decoded into a shell script and run
+    description: Writes a base64-encoded command to a file, decodes it into a script, makes it executable and runs
+      it.
+    source:
+      type: art
+      art_guid: f45df6be-2e1e-4136-a384-8f18ab3826fb
+      art_name: Decode base64 Data into Script
+      changes: Everything happens in the test's own folder in /tmp (ART uses /tmp/encoded.dat and /tmp/art.sh, which
+        could belong to someone else); the encoding step that ART puts in a prerequisite is part of the test; success
+        checks the script ran; cleanup removes the folder and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      shell_command:
+        description: Command to encode and run.
+        type: string
+        default: echo Hello from the Atomic Red Team && uname -v
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-T1027-b64
+        rm -rf "$D"; mkdir -p "$D" || exit 1
+        echo "#{shell_command}" | base64 > "$D/encoded.dat" || exit 1
+        cat "$D/encoded.dat" | base64 -d > "$D/art.sh" 2>/dev/null || cat "$D/encoded.dat" | base64 -D > "$D/art.sh" || exit 1
+        chmod +x "$D/art.sh"
+        out=$(sh "$D/art.sh") || exit 1
+        echo "$out"
+        echo "$out" | grep -q "Hello from the Atomic Red Team" || exit 1
+    success_criteria: The decoded script runs and prints its greeting.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1027-b64"
+      verify: '[ ! -e "/tmp/simtest-T1027-b64" ]'
+    analyst_notes:
+      triage: powershell -EncodedCommand and IEX of decoded strings (script block logging 4104 shows the decoded code),
+        base64 decoded into scripts that are then run, registry values holding encoded commands, programs run straight
+        out of archives, string obfuscation in PowerShell (format strings, char arrays, backticks), Unicode look-alike
+        characters in command lines, and files hidden with System and Hidden attributes in unusual folders.
+      false_positives: Management tools use -EncodedCommand; decoded content that downloads, executes or hides things
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027/T1027.yaml
+
+  - id: 1049a3fe-f8f0-440e-8767-27ff3b52bee0
+    name: Base64-encoded command run with powershell -EncodedCommand
+    description: Encodes a PowerShell command as UTF-16LE base64 and runs it with powershell.exe -EncodedCommand.
+    source:
+      type: art
+      art_guid: a50d5a97-2531-499e-a1de-5544c74432c6
+      art_name: Execute base64-encoded PowerShell
+      changes: Success checks the encoded command ran and printed its message.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      powershell_command:
+        description: Command to encode.
+        type: string
+        default: Write-Output "Hey, Atomic!"
+    execute:
+      shell: powershell
+      command: |
+        $OriginalCommand = '#{powershell_command}'
+        $Bytes = [System.Text.Encoding]::Unicode.GetBytes($OriginalCommand)
+        $EncodedCommand = [Convert]::ToBase64String($Bytes)
+        $EncodedCommand
+        $out = powershell.exe -EncodedCommand $EncodedCommand 2>&1 | Out-String
+        Write-Output $out
+        if ($out -notmatch "Hey, Atomic") { exit 1 }
+        exit 0
+    success_criteria: The encoded command runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: powershell -EncodedCommand and IEX of decoded strings (script block logging 4104 shows the decoded code),
+        base64 decoded into scripts that are then run, registry values holding encoded commands, programs run straight
+        out of archives, string obfuscation in PowerShell (format strings, char arrays, backticks), Unicode look-alike
+        characters in command lines, and files hidden with System and Hidden attributes in unusual folders.
+      false_positives: Management tools use -EncodedCommand; decoded content that downloads, executes or hides things
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027/T1027.yaml
+
+  - id: daccea91-202c-46d7-b3ec-e32d5f727397
+    name: Base64-encoded command stored in the registry and run from there
+    description: Stores a base64-encoded PowerShell command in a registry value and runs it with IEX after reading
+      it back, a fileless persistence trick.
+    source:
+      type: art
+      art_guid: 450e7218-7915-4be4-8b9b-464a49eafcec
+      art_name: Execute base64-encoded PowerShell from Windows Registry
+      changes: The registry location is fixed (HKCU\...\CurrentVersion, value Debug) so the runner can save and restore
+        it exactly (ART deletes the value, even if it existed before); success checks the stored command ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      powershell_command:
+        description: Command to encode.
+        type: string
+        default: Write-Output "Hey, Atomic!"
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion
+        value: Debug
+    execute:
+      shell: powershell
+      command: |
+        $OriginalCommand = '#{powershell_command}'
+        $Bytes = [System.Text.Encoding]::Unicode.GetBytes($OriginalCommand)
+        $EncodedCommand = [Convert]::ToBase64String($Bytes)
+        Set-ItemProperty -Force -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion" -Name Debug -Value $EncodedCommand
+        $out = powershell.exe -Command "IEX ([Text.Encoding]::UNICODE.GetString([Convert]::FromBase64String((gp HKCU:\Software\Microsoft\Windows\CurrentVersion Debug).Debug)))" 2>&1 | Out-String
+        Write-Output $out
+        if ($out -notmatch "Hey, Atomic") { exit 1 }
+        exit 0
+    success_criteria: The command read from the registry runs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: powershell -EncodedCommand and IEX of decoded strings (script block logging 4104 shows the decoded code),
+        base64 decoded into scripts that are then run, registry values holding encoded commands, programs run straight
+        out of archives, string obfuscation in PowerShell (format strings, char arrays, backticks), Unicode look-alike
+        characters in command lines, and files hidden with System and Hidden attributes in unusual folders. Registry
+        values holding long base64 strings (Sysmon 13).
+      false_positives: Management tools use -EncodedCommand; decoded content that downloads, executes or hides things
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027/T1027.yaml
+
+  - id: 086fc7ef-9729-4fc3-a9b5-d644767dea2f
+    name: Program run straight out of a downloaded zip
+    description: Unpacks ART's T1027.zip and runs the program inside, which opens Calculator.
+    source:
+      type: art
+      art_guid: f8c8a909-5f29-49ac-9244-413936ce6d1f
+      art_name: Execution from Compressed File
+      changes: The zip comes from the hash-pinned manifest (ART downloads it from master); Calculator windows open
+        before are left alone and only new ones are closed (ART kills every Calculator); ART does not document the
+        program beyond opening Calculator and it imports HTTP functions, so the test is labelled as possibly using
+        the internet; success checks a new Calculator appeared.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: art-t1027-zip
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1027-calc-before.txt"
+        $d = "$env:TEMP\simtest-T1027-zip"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        Expand-Archive -Path "#{tool:art-t1027-zip}" -DestinationPath $d -Force
+        Start-Process "$d\T1027.exe"
+        Start-Sleep -Seconds 5
+        if ($before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
+        exit 0
+    success_criteria: The program from the zip runs and opens Calculator.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-T1027-zip" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1027-zip") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1027-calc-before.txt")) { exit 0 }
+        if ($before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1027-calc-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: powershell -EncodedCommand and IEX of decoded strings (script block logging 4104 shows the decoded code),
+        base64 decoded into scripts that are then run, registry values holding encoded commands, programs run straight
+        out of archives, string obfuscation in PowerShell (format strings, char arrays, backticks), Unicode look-alike
+        characters in command lines, and files hidden with System and Hidden attributes in unusual folders.
+      false_positives: Management tools use -EncodedCommand; decoded content that downloads, executes or hides things
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027/T1027.yaml
+
+  - id: 0fbf47c4-1b1d-43ec-b65d-06c6c585e0d3
+    name: Workbook with card numbers hidden in its macro e-mailed (DLP test)
+    description: E-mails ART's workbook whose VBA macro contains test credit card numbers, to see whether mail DLP
+      looks inside macros.
+    source:
+      type: art
+      art_guid: 129edb75-d7b8-42cd-a8ba-1f3db64ec4ad
+      art_name: DLP Evasion via Sensitive Data in VBA Macro over email
+      changes: The workbook comes from the hash-pinned manifest; the SMTP server and addresses are inputs and the
+        test is skipped unless the server accepts connections on port 25 (ART's default 127.0.0.1 usually has no mail
+        server); success checks the message was handed to the server.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      sender:
+        description: Sender address.
+        type: string
+        default: test@corp.com
+      receiver:
+        description: Recipient address.
+        type: string
+        default: test@corp.com
+      smtp_server:
+        description: Lab SMTP server.
+        type: string
+        default: 127.0.0.1
+    dependencies:
+      - tool: art-t1027-cc-macro
+      - check: if ((Test-NetConnection -ComputerName "#{smtp_server}" -Port 25 -WarningAction SilentlyContinue).TcpTestSucceeded)
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The SMTP server accepts connections on port 25
+    execute:
+      shell: powershell
+      command: |
+        try { Send-MailMessage -From "#{sender}" -To "#{receiver}" -Subject "T1027_Atomic_Test" -Attachments "#{tool:art-t1027-cc-macro}" -SmtpServer "#{smtp_server}" -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+        exit 0
+    success_criteria: The SMTP server accepts the message with the workbook attached.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Mail and DLP gateway logs for attachments whose macros contain card numbers.
+      false_positives: None; the numbers are test values.
+    references:
+      - https://attack.mitre.org/techniques/T1027/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027/T1027.yaml
+
+  - id: dd11bcb4-508b-4779-8262-08801f9c15a4
+    name: Workbook with card numbers hidden in its macro posted over HTTP (DLP test)
+    description: Uploads ART's workbook whose VBA macro contains test credit card numbers in an HTTP POST, to see
+      whether web DLP looks inside macros.
+    source:
+      type: art
+      art_guid: e2d85e66-cb66-4ed7-93b1-833fc56c9319
+      art_name: DLP Evasion via Sensitive Data in VBA Macro over HTTP
+      changes: Sends the file itself with -InFile (ART passes the file's path as the body, so only the path text is
+        sent); the server is an input and the test is skipped unless it accepts connections; success checks the server
+        answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      upload_url:
+        description: Lab web server address to upload to.
+        type: string
+        default: http://127.0.0.1/
+    dependencies:
+      - tool: art-t1027-cc-macro
+      - check: |-
+          $u = [uri]"#{upload_url}"
+          if ((Test-NetConnection -ComputerName $u.Host -Port $u.Port -WarningAction SilentlyContinue).TcpTestSucceeded) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The web server accepts connections
+    execute:
+      shell: powershell
+      command: |
+        try { Invoke-WebRequest -Uri "#{upload_url}" -Method POST -InFile "#{tool:art-t1027-cc-macro}" -ContentType "application/octet-stream" -UseBasicParsing | Out-Null }
+        catch { if (-not $_.Exception.Response) { Write-Error $_; exit 1 } }
+        exit 0
+    success_criteria: The server receives the upload.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Web proxy and DLP logs for uploads whose macros contain card numbers.
+      false_positives: None; the numbers are test values.
+    references:
+      - https://attack.mitre.org/techniques/T1027/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027/T1027.yaml
+
+  - id: cd9ccca7-87bc-4765-9cd4-55296892ca39
+    name: Obfuscated PowerShell (format strings and octal char codes) run
+    description: Runs a heavily obfuscated PowerShell line (format-string type names, octal character codes, backticks)
+      that decodes and prints 'Hello, from PowerShell!'.
+    source:
+      type: art
+      art_guid: 8b3f4ed6-077b-4bdd-891c-2d237f19410f
+      art_name: Obfuscated Command in PowerShell
+      changes: Success checks the hidden command ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $out = & {
+        $cmDwhy =[TyPe]("{0}{1}" -f 'S','TrING')  ;   $pz2Sb0  =[TYpE]("{1}{0}{2}"-f'nv','cO','ert')  ;  &("{0}{2}{3}{1}{4}" -f'In','SiO','vOKe-EXp','ReS','n') (  (&("{1}{2}{0}"-f'blE','gET-','vaRIA')  ('CMdw'+'h'+'y'))."v`ALUe"::("{1}{0}" -f'iN','jO').Invoke('',( (127, 162,151, 164,145 ,55 , 110 ,157 ,163 , 164 ,40,47, 110 , 145 ,154, 154 ,157 , 54 ,40, 146, 162 , 157,155 ,40, 120, 157 ,167,145 , 162 ,123,150 ,145 , 154 , 154 , 41,47)| .('%') { ( [CHAR] (  $Pz2sB0::"t`OinT`16"(( [sTring]${_}) ,8)))})) )
+        } 6>&1 | Out-String
+        Write-Output $out
+        if ($out -notmatch "Hello") { exit 1 }
+        exit 0
+    success_criteria: The obfuscated line decodes and runs Write-Host 'Hello, from PowerShell!'.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: powershell -EncodedCommand and IEX of decoded strings (script block logging 4104 shows the decoded code),
+        base64 decoded into scripts that are then run, registry values holding encoded commands, programs run straight
+        out of archives, string obfuscation in PowerShell (format strings, char arrays, backticks), Unicode look-alike
+        characters in command lines, and files hidden with System and Hidden attributes in unusual folders.
+      false_positives: Management tools use -EncodedCommand; decoded content that downloads, executes or hides things
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027/T1027.yaml
+
+  - id: 54b10a94-3572-40f5-af41-ccb25aa9d779
+    name: certutil download typed with Unicode look-alike characters (guided)
+    description: Runs certutil -urlcache -split -f with Unicode dashes, accents and direction marks mixed into the
+      switches, which certutil still accepts but string-matching detections miss.
+    source:
+      type: art
+      art_guid: e68b945c-52d0-4dd9-a5e8-d173d70c448f
+      art_name: Obfuscated Command Line using special Unicode characters
+      changes: Kept as a guided test because the command must be pasted into an interactive prompt exactly as written;
+        the download is ART's LICENSE.txt pinned to commit a0e3f9b (ART uses master).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    execute:
+      shell: manual
+      command: |-
+        1. Open a command prompt in an empty folder.
+        2. Paste this exactly, then press Enter:
+           certutil —ૹu૰rlࢰca࣢c෯he  –‮spli؅t‮‭ −"൏ᶠ൸" https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/LICENSE.txt Atomic-license.txt
+        3. Check Atomic-license.txt was saved.
+        Press Enter if the file was downloaded, b if it was blocked, or s to skip.
+    success_criteria: certutil downloads the file despite the altered switches.
+    cleanup:
+      shell: manual
+      command: Delete Atomic-license.txt and certutil's cache entry (certutil -urlcache * delete).
+      verify: Atomic-license.txt no longer exists.
+    analyst_notes:
+      triage: powershell -EncodedCommand and IEX of decoded strings (script block logging 4104 shows the decoded code),
+        base64 decoded into scripts that are then run, registry values holding encoded commands, programs run straight
+        out of archives, string obfuscation in PowerShell (format strings, char arrays, backticks), Unicode look-alike
+        characters in command lines, and files hidden with System and Hidden attributes in unusual folders. certutil
+        with non-ASCII characters in its arguments (normalise command lines before matching).
+      false_positives: Management tools use -EncodedCommand; decoded content that downloads, executes or hides things
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027/T1027.yaml
+
+  - id: 60eacbd9-1f19-4a3c-a57a-9c57de5766ad
+    name: Hidden system file created in C:\Windows\registration (Snake crmlog)
+    description: Creates the .crmlog file in C:\Windows\registration with Hidden, System and Archive attributes, where
+      the Snake implant keeps its encrypted data.
+    source:
+      type: art
+      art_guid: 7e47ee60-9dd1-4269-9c4f-97953b183268
+      art_name: Snake Malware Encrypted crmlog file
+      changes: Skipped if the file already exists, so cleanup never deletes a real one; success checks the file has
+        the Hidden and System attributes; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:windir\registration\04e53197-72be-4dd8-88b1-533fe6eed577.04e53197-72be-4dd8-88b1-533fe6eed577.crmlog")
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The crmlog file does not already exist
+    execute:
+      shell: powershell
+      command: |
+        $file = New-Item "$env:windir\registration\04e53197-72be-4dd8-88b1-533fe6eed577.04e53197-72be-4dd8-88b1-533fe6eed577.crmlog" -ErrorAction Stop
+        $file.Attributes = "Hidden", "System", "Archive"
+        Write-Output "File created: $($file.FullName)"
+        $a = (Get-Item "$env:windir\registration\04e53197-72be-4dd8-88b1-533fe6eed577.04e53197-72be-4dd8-88b1-533fe6eed577.crmlog" -Force).Attributes
+        if (-not ($a -band [IO.FileAttributes]::Hidden -and $a -band [IO.FileAttributes]::System)) { exit 1 }
+        exit 0
+    success_criteria: The crmlog file exists with Hidden and System attributes.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:windir\registration\04e53197-72be-4dd8-88b1-533fe6eed577.04e53197-72be-4dd8-88b1-533fe6eed577.crmlog" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:windir\registration\04e53197-72be-4dd8-88b1-533fe6eed577.04e53197-72be-4dd8-88b1-533fe6eed577.crmlog")
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: powershell -EncodedCommand and IEX of decoded strings (script block logging 4104 shows the decoded code),
+        base64 decoded into scripts that are then run, registry values holding encoded commands, programs run straight
+        out of archives, string obfuscation in PowerShell (format strings, char arrays, backticks), Unicode look-alike
+        characters in command lines, and files hidden with System and Hidden attributes in unusual folders. New files
+        in C:\Windows\registration other than the COM+ catalog's own.
+      false_positives: Management tools use -EncodedCommand; decoded content that downloads, executes or hides things
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027/T1027.yaml
+
+  - id: a4d607e9-35ff-45b0-97fb-9c00b4ba7f19
+    name: JScript run straight out of a downloaded zip
+    description: Unpacks ART's t1027js.zip and runs the JScript inside, which opens Calculator through WScript.Shell.
+    source:
+      type: art
+      art_guid: fad04df1-5229-4185-b016-fb6010cd87ac
+      art_name: Execution from Compressed JScript File
+      changes: The zip comes from the hash-pinned manifest (ART downloads it from master); only Calculator windows
+        the test opened are closed; success checks a new Calculator appeared.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1027-jszip
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1027-calc-before.txt"
+        $d = "$env:TEMP\simtest-T1027-jszip"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        Expand-Archive -Path "#{tool:art-t1027-jszip}" -DestinationPath $d -Force
+        cmd.exe /c "`"$d\t1027js.js`""
+        Start-Sleep -Seconds 5
+        if ($before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
+        exit 0
+    success_criteria: The JScript from the zip runs and opens Calculator.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1027-jszip" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1027-jszip") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1027-calc-before.txt")) { exit 0 }
+        if ($before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1027-calc-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: powershell -EncodedCommand and IEX of decoded strings (script block logging 4104 shows the decoded code),
+        base64 decoded into scripts that are then run, registry values holding encoded commands, programs run straight
+        out of archives, string obfuscation in PowerShell (format strings, char arrays, backticks), Unicode look-alike
+        characters in command lines, and files hidden with System and Hidden attributes in unusual folders. wscript.exe
+        running a .js from a freshly extracted folder.
+      false_positives: Management tools use -EncodedCommand; decoded content that downloads, executes or hides things
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027/T1027.yaml
+
+  - id: 1426887b-578f-4f38-bedf-42c52a29e5d9
+    name: PowerShell command rebuilt from a character array and run
+    description: Builds 'powershell' and 'Start-Process calc.exe' from arrays of character codes and runs them, hiding
+      both from simple string matching.
+    source:
+      type: art
+      art_guid: 6683baf0-6e77-4f58-b114-814184ea8150
+      art_name: Obfuscated PowerShell Command via Character Array
+      changes: Only Calculator windows the test opened are closed (ART kills every Calculator); success checks a new
+        Calculator appeared.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1027-calc-before.txt"
+        $ps = [char[]](112,111,119,101,114,115,104,101,108,108)
+        $cmd = [char[]](83,116,97,114,116,45,80,114,111,99,101,115,115,32,99,97,108,99,46,101,120,101)
+        & (-join $ps) "-Command" (-join $cmd)
+        Start-Sleep -Seconds 5
+        if ($before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
+        exit 0
+    success_criteria: The rebuilt command starts Calculator.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1027-calc-before.txt")) { exit 0 }
+        if ($before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1027-calc-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: powershell -EncodedCommand and IEX of decoded strings (script block logging 4104 shows the decoded code),
+        base64 decoded into scripts that are then run, registry values holding encoded commands, programs run straight
+        out of archives, string obfuscation in PowerShell (format strings, char arrays, backticks), Unicode look-alike
+        characters in command lines, and files hidden with System and Hidden attributes in unusual folders.
+      false_positives: Management tools use -EncodedCommand; decoded content that downloads, executes or hides things
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027/T1027.yaml

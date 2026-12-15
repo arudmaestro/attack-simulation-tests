@@ -1,0 +1,563 @@
+attack_technique: T1518.001
+display_name: 'Software Discovery: Security Software Discovery'
+tactics:
+  - discovery
+description: |
+  Adversaries check which security products, firewalls and monitoring tools are present so they can pick evasions, disable them or move elsewhere. They query Windows Security Center, Defender and the firewall, look for EDR and Sysmon processes and drivers, probe Defender exclusions, and search the process list for agents on Linux and macOS.
+defenses:
+  - Tamper protection for security agents, so discovering them does not lead to disabling them.
+  - Restricting who can read Defender exclusions (Windows hides them from non-administrators when configured to).
+tests:
+  - id: 2bcc012f-3a2a-4fe3-8dd3-2e86ccdcdfa1
+    name: Firewall, Defender, Sysmon and AV processes checked with built-in commands
+    description: Runs a burst of built-in commands that reveal the firewall configuration, Defender's service, Sysmon
+      and running antivirus processes.
+    source:
+      type: art
+      art_guid: f92a380f-ced9-491f-b338-95a991418ce2
+      art_name: Security Software Discovery
+      changes: The obsolete netsh firewall commands are kept for their telemetry but their errors are ignored; success
+        checks netsh and tasklist answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        netsh.exe advfirewall show allprofiles || exit /b 1
+        netsh.exe advfirewall firewall dump
+        netsh.exe advfirewall show currentprofile
+        netsh.exe advfirewall firewall show rule name=all > nul
+        netsh.exe firewall show state
+        netsh.exe firewall show config
+        sc query windefend
+        powershell.exe /c "Get-Process | Where-Object { $_.ProcessName -eq 'Sysmon' }"
+        powershell.exe /c "Get-Service | where-object {$_.DisplayName -like '*sysm*'}"
+        powershell.exe /c "Get-CimInstance Win32_Service -Filter 'Description = ''System Monitor service'''"
+        tasklist.exe || exit /b 1
+        tasklist.exe | findstr /i virus
+        tasklist.exe | findstr /i cb
+        tasklist.exe | findstr /i defender
+        tasklist.exe | findstr /i cylance
+        tasklist.exe | findstr /i mc
+        tasklist.exe | findstr /i "virus cb defender cylance mc"
+        exit /b 0
+    success_criteria: netsh and tasklist report the firewall and running processes.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Security product discovery: netsh advfirewall, sc query windefend, fltmc, tasklist or Get-Process filtered
+        for AV and EDR names, WMI queries of root\SecurityCenter2 AntiVirusProduct and root\Microsoft\Windows\Defender
+        MSFT_MpPreference, Get-MpComputerStatus, MpCmdRun scans of folder paths, and ps or pgrep for security agents
+        on Linux and macOS.'
+      false_positives: Administrators, monitoring and inventory tools check security products; malware does the same
+        thing early, so check the parent process.
+    references:
+      - https://attack.mitre.org/techniques/T1518/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518.001/T1518.001.yaml
+
+  - id: 0a3e517d-5354-43fb-bb2a-83a7f700f485
+    name: AV and EDR processes found with Get-Process
+    description: Filters running processes by description and name for antivirus, EDR and Sysmon with Get-Process.
+    source:
+      type: art
+      art_guid: 7f566051-f033-49fb-89de-b6bacab730f0
+      art_name: Security Software Discovery - powershell
+      changes: Success checks Get-Process answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $p = Get-Process
+        if (-not $p) { exit 1 }
+        $p | ?{$_.Description -like "*virus*"}
+        $p | ?{$_.Description -like "*carbonblack*"}
+        $p | ?{$_.Description -like "*defender*"}
+        $p | ?{$_.Description -like "*cylance*"}
+        $p | ?{$_.Description -like "*mc*"}
+        $p | ?{$_.ProcessName -like "*mc*"}
+        $p | Where-Object { $_.ProcessName -eq "Sysmon" }
+        exit 0
+    success_criteria: Get-Process returns the process list and any matches.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Security product discovery: netsh advfirewall, sc query windefend, fltmc, tasklist or Get-Process filtered
+        for AV and EDR names, WMI queries of root\SecurityCenter2 AntiVirusProduct and root\Microsoft\Windows\Defender
+        MSFT_MpPreference, Get-MpComputerStatus, MpCmdRun scans of folder paths, and ps or pgrep for security agents
+        on Linux and macOS.'
+      false_positives: Administrators, monitoring and inventory tools check security products; malware does the same
+        thing early, so check the parent process.
+    references:
+      - https://attack.mitre.org/techniques/T1518/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518.001/T1518.001.yaml
+
+  - id: ddd69a31-66f4-486f-a05d-f25d382d13c7
+    name: Security agents found with ps (macOS)
+    description: Searches the process list for macOS security and monitoring agents (Little Snitch, CrowdStrike, Santa,
+      osquery, LuLu and others).
+    source:
+      type: art
+      art_guid: ba62ce11-e820-485f-9c17-6f3c857cd840
+      art_name: Security Software Discovery - ps (macOS)
+      changes: Success checks ps answered; finding no agent is a valid result.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        ps aux > /tmp/simtest-T1518.001-ps.txt || exit 1
+        egrep 'Little\ Snitch|CbOsxSensorService|falcond|nessusd|santad|CbDefense|td-agent|packetbeat|filebeat|auditbeat|osqueryd|BlockBlock|LuLu' /tmp/simtest-T1518.001-ps.txt
+        exit 0
+    success_criteria: ps lists processes and any security agents are shown.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1518.001-ps.txt"
+      verify: '[ ! -e "/tmp/simtest-T1518.001-ps.txt" ]'
+    analyst_notes:
+      triage: 'Security product discovery: netsh advfirewall, sc query windefend, fltmc, tasklist or Get-Process filtered
+        for AV and EDR names, WMI queries of root\SecurityCenter2 AntiVirusProduct and root\Microsoft\Windows\Defender
+        MSFT_MpPreference, Get-MpComputerStatus, MpCmdRun scans of folder paths, and ps or pgrep for security agents
+        on Linux and macOS.'
+      false_positives: Administrators, monitoring and inventory tools check security products; malware does the same
+        thing early, so check the parent process.
+    references:
+      - https://attack.mitre.org/techniques/T1518/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518.001/T1518.001.yaml
+
+  - id: bd50560b-880a-4532-aeab-8c94ba5dc3b1
+    name: Security agents found with ps (Linux)
+    description: Searches the process list for Linux security and monitoring agents (CrowdStrike, Carbon Black, osquery,
+      Beats and others).
+    source:
+      type: art
+      art_guid: 23b91cd2-c99c-4002-9e41-317c63e024a2
+      art_name: Security Software Discovery - ps (Linux)
+      changes: Success checks ps answered; finding no agent is a valid result.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        ps aux > /tmp/simtest-T1518.001-ps.txt || exit 1
+        egrep 'falcond|nessusd|cbagentd|td-agent|packetbeat|filebeat|auditbeat|osqueryd' /tmp/simtest-T1518.001-ps.txt
+        exit 0
+    success_criteria: ps lists processes and any security agents are shown.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1518.001-ps.txt"
+      verify: '[ ! -e "/tmp/simtest-T1518.001-ps.txt" ]'
+    analyst_notes:
+      triage: 'Security product discovery: netsh advfirewall, sc query windefend, fltmc, tasklist or Get-Process filtered
+        for AV and EDR names, WMI queries of root\SecurityCenter2 AntiVirusProduct and root\Microsoft\Windows\Defender
+        MSFT_MpPreference, Get-MpComputerStatus, MpCmdRun scans of folder paths, and ps or pgrep for security agents
+        on Linux and macOS.'
+      false_positives: Administrators, monitoring and inventory tools check security products; malware does the same
+        thing early, so check the parent process.
+    references:
+      - https://attack.mitre.org/techniques/T1518/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518.001/T1518.001.yaml
+
+  - id: dba5ca26-d81f-4cd7-b134-34e2f3ff000b
+    name: Security and backup agents found with pgrep
+    description: Looks for monitoring, backup and security agents (Bareos, Icinga, Carbon Black, Wazuh, osquery, Beats)
+      with pgrep -l.
+    source:
+      type: art
+      art_guid: fa96c21c-5fd6-4428-aa28-51a2fbecdbdc
+      art_name: Security Software Discovery - pgrep (FreeBSD)
+      changes: Runs on Linux, where pgrep is standard (ART lists it for FreeBSD); success checks pgrep ran (exit 1
+        just means none were found).
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        pgrep -l 'bareos-fd|icinga2|cbagentd|wazuh-agent|packetbeat|filebeat|osqueryd'
+        [ $? -le 1 ] || exit 1
+    success_criteria: pgrep runs and lists any matching agents.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Security product discovery: netsh advfirewall, sc query windefend, fltmc, tasklist or Get-Process filtered
+        for AV and EDR names, WMI queries of root\SecurityCenter2 AntiVirusProduct and root\Microsoft\Windows\Defender
+        MSFT_MpPreference, Get-MpComputerStatus, MpCmdRun scans of folder paths, and ps or pgrep for security agents
+        on Linux and macOS.'
+      false_positives: Administrators, monitoring and inventory tools check security products; malware does the same
+        thing early, so check the parent process.
+    references:
+      - https://attack.mitre.org/techniques/T1518/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518.001/T1518.001.yaml
+
+  - id: 09d5a025-051c-4e5f-a8b2-9a36c0373522
+    name: Sysmon's driver found by its altitude with fltmc
+    description: Lists file system minifilter drivers with fltmc and looks for altitude 385201, which belongs to Sysmon's
+      driver even when it is renamed.
+    source:
+      type: art
+      art_guid: fe613cf3-8009-4446-9a0f-bc78a15b66c9
+      art_name: Security Software Discovery - Sysmon Service
+      changes: Success checks fltmc answered; finding no Sysmon is a valid result.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        fltmc.exe > "%TEMP%\simtest-fltmc.txt" || exit /b 1
+        findstr.exe 385201 "%TEMP%\simtest-fltmc.txt"
+        exit /b 0
+    success_criteria: fltmc lists the minifilters and any Sysmon driver is shown.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-fltmc.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-fltmc.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'Security product discovery: netsh advfirewall, sc query windefend, fltmc, tasklist or Get-Process filtered
+        for AV and EDR names, WMI queries of root\SecurityCenter2 AntiVirusProduct and root\Microsoft\Windows\Defender
+        MSFT_MpPreference, Get-MpComputerStatus, MpCmdRun scans of folder paths, and ps or pgrep for security agents
+        on Linux and macOS. fltmc.exe run by anything other than administrators.'
+      false_positives: Administrators, monitoring and inventory tools check security products; malware does the same
+        thing early, so check the parent process.
+    references:
+      - https://attack.mitre.org/techniques/T1518/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518.001/T1518.001.yaml
+
+  - id: 5ae88a11-5e4a-4f44-8c72-1b5fc9df168b
+    name: Antivirus products listed through WMI (wmic SecurityCenter2)
+    description: Asks Windows Security Center which antivirus products are registered with wmic.
+    source:
+      type: art
+      art_guid: 1553252f-14ea-4d3b-8a08-d7a4211aa945
+      art_name: Security Software Discovery - AV Discovery via WMI
+      changes: Skipped where Security Center is not available (Windows Server) or wmic.exe is missing; success checks
+        wmic answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present
+      - check: if (Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue)
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Windows Security Center (root\SecurityCenter2) is available (client Windows only)
+    execute:
+      shell: cmd
+      command: |
+        wmic.exe /Namespace:\\root\SecurityCenter2 Path AntiVirusProduct Get displayName /Format:List || exit /b 1
+    success_criteria: wmic lists the registered antivirus products.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Security product discovery: netsh advfirewall, sc query windefend, fltmc, tasklist or Get-Process filtered
+        for AV and EDR names, WMI queries of root\SecurityCenter2 AntiVirusProduct and root\Microsoft\Windows\Defender
+        MSFT_MpPreference, Get-MpComputerStatus, MpCmdRun scans of folder paths, and ps or pgrep for security agents
+        on Linux and macOS.'
+      false_positives: Administrators, monitoring and inventory tools check security products; malware does the same
+        thing early, so check the parent process.
+    references:
+      - https://attack.mitre.org/techniques/T1518/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518.001/T1518.001.yaml
+
+  - id: c8c6c011-ea07-4e58-b31b-4b7a856e124c
+    name: Antivirus products listed through WMI (PowerShell)
+    description: Asks Windows Security Center which antivirus products are registered, with both Get-CimInstance and
+      Get-WmiObject.
+    source:
+      type: art
+      art_guid: 015cd268-996e-4c32-8347-94c80c6286ee
+      art_name: Security Software Discovery - AV Discovery via Get-CimInstance and Get-WmiObject cmdlets
+      changes: Skipped where Security Center is not available (Windows Server); does not need admin rights (ART asks
+        for them); success checks a product came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue)
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Windows Security Center (root\SecurityCenter2) is available (client Windows only)
+    execute:
+      shell: cmd
+      command: |
+        powershell Get-CimInstance -Namespace root/securityCenter2 -classname antivirusproduct || exit /b 1
+        powershell Get-WmiObject -Namespace root\securitycenter2 -Class antivirusproduct
+        exit /b 0
+    success_criteria: The cmdlets list the registered antivirus products.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Security product discovery: netsh advfirewall, sc query windefend, fltmc, tasklist or Get-Process filtered
+        for AV and EDR names, WMI queries of root\SecurityCenter2 AntiVirusProduct and root\Microsoft\Windows\Defender
+        MSFT_MpPreference, Get-MpComputerStatus, MpCmdRun scans of folder paths, and ps or pgrep for security agents
+        on Linux and macOS.'
+      false_positives: Administrators, monitoring and inventory tools check security products; malware does the same
+        thing early, so check the parent process.
+    references:
+      - https://attack.mitre.org/techniques/T1518/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518.001/T1518.001.yaml
+
+  - id: f3ae1510-cd7e-4c1d-9598-de4c66e78a38
+    name: Defender status and threat history read with Get-MpComputerStatus
+    description: Reads Defender's service state, protection status and detected threats.
+    source:
+      type: art
+      art_guid: d3415a0e-66ef-429b-acf4-a768876954f6
+      art_name: Security Software Discovery - Windows Defender Enumeration
+      changes: Skipped where Defender is not installed; success checks Get-MpComputerStatus answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-Service WinDefend -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Microsoft Defender Antivirus is installed
+    execute:
+      shell: powershell
+      command: |
+        Get-Service WinDefend
+        $s = Get-MpComputerStatus -ErrorAction Stop
+        $s | Format-List AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, IsTamperProtected
+        Get-MpThreat
+        if (-not $s) { exit 1 }
+        exit 0
+    success_criteria: Defender's status is returned.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Security product discovery: netsh advfirewall, sc query windefend, fltmc, tasklist or Get-Process filtered
+        for AV and EDR names, WMI queries of root\SecurityCenter2 AntiVirusProduct and root\Microsoft\Windows\Defender
+        MSFT_MpPreference, Get-MpComputerStatus, MpCmdRun scans of folder paths, and ps or pgrep for security agents
+        on Linux and macOS.'
+      false_positives: Administrators, monitoring and inventory tools check security products; malware does the same
+        thing early, so check the parent process.
+    references:
+      - https://attack.mitre.org/techniques/T1518/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518.001/T1518.001.yaml
+
+  - id: 73bdf385-4080-4f16-9381-8908d575eee7
+    name: Firewall profiles, settings and rules listed with PowerShell
+    description: Lists the Windows Firewall profiles, global settings and every rule.
+    source:
+      type: art
+      art_guid: 9dca5a1d-f78c-4a8d-accb-d6de67cfed6b
+      art_name: Security Software Discovery - Windows Firewall Enumeration
+      changes: Does not need admin rights (ART asks for them); success checks the profiles came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $p = Get-NetFirewallProfile -ErrorAction Stop
+        $p | Format-Table Name, Enabled
+        Get-NetFirewallSetting
+        Get-NetFirewallRule | Select-Object -First 50 DisplayName, Enabled, Description
+        if (-not $p) { exit 1 }
+        exit 0
+    success_criteria: The firewall profiles and rules are listed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Security product discovery: netsh advfirewall, sc query windefend, fltmc, tasklist or Get-Process filtered
+        for AV and EDR names, WMI queries of root\SecurityCenter2 AntiVirusProduct and root\Microsoft\Windows\Defender
+        MSFT_MpPreference, Get-MpComputerStatus, MpCmdRun scans of folder paths, and ps or pgrep for security agents
+        on Linux and macOS.'
+      false_positives: Administrators, monitoring and inventory tools check security products; malware does the same
+        thing early, so check the parent process.
+    references:
+      - https://attack.mitre.org/techniques/T1518/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518.001/T1518.001.yaml
+
+  - id: e1d5553f-3758-4826-a681-70c7a274c4ce
+    name: Defender exclusions read through WMI (wmic MSFT_MpPreference)
+    description: Reads Defender's real-time monitoring flag and exclusion lists through WMI, to find folders where
+      malware will not be scanned.
+    source:
+      type: art
+      art_guid: e31564c8-4c60-40cd-a8f4-9261307e8336
+      art_name: Get Windows Defender exclusion settings using WMIC
+      changes: Skipped where Defender or wmic.exe is missing; success checks the settings came back.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present
+      - check: if (Get-Service WinDefend -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Microsoft Defender Antivirus is installed
+    execute:
+      shell: cmd
+      command: |
+        wmic /Node:localhost /Namespace:\\root\Microsoft\Windows\Defender Path MSFT_MpPreference Get /format:list | findstr /i /C:"DisableRealtimeMonitoring" /C:"ExclusionPath" /C:"ExclusionExtension" /C:"ExclusionProcess" || exit /b 1
+    success_criteria: wmic returns the real-time monitoring flag and the exclusion lists.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Security product discovery: netsh advfirewall, sc query windefend, fltmc, tasklist or Get-Process filtered
+        for AV and EDR names, WMI queries of root\SecurityCenter2 AntiVirusProduct and root\Microsoft\Windows\Defender
+        MSFT_MpPreference, Get-MpComputerStatus, MpCmdRun scans of folder paths, and ps or pgrep for security agents
+        on Linux and macOS.'
+      false_positives: Administrators, monitoring and inventory tools check security products; malware does the same
+        thing early, so check the parent process.
+    references:
+      - https://attack.mitre.org/techniques/T1518/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518.001/T1518.001.yaml
+
+  - id: 95cbb7a6-fa44-4417-8c7a-b6e1817c20ee
+    name: Defender exclusions probed with MpCmdRun custom scans
+    description: Asks MpCmdRun.exe to scan a non-existent file name inside candidate folders; Defender's answer reveals
+      whether the folder is excluded, without admin rights.
+    source:
+      type: art
+      art_guid: 8eb337ee-fa17-4da7-890a-0204ea470718
+      art_name: Enumerate Windows Defender exclusion paths via MpCmdRun.exe
+      changes: The candidate folders are an input; success checks MpCmdRun answered for each.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      exclusion_paths:
+        description: Comma-separated folders to probe.
+        type: string
+        default: C:\Temp\ARTExclusionTest
+      mpcmdrun_path:
+        description: Path to MpCmdRun.exe.
+        type: string
+        default: C:\Program Files\Windows Defender\MpCmdRun.exe
+    dependencies:
+      - check: if (Test-Path "#{mpcmdrun_path}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: MpCmdRun.exe is present
+    execute:
+      shell: powershell
+      command: |
+        $n = 0
+        "#{exclusion_paths}".Split(",") | ForEach-Object {
+          $path = $_.Trim()
+          if ($path) {
+            $out = & "#{mpcmdrun_path}" -Scan -ScanType 3 -File "$path\|*" 2>&1 | Out-String
+            Write-Output "$path : $out"
+            if ($out -match "(?i)scan|skipped|excluded") { $n++ }
+          }
+        }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: MpCmdRun answers for each folder, showing whether it is excluded.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Security product discovery: netsh advfirewall, sc query windefend, fltmc, tasklist or Get-Process filtered
+        for AV and EDR names, WMI queries of root\SecurityCenter2 AntiVirusProduct and root\Microsoft\Windows\Defender
+        MSFT_MpPreference, Get-MpComputerStatus, MpCmdRun scans of folder paths, and ps or pgrep for security agents
+        on Linux and macOS. MpCmdRun.exe -Scan -ScanType 3 with a ''|*'' file name.'
+      false_positives: Administrators, monitoring and inventory tools check security products; malware does the same
+        thing early, so check the parent process.
+    references:
+      - https://attack.mitre.org/techniques/T1518/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518.001/T1518.001.yaml

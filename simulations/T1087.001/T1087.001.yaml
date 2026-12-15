@@ -1,0 +1,506 @@
+attack_technique: T1087.001
+display_name: 'Account Discovery: Local Account'
+tactics:
+  - discovery
+description: |
+  Adversaries list the local accounts and groups on a system to find administrators, service accounts and people to target, and to check for accounts they can use. They read /etc/passwd and sudoers, run id, groups and lastlog, use dscl on macOS, and net user, net localgroup, Get-LocalUser, cmdkey and query user on Windows.
+defenses:
+  - Alerting on bursts of account enumeration from service accounts and web server processes.
+  - Keeping sudoers readable only by root and auditing reads of it.
+tests:
+  - id: 1fadd1b6-fce9-4a0d-ba17-af9aedd36836
+    name: Local accounts listed from /etc/passwd
+    description: Copies /etc/passwd to a file and prints it, listing every local account.
+    source:
+      type: art
+      art_guid: f8aab3dd-5990-4bf8-b8ab-2226c951696f
+      art_name: Enumerate all accounts (Local)
+      changes: The copy is written readable only by its owner and removed in cleanup, which is verified (art leaves
+        world-readable copies in /tmp); success checks the copy holds root's entry.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        cat /etc/passwd > /tmp/simtest-T1087.001.txt || exit 1
+        cat /tmp/simtest-T1087.001.txt
+        grep -q "^root:" /tmp/simtest-T1087.001.txt || exit 1
+    success_criteria: The copy of /etc/passwd lists root.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1087.001.txt"
+      verify: '[ ! -e "/tmp/simtest-T1087.001.txt" ]'
+    analyst_notes:
+      triage: Account enumeration commands (cat /etc/passwd, getent, id, groups, lastlog, dscl, net user, net localgroup,
+        Get-LocalUser, cmdkey /list, query user) in process telemetry, especially several in a row from one shell;
+        reads of /etc/sudoers.
+      false_positives: Administrators and inventory tools list accounts regularly; bursts of these commands from a
+        web server or service account are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.001/T1087.001.yaml
+
+  - id: 8d51e90e-adbc-4175-b919-dd539a99b204
+    name: sudoers file read
+    description: Copies /etc/sudoers to a file and prints it, showing who can run what as root.
+    source:
+      type: art
+      art_guid: fed9be70-0186-4bde-9f8a-20945f9370c2
+      art_name: View sudoers access
+      changes: The copy is written readable only by its owner and removed in cleanup, which is verified (art leaves
+        world-readable copies in /tmp); /usr/local/etc/sudoers is read where it exists; success checks something was
+        read.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        : > /tmp/simtest-T1087.001.txt
+        [ -f /etc/sudoers ] && cat /etc/sudoers >> /tmp/simtest-T1087.001.txt
+        [ -f /usr/local/etc/sudoers ] && cat /usr/local/etc/sudoers >> /tmp/simtest-T1087.001.txt
+        cat /tmp/simtest-T1087.001.txt
+        [ -s /tmp/simtest-T1087.001.txt ] || exit 1
+    success_criteria: The sudoers rules are printed.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1087.001.txt"
+      verify: '[ ! -e "/tmp/simtest-T1087.001.txt" ]'
+    analyst_notes:
+      triage: Account enumeration commands (cat /etc/passwd, getent, id, groups, lastlog, dscl, net user, net localgroup,
+        Get-LocalUser, cmdkey /list, query user) in process telemetry, especially several in a row from one shell;
+        reads of /etc/sudoers. Reads of /etc/sudoers by anything other than sudo and visudo.
+      false_positives: Administrators and inventory tools list accounts regularly; bursts of these commands from a
+        web server or service account are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.001/T1087.001.yaml
+
+  - id: cdeeb10c-38b5-4f4f-a005-908c22b45ec4
+    name: Accounts with UID 0 listed
+    description: Lists every account whose user ID is 0, which looks for root-equivalent backdoor accounts.
+    source:
+      type: art
+      art_guid: c955a599-3653-4fe5-b631-f11c00eb0397
+      art_name: View accounts with UID 0
+      changes: The copy is written readable only by its owner and removed in cleanup, which is verified (art leaves
+        world-readable copies in /tmp); an awk match on the UID field is added because ART's patterns miss accounts
+        whose password field is not x or *; success checks root was found.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        grep 'x:0:' /etc/passwd > /tmp/simtest-T1087.001.txt
+        grep '\*:0:' /etc/passwd >> /tmp/simtest-T1087.001.txt
+        awk -F: '$3 == 0' /etc/passwd >> /tmp/simtest-T1087.001.txt
+        cat /tmp/simtest-T1087.001.txt
+        grep -q '^root:' /tmp/simtest-T1087.001.txt || exit 1
+    success_criteria: The UID 0 accounts (at least root) are listed.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1087.001.txt"
+      verify: '[ ! -e "/tmp/simtest-T1087.001.txt" ]'
+    analyst_notes:
+      triage: Account enumeration commands (cat /etc/passwd, getent, id, groups, lastlog, dscl, net user, net localgroup,
+        Get-LocalUser, cmdkey /list, query user) in process telemetry, especially several in a row from one shell;
+        reads of /etc/sudoers.
+      false_positives: Administrators and inventory tools list accounts regularly; bursts of these commands from a
+        web server or service account are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.001/T1087.001.yaml
+
+  - id: 4c2ce79f-25fe-4698-aa75-99998fcee308
+    name: Open files of the current user listed with lsof
+    description: Lists every file the current user has open with lsof -u.
+    source:
+      type: art
+      art_guid: 7e46c7a5-0142-45be-a858-1a3ecb4fd3cb
+      art_name: List opened files by user
+      changes: lsof must already be installed (ART installs it); success checks lsof answered.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v lsof >/dev/null 2>&1
+        shell: sh
+        description: lsof is installed
+    execute:
+      shell: sh
+      command: |
+        u=$(id -u -n) || exit 1
+        lsof -u "$u" | head -50
+        [ "$(lsof -u "$u" | wc -l)" -gt 1 ] || exit 1
+    success_criteria: lsof lists files the user has open.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Account enumeration commands (cat /etc/passwd, getent, id, groups, lastlog, dscl, net user, net localgroup,
+        Get-LocalUser, cmdkey /list, query user) in process telemetry, especially several in a row from one shell;
+        reads of /etc/sudoers.
+      false_positives: Administrators and inventory tools list accounts regularly; bursts of these commands from a
+        web server or service account are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.001/T1087.001.yaml
+
+  - id: 7edb9606-0fb5-4930-87da-4830676f35e4
+    name: Last logins listed with lastlog
+    description: Shows when each account last logged in, and from where, with lastlog.
+    source:
+      type: art
+      art_guid: 0f0b6a29-08c3-44ad-a30b-47fd996b2110
+      art_name: Show if a user account has ever logged in remotely
+      changes: The copy is written readable only by its owner and removed in cleanup, which is verified (art leaves
+        world-readable copies in /tmp); skipped where lastlog is not installed (newer distributions replaced it with
+        lastlog2); the FreeBSD branch is dropped; success checks lastlog answered.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v lastlog >/dev/null 2>&1
+        shell: sh
+        description: lastlog is installed
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        lastlog > /tmp/simtest-T1087.001.txt || exit 1
+        cat /tmp/simtest-T1087.001.txt
+    success_criteria: lastlog lists the accounts and their last logins.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1087.001.txt"
+      verify: '[ ! -e "/tmp/simtest-T1087.001.txt" ]'
+    analyst_notes:
+      triage: Account enumeration commands (cat /etc/passwd, getent, id, groups, lastlog, dscl, net user, net localgroup,
+        Get-LocalUser, cmdkey /list, query user) in process telemetry, especially several in a row from one shell;
+        reads of /etc/sudoers.
+      false_positives: Administrators and inventory tools list accounts regularly; bursts of these commands from a
+        web server or service account are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.001/T1087.001.yaml
+
+  - id: 82774a65-0d19-4bde-bb5b-876ffba0a0f1
+    name: Current user and groups shown with groups and id
+    description: Shows the current user's groups and IDs with groups and id.
+    source:
+      type: art
+      art_guid: e6f36545-dc1e-47f0-9f48-7f730f54a02e
+      art_name: Enumerate users and groups
+      changes: Success checks both answered.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        groups || exit 1
+        id || exit 1
+    success_criteria: groups and id print the user's identity.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Account enumeration commands (cat /etc/passwd, getent, id, groups, lastlog, dscl, net user, net localgroup,
+        Get-LocalUser, cmdkey /list, query user) in process telemetry, especially several in a row from one shell;
+        reads of /etc/sudoers.
+      false_positives: Administrators and inventory tools list accounts regularly; bursts of these commands from a
+        web server or service account are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.001/T1087.001.yaml
+
+  - id: 41b32173-305e-4eb3-9ae7-f594252caf4d
+    name: Users and groups listed with dscl and dscacheutil (macOS)
+    description: Lists local users and groups with dscl and dscacheutil, including the real (non-underscore) accounts.
+    source:
+      type: art
+      art_guid: 319e9f6c-7a9e-432e-8c62-9385c803b6f2
+      art_name: Enumerate users and groups
+      changes: Success checks dscl listed users.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        dscl . list /Groups || exit 1
+        dscl . list /Users || exit 1
+        dscl . list /Users | grep -v '_'
+        dscacheutil -q group | head -40
+        dscacheutil -q user | head -40
+    success_criteria: dscl lists the users and groups.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Account enumeration commands (cat /etc/passwd, getent, id, groups, lastlog, dscl, net user, net localgroup,
+        Get-LocalUser, cmdkey /list, query user) in process telemetry, especially several in a row from one shell;
+        reads of /etc/sudoers.
+      false_positives: Administrators and inventory tools list accounts regularly; bursts of these commands from a
+        web server or service account are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.001/T1087.001.yaml
+
+  - id: c87f5056-043d-40c3-8794-d7950b9acf54
+    name: Local accounts, groups and saved credentials listed with net and cmdkey
+    description: Lists local users, profile folders, saved Windows credentials (cmdkey /list) and local groups with
+      built-in commands.
+    source:
+      type: art
+      art_guid: 80887bec-5a9b-4efc-a81d-f83eb2eb32ab
+      art_name: Enumerate all accounts on Windows (Local)
+      changes: Success checks net user answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        net user || exit /b 1
+        dir c:\Users\
+        cmdkey.exe /list
+        net localgroup "Users"
+        net localgroup
+        exit /b 0
+    success_criteria: net user and the other commands list the accounts.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Account enumeration commands (cat /etc/passwd, getent, id, groups, lastlog, dscl, net user, net localgroup,
+        Get-LocalUser, cmdkey /list, query user) in process telemetry, especially several in a row from one shell;
+        reads of /etc/sudoers.
+      false_positives: Administrators and inventory tools list accounts regularly; bursts of these commands from a
+        web server or service account are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.001/T1087.001.yaml
+
+  - id: bb591ad2-4823-4b73-b998-5860bdd899e7
+    name: Local accounts and groups listed with PowerShell
+    description: Lists local users, the Users group, saved credentials, profile folders and local groups from PowerShell.
+    source:
+      type: art
+      art_guid: ae4b6361-b5f8-46cb-a3f9-9cf108ccfe7b
+      art_name: Enumerate all accounts via PowerShell (Local)
+      changes: Success checks Get-LocalUser answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        net user
+        $u = Get-LocalUser -ErrorAction Stop
+        $u
+        Get-LocalGroupMember -Group Users -ErrorAction SilentlyContinue
+        cmdkey.exe /list
+        Get-ChildItem C:\Users\
+        Get-LocalGroup
+        net localgroup
+        if (-not $u) { exit 1 }
+        exit 0
+    success_criteria: Get-LocalUser lists the local accounts.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Account enumeration commands (cat /etc/passwd, getent, id, groups, lastlog, dscl, net user, net localgroup,
+        Get-LocalUser, cmdkey /list, query user) in process telemetry, especially several in a row from one shell;
+        reads of /etc/sudoers.
+      false_positives: Administrators and inventory tools list accounts regularly; bursts of these commands from a
+        web server or service account are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.001/T1087.001.yaml
+
+  - id: 90c38858-6127-43e6-b949-d3bcd87009ab
+    name: Logged-on users listed with query user
+    description: Lists the users with sessions on this computer with query user.
+    source:
+      type: art
+      art_guid: a138085e-bfe5-46ba-a242-74a6fb884af3
+      art_name: Enumerate logged on users via CMD (Local)
+      changes: Success checks query answered; 'No User exists' (no interactive sessions, as on a server with nobody
+        logged on) still counts because the query ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if exist "%SystemRoot%\System32\query.exe" (exit /b 0) else (exit /b 1)
+        shell: cmd
+        description: query.exe is present (not on Windows Home)
+    execute:
+      shell: cmd
+      command: |
+        "%SystemRoot%\System32\query.exe" user > "%TEMP%\simtest-queryuser.txt" 2>&1
+        set rc=%ERRORLEVEL%
+        type "%TEMP%\simtest-queryuser.txt"
+        if %rc%==0 exit /b 0
+        findstr /c:"No User exists" "%TEMP%\simtest-queryuser.txt" >nul && exit /b 0
+        exit /b 1
+    success_criteria: query user lists the sessions or reports there are none.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-queryuser.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-queryuser.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Account enumeration commands (cat /etc/passwd, getent, id, groups, lastlog, dscl, net user, net localgroup,
+        Get-LocalUser, cmdkey /list, query user) in process telemetry, especially several in a row from one shell;
+        reads of /etc/sudoers.
+      false_positives: Administrators and inventory tools list accounts regularly; bursts of these commands from a
+        web server or service account are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.001/T1087.001.yaml
+
+  - id: 8cb6a712-1e6a-45f2-afe1-547b85a02c7e
+    name: ESXi local accounts listed with esxcli (over plink)
+    description: Connects to an ESXi host with plink and lists its local accounts with esxcli system account list.
+    source:
+      type: art
+      art_guid: 9762ac6e-aa60-4449-a2f0-cbbd0e1fd22c
+      art_name: ESXi - Local Account Discovery via ESXCLI
+      changes: The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART keeps
+        the password in an input and pipes an empty line into plink instead of checking the host key); plink comes
+        from the hash-pinned manifest; success checks esxcli answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host and hostkey are set and SIMTEST_ESXI_PASSWORD holds the ESXi password
+    execute:
+      shell: cmd
+      command: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo esxcli system account list
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}" || exit /b 1
+    success_criteria: esxcli lists the host's accounts.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-esx.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-esx.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: ESXi shell.log and auth.log entries for SSH logins running esxcli system account list.
+      false_positives: Virtualisation admins.
+    references:
+      - https://attack.mitre.org/techniques/T1087/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.001/T1087.001.yaml

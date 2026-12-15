@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 39 |
+| Curated | 49 |
 | In progress | 2 |
 | Drafted | 0 |
-| Not started | 312 |
+| Not started | 302 |
 | No ART coverage | 353 |
-| ART tests ported or excluded | 814 / 1950 |
+| ART tests ported or excluded | 927 / 1950 |
 | Original tests (beyond ART) | 1 |
-| Tests lab validated | 0 / 809 |
+| Tests lab validated | 0 / 922 |
 
 ## By tactic
 
@@ -27,10 +27,10 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | execution | 66 | 5 | 107 |
 | persistence | 113 | 6 | 194 |
 | privilege-escalation | 96 | 5 | 192 |
-| stealth | 151 | 5 | 325 |
-| defense-impairment | 57 | 10 | 57 |
-| credential-access | 68 | 5 | 143 |
-| discovery | 49 | 7 | 190 |
+| stealth | 151 | 9 | 281 |
+| defense-impairment | 57 | 11 | 45 |
+| credential-access | 68 | 6 | 132 |
+| discovery | 49 | 11 | 144 |
 | lateral-movement | 23 | 0 | 28 |
 | collection | 41 | 1 | 56 |
 | command-and-control | 45 | 2 | 52 |
@@ -48,7 +48,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1003 | OS Credential Dumping | Not started | 7 | 0 | 0 | 0 | 0 | - |
 | [T1003.001](simulations/T1003.001/T1003.001.md) | OS Credential Dumping: LSASS Memory | Curated | 14 | 14 | 0 | 0 | 0 | 0/14 |
 | T1003.002 | OS Credential Dumping: Security Account Manager | Not started | 8 | 0 | 0 | 0 | 0 | - |
-| T1003.003 | OS Credential Dumping: NTDS | Not started | 11 | 0 | 0 | 0 | 0 | - |
+| [T1003.003](simulations/T1003.003/T1003.003.md) | OS Credential Dumping: NTDS | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | T1003.004 | OS Credential Dumping: LSA Secrets | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1003.005 | OS Credential Dumping: Cached Domain Credentials | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1003.006 | OS Credential Dumping: DCSync | Not started | 2 | 0 | 0 | 0 | 0 | - |
@@ -79,7 +79,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1021.007 | Remote Services: Cloud Services | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1021.008 | Remote Services: Direct Cloud VM Connections | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1025 | Data from Removable Media | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1027 | Obfuscated Files or Information | Not started | 11 | 0 | 0 | 0 | 0 | - |
+| [T1027](simulations/T1027/T1027.md) | Obfuscated Files or Information | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | T1027.001 | Obfuscated Files or Information: Binary Padding | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1027.002 | Obfuscated Files or Information: Software Packing | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1027.003 | Obfuscated Files or Information: Steganography | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -178,7 +178,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1069.003 | Permission Groups Discovery: Cloud Groups | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1070 | Indicator Removal | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | [T1070.003](simulations/T1070.003/T1070.003.md) | Indicator Removal: Clear Command History | Curated | 14 | 14 | 0 | 0 | 0 | 0/14 |
-| T1070.004 | Indicator Removal: File Deletion | Not started | 11 | 0 | 0 | 0 | 0 | - |
+| [T1070.004](simulations/T1070.004/T1070.004.md) | Indicator Removal: File Deletion | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | T1070.005 | Indicator Removal: Network Share Connection Removal | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1070.006 | Indicator Removal: Timestomp | Not started | 10 | 0 | 0 | 0 | 0 | - |
 | T1070.007 | Indicator Removal: Clear Network Connection History and Configurations | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -204,7 +204,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1082](simulations/T1082/T1082.md) | System Information Discovery | Curated | 41 | 41 | 0 | 0 | 0 | 0/41 |
 | T1083 | File and Directory Discovery | Not started | 9 | 0 | 0 | 0 | 0 | - |
 | T1087 | Account Discovery | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1087.001 | Account Discovery: Local Account | Not started | 11 | 0 | 0 | 0 | 0 | - |
+| [T1087.001](simulations/T1087.001/T1087.001.md) | Account Discovery: Local Account | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | [T1087.002](simulations/T1087.002/T1087.002.md) | Account Discovery: Domain Account | Curated | 25 | 25 | 0 | 0 | 0 | 0/25 |
 | T1087.003 | Account Discovery: Email Account | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1087.004 | Account Discovery: Cloud Account | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -276,7 +276,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1137.004 | Office Application Startup: Outlook Home Page | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1137.005 | Office Application Startup: Outlook Rules | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1137.006 | Office Application Startup: Add-ins | Not started | 5 | 0 | 0 | 0 | 0 | - |
-| T1140 | Deobfuscate/Decode Files or Information | Not started | 11 | 0 | 0 | 0 | 0 | - |
+| [T1140](simulations/T1140/T1140.md) | Deobfuscate/Decode Files or Information | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | T1176 | Software Extensions | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1176.001 | Software Extensions: Browser Extensions | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1176.002 | Software Extensions: IDE Extensions | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -291,7 +291,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1197 | BITS Jobs | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1199 | Trusted Relationship | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1200 | Hardware Additions | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1201 | Password Policy Discovery | Not started | 12 | 0 | 0 | 0 | 0 | - |
+| [T1201](simulations/T1201/T1201.md) | Password Policy Discovery | Curated | 12 | 12 | 0 | 0 | 0 | 0/12 |
 | T1202 | Indirect Command Execution | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1203 | Exploitation for Client Execution | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1204 | User Execution | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -317,14 +317,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1216 | System Script Proxy Execution | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1216.001 | System Script Proxy Execution: PubPrn | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1216.002 | System Script Proxy Execution: SyncAppvPublishingServer | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1217 | Browser Information Discovery | Not started | 11 | 0 | 0 | 0 | 0 | - |
+| [T1217](simulations/T1217/T1217.md) | Browser Information Discovery | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | [T1218](simulations/T1218/T1218.md) | System Binary Proxy Execution | Curated | 16 | 16 | 0 | 0 | 0 | 0/16 |
 | T1218.001 | System Binary Proxy Execution: Compiled HTML File | Not started | 8 | 0 | 0 | 0 | 0 | - |
 | T1218.002 | System Binary Proxy Execution: Control Panel | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1218.003 | System Binary Proxy Execution: CMSTP | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1218.004 | System Binary Proxy Execution: InstallUtil | Not started | 8 | 0 | 0 | 0 | 0 | - |
 | T1218.005 | System Binary Proxy Execution: Mshta | Not started | 10 | 0 | 0 | 0 | 0 | - |
-| T1218.007 | System Binary Proxy Execution: Msiexec | Not started | 11 | 0 | 0 | 0 | 0 | - |
+| [T1218.007](simulations/T1218.007/T1218.007.md) | System Binary Proxy Execution: Msiexec | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | T1218.008 | System Binary Proxy Execution: Odbcconf | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1218.009 | System Binary Proxy Execution: Regsvcs/Regasm | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1218.010 | System Binary Proxy Execution: Regsvr32 | Not started | 5 | 0 | 0 | 0 | 0 | - |
@@ -383,7 +383,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1505.005 | Server Software Component: Terminal Services DLL | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1505.006 | Server Software Component: vSphere Installation Bundles | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1518 | Software Discovery | Not started | 6 | 0 | 0 | 0 | 0 | - |
-| T1518.001 | Software Discovery: Security Software Discovery | Not started | 12 | 0 | 0 | 0 | 0 | - |
+| [T1518.001](simulations/T1518.001/T1518.001.md) | Software Discovery: Security Software Discovery | Curated | 12 | 12 | 0 | 0 | 0 | 0/12 |
 | T1518.002 | Software Discovery: Backup Software Discovery | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1525 | Implant Internal Image | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1526 | Cloud Service Discovery | Not started | 3 | 0 | 0 | 0 | 0 | - |
@@ -739,7 +739,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1687 | Exploitation for Defense Impairment | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1688 | Safe Mode Boot | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1689 | Downgrade Attack | Not started | 3 | 0 | 0 | 0 | 0 | - |
-| T1690 | Prevent Command History Logging | Not started | 12 | 0 | 0 | 0 | 0 | - |
+| [T1690](simulations/T1690/T1690.md) | Prevent Command History Logging | Curated | 12 | 12 | 0 | 0 | 0 | 0/12 |
 | T1696 | Anti-Automation Evasion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1696.001 | Anti-Automation Evasion: Automate CAPTCHA Completion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1696.002 | Anti-Automation Evasion: Avoid CAPTCHA | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |

@@ -353,20 +353,6 @@ tools:
     entrypoint: PowerView.ps1
     av_sensitive: true
 
-  powerview-2:
-    description: PowerSploit PowerView.ps1 at commit f650520, the last PowerView 2.0 (Invoke-EnumerateLocalAdmin, Find-GPOComputerAdmin and Invoke-ShareFinder exist only in 2.0).
-    version: "f650520"
-    platforms: [windows]
-    license: BSD 3-Clause (PowerSploit)
-    homepage: https://github.com/PowerShellMafia/PowerSploit
-    sources:
-      - mirror://powerview-2/f650520/PowerView.ps1
-      - https://raw.githubusercontent.com/PowerShellMafia/PowerSploit/f650520c4b1004daf8b3ec08007a0b945b91253a/Recon/PowerView.ps1
-    sha256: 817d1627dcea79d5c018840ee3ef42a950cf367a29c8f5e7bb7c1fe0ee6036ba
-    archive: none
-    entrypoint: PowerView.ps1
-    av_sensitive: true
-
   kerbrute:
     description: Kerbrute by ropnop, Kerberos user enumeration and password spraying tool (32-bit Windows build ART uses).
     version: "1.0.3"
@@ -1265,4 +1251,130 @@ tools:
     sha256: 6bab889651f744d2fb14ec4a27656d5a16351704b81f5a48b02ce177d265fbf3
     archive: none
     entrypoint: uuid_injection.exe
+    av_sensitive: true
+
+  art-t1027-zip:
+    description: Atomic Red Team's T1027.zip, a compressed sample program that opens Calculator (ART documents nothing more; it imports HTTP functions).
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1027-zip/art-a0e3f9b/T1027.zip
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1027/bin/T1027.zip
+    sha256: a2fa4f70e22ea7d983026a1a8d9b752990fdb07724f438a3af32e62ab4fea523
+    archive: none
+    entrypoint: T1027.zip
+    av_sensitive: true
+
+  art-t1027-jszip:
+    description: Atomic Red Team's t1027js.zip, a zipped JScript file that opens Calculator through WScript.Shell.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1027-jszip/art-a0e3f9b/t1027js.zip
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1027/bin/t1027js.zip
+    sha256: a6a99368a1679e869588d5a8234a9d62bc67f27f90d7aaa6b9b67a4a9022af1c
+    archive: none
+    entrypoint: t1027js.zip
+    av_sensitive: true
+
+  art-t1027-cc-macro:
+    description: Atomic Red Team's T1027-cc-macro.xlsm, a workbook whose VBA macro contains test credit card numbers (for DLP tests).
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1027-cc-macro/art-a0e3f9b/T1027-cc-macro.xlsm
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1027/src/T1027-cc-macro.xlsm
+    sha256: 167d792b9a3d4c22c38dee24a02231f8399f69a47f414a2d2faf1c26e2c95629
+    archive: none
+    entrypoint: T1027-cc-macro.xlsm
+    av_sensitive: true
+
+  art-t1218-007-jscript-msi:
+    description: Atomic Red Team's test MSI whose JScript custom action runs PowerShell to print a line.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1218-007-jscript-msi/art-a0e3f9b/T1218.007_JScript.msi
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218.007/bin/T1218.007_JScript.msi
+    sha256: 3293a5cb821f391f6b0e1328d23b15047c4a43efbfeef5fea057dbacdbd68d85
+    archive: none
+    entrypoint: T1218.007_JScript.msi
+    av_sensitive: true
+
+  art-t1218-007-vbscript-msi:
+    description: Atomic Red Team's test MSI whose VBScript custom action runs PowerShell to print a line.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1218-007-vbscript-msi/art-a0e3f9b/T1218.007_VBScript.msi
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218.007/bin/T1218.007_VBScript.msi
+    sha256: 8561d6ceedeb83c16f3a23cc62e6cdb924b2157d10880a90e5f211b760bf4988
+    archive: none
+    entrypoint: T1218.007_VBScript.msi
+    av_sensitive: true
+
+  art-t1218-007-dll-msi:
+    description: Atomic Red Team's test MSI whose custom action runs an embedded DLL.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1218-007-dll-msi/art-a0e3f9b/T1218.007_DLL.msi
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218.007/bin/T1218.007_DLL.msi
+    sha256: 16e90c61c9f253f5ab98100ba113e4e2970c3af603f036ed12d6ae121c57b678
+    archive: none
+    entrypoint: T1218.007_DLL.msi
+    av_sensitive: true
+
+  art-t1218-007-exe-msi:
+    description: Atomic Red Team's test MSI whose custom action runs an embedded EXE.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1218-007-exe-msi/art-a0e3f9b/T1218.007_EXE.msi
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218.007/bin/T1218.007_EXE.msi
+    sha256: 656e2f62121a69a972dbffbcc92e4440351467b0650148be14226899daa1b698
+    archive: none
+    entrypoint: T1218.007_EXE.msi
+    av_sensitive: true
+
+  art-t1218-007-msirunner-dll:
+    description: Atomic Red Team's MSIRunner.dll, whose DllRegisterServer and DllUnregisterServer exports start PowerShell to print a line.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1218-007-msirunner-dll/art-a0e3f9b/MSIRunner.dll
+      - https://github.com/redcanaryco/atomic-red-team/raw/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218.007/bin/MSIRunner.dll
+    sha256: 6f2f3fe71a9673c8d9ad17517d51595182622cbd12feeaea93e313267cbe29bd
+    archive: none
+    entrypoint: MSIRunner.dll
+    av_sensitive: true
+
+  underlaycopy:
+    description: UnderlayCopy.ps1, copies locked files (ntds.dit, registry hives) by reading the raw NTFS volume; the commit Atomic Red Team uses.
+    version: "37f2e9b"
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/kfallahi/UnderlayCopy
+    sources:
+      - mirror://underlaycopy/37f2e9b/UnderlayCopy.ps1
+      - https://raw.githubusercontent.com/kfallahi/UnderlayCopy/37f2e9b76b724bc1211437b14deaf1e76b21791e/UnderlayCopy.ps1
+    sha256: 9497661039439911bec63999d05f81a58af06b05dd5c3ae28c6f815aed3b06a9
+    archive: none
+    entrypoint: UnderlayCopy.ps1
     av_sensitive: true
