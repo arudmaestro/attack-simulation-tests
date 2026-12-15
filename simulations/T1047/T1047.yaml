@@ -1,0 +1,732 @@
+attack_technique: T1047
+display_name: Windows Management Instrumentation
+tactics:
+  - execution
+description: |
+  Adversaries use Windows Management Instrumentation to run programs and query systems, locally and on remote computers. WMI starts processes under WmiPrvSE.exe rather than the attacker's shell, works over DCOM to other hosts, and is reached through wmic.exe, PowerShell's WMI and CIM cmdlets, or tools such as Impacket's wmiexec.py.
+
+  Every process a test starts is tracked by its ID and stopped in cleanup; nothing the user was already running is touched.
+defenses:
+  - Blocking process creation from WMI with the attack surface reduction rule 'Block process creations originating
+    from PSExec and WMI commands' where tooling allows.
+  - Restricting remote WMI (DCOM and WinRM) to administration hosts with host firewalls.
+  - Removing wmic.exe where it is not needed (it is an optional feature on current Windows).
+tests:
+  - id: 49b991fc-6542-400e-bf64-b63ec1bba68c
+    name: Local accounts listed with wmic useraccount
+    description: Lists user accounts and their properties with wmic useraccount get /ALL.
+    source:
+      type: art
+      art_guid: c107778c-dcf5-47c5-af2e-1d058a3df3ea
+      art_name: WMI Reconnaissance Users
+      changes: Skipped where wmic.exe has been removed (ART adds it back with DISM); success checks wmic answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present (it is an optional feature on Windows 11 24H2 and later)
+    execute:
+      shell: cmd
+      command: |
+        wmic useraccount get /ALL /format:csv || exit /b 1
+    success_criteria: wmic returns the list.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: wmic.exe and PowerShell WMI cmdlets in process telemetry; processes whose parent is WmiPrvSE.exe (Sysmon
+        1, Security 4688); WMI-Activity/Operational events 5857-5861; DCOM/RPC (TCP 135 plus a high port) from workstations
+        to other hosts for remote WMI.
+      false_positives: Inventory, monitoring and management tools (SCCM, monitoring agents) use WMI heavily; look
+        for unusual parents, accounts or remote targets.
+    references:
+      - https://attack.mitre.org/techniques/T1047/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1047/T1047.yaml
+
+  - id: ffb50d78-a723-44d4-acef-d04509899971
+    name: Processes and command lines listed with wmic process
+    description: Lists running processes with their paths and command lines with wmic process get.
+    source:
+      type: art
+      art_guid: 5750aa16-0e59-4410-8b9a-8a47ca2788e2
+      art_name: WMI Reconnaissance Processes
+      changes: Skipped where wmic.exe has been removed (ART adds it back with DISM); success checks wmic answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present (it is an optional feature on Windows 11 24H2 and later)
+    execute:
+      shell: cmd
+      command: |
+        wmic process get caption,executablepath,commandline /format:csv || exit /b 1
+    success_criteria: wmic returns the list.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: wmic.exe and PowerShell WMI cmdlets in process telemetry; processes whose parent is WmiPrvSE.exe (Sysmon
+        1, Security 4688); WMI-Activity/Operational events 5857-5861; DCOM/RPC (TCP 135 plus a high port) from workstations
+        to other hosts for remote WMI.
+      false_positives: Inventory, monitoring and management tools (SCCM, monitoring agents) use WMI heavily; look
+        for unusual parents, accounts or remote targets.
+    references:
+      - https://attack.mitre.org/techniques/T1047/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1047/T1047.yaml
+
+  - id: 8ebe857e-6d3f-4f34-93a6-625ea809036f
+    name: Installed updates listed with wmic qfe
+    description: Lists installed Windows updates (hotfixes) with wmic qfe, which attackers use to pick unpatched exploits.
+    source:
+      type: art
+      art_guid: 718aebaa-d0e0-471a-8241-c5afa69c7414
+      art_name: WMI Reconnaissance Software
+      changes: Skipped where wmic.exe has been removed (ART adds it back with DISM); success checks wmic answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present (it is an optional feature on Windows 11 24H2 and later)
+    execute:
+      shell: cmd
+      command: |
+        wmic qfe get description,installedOn /format:csv || exit /b 1
+    success_criteria: wmic returns the list.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: wmic.exe and PowerShell WMI cmdlets in process telemetry; processes whose parent is WmiPrvSE.exe (Sysmon
+        1, Security 4688); WMI-Activity/Operational events 5857-5861; DCOM/RPC (TCP 135 plus a high port) from workstations
+        to other hosts for remote WMI.
+      false_positives: Inventory, monitoring and management tools (SCCM, monitoring agents) use WMI heavily; look
+        for unusual parents, accounts or remote targets.
+    references:
+      - https://attack.mitre.org/techniques/T1047/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1047/T1047.yaml
+
+  - id: e7c21428-da7c-4050-9bad-f55b13091105
+    name: Services queried with wmic /node
+    description: Asks a computer for services whose name matches a search string with wmic /node:... service where.
+    source:
+      type: art
+      art_guid: 0fd48ef7-d890-4e93-a533-f7dedd5191d3
+      art_name: WMI Reconnaissance List Remote Services
+      changes: Skipped where wmic.exe has been removed (ART adds it back with DISM); the % wildcards are doubled because
+        the runner runs cmd tests as batch files, where a single % is read as a variable and ART's query would match
+        the wrong thing; success checks wmic answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      node:
+        description: Computer to query.
+        type: string
+        default: 127.0.0.1
+      service_search_string:
+        description: Text to look for in service names.
+        type: string
+        default: Spooler
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present (it is an optional feature on Windows 11 24H2 and later)
+    execute:
+      shell: cmd
+      command: |
+        wmic /node:"#{node}" service where (caption like "%%#{service_search_string}%%") || exit /b 1
+    success_criteria: wmic lists the matching services.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: wmic.exe and PowerShell WMI cmdlets in process telemetry; processes whose parent is WmiPrvSE.exe (Sysmon
+        1, Security 4688); WMI-Activity/Operational events 5857-5861; DCOM/RPC (TCP 135 plus a high port) from workstations
+        to other hosts for remote WMI.
+      false_positives: Inventory, monitoring and management tools (SCCM, monitoring agents) use WMI heavily; look
+        for unusual parents, accounts or remote targets.
+    references:
+      - https://attack.mitre.org/techniques/T1047/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1047/T1047.yaml
+
+  - id: 7b7f6ae2-fe78-4ce8-8e40-dca11f994f50
+    name: Process started with wmic process call create
+    description: Starts a process through WMI with wmic process call create, so its parent is WmiPrvSE.exe.
+    source:
+      type: art
+      art_guid: b3bdfc91-b33e-4c6d-a5c8-d64bee0276b3
+      art_name: WMI Execute Local Process
+      changes: Skipped where wmic.exe has been removed (ART adds it back with DISM); the new process ID is read from
+        wmic's answer and only that process is stopped in cleanup (ART deletes every process with that name, including
+        the user's own notepad windows); cleanup is verified; success checks WMI returned 0 and a process ID.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      process_to_execute:
+        description: Program to start.
+        type: string
+        default: notepad.exe
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present (it is an optional feature on Windows 11 24H2 and later)
+    execute:
+      shell: powershell
+      command: |
+        $out = wmic process call create "#{process_to_execute}" | Out-String
+        Write-Output $out
+        if ($out -notmatch 'ReturnValue = 0') { Write-Error 'process creation failed'; exit 1 }
+        $id = [regex]::Match($out, 'ProcessId = (\d+)').Groups[1].Value
+        Set-Content -Path "$env:TEMP\simtest-T1047-local.pid" -Value $id
+        exit 0
+    success_criteria: WMI starts the process and returns its ID.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1047-local.pid"
+        if (Test-Path $f) {
+          foreach ($id in (Get-Content $f)) { Stop-Process -Id ([int]$id) -Force -ErrorAction SilentlyContinue }
+        }
+      verify: |
+        $f = "$env:TEMP\simtest-T1047-local.pid"
+        if (-not (Test-Path $f)) { exit 0 }
+        foreach ($id in (Get-Content $f)) { if (Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item $f -Force
+        exit 0
+    analyst_notes:
+      triage: wmic.exe and PowerShell WMI cmdlets in process telemetry; processes whose parent is WmiPrvSE.exe (Sysmon
+        1, Security 4688); WMI-Activity/Operational events 5857-5861; DCOM/RPC (TCP 135 plus a high port) from workstations
+        to other hosts for remote WMI.
+      false_positives: Inventory, monitoring and management tools (SCCM, monitoring agents) use WMI heavily; look
+        for unusual parents, accounts or remote targets.
+    references:
+      - https://attack.mitre.org/techniques/T1047/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1047/T1047.yaml
+
+  - id: e7a73f09-927f-45c3-90c1-f24a8851cfc3
+    name: Process started on another computer with wmic /node
+    description: Starts a process on a remote computer through WMI with wmic /node, /user and /password, a common
+      lateral movement step.
+    source:
+      type: art
+      art_guid: 9c8ef159-c666-472f-9874-90c8d60d136b
+      art_name: WMI Execute Remote Process
+      changes: The account comes from SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD (ART keeps Administrator
+        and a password in its inputs); the remote computer is required and has no default, because WMI refuses credentials
+        for the local computer; as with a real attacker the password is visible in wmic's command line, so use a throwaway
+        lab account; only the process the test started is stopped in cleanup, which is verified; success checks WMI
+        returned 0.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      node:
+        description: Remote computer. Required.
+        type: string
+        default: ''
+      process_to_execute:
+        description: Program to start.
+        type: string
+        default: notepad.exe
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present (it is an optional feature on Windows 11 24H2 and later)
+      - check: if ("#{node}" -and $env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD) { exit 0 }
+          else { exit 1 }
+        shell: powershell
+        description: node is set and SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD hold a lab account
+          that is an administrator on it
+    execute:
+      shell: powershell
+      command: |
+        $out = wmic /user:"$env:SIMTEST_DOMAIN_TEST_USER" /password:"$env:SIMTEST_DOMAIN_TEST_PASSWORD" /node:"#{node}" process call create "#{process_to_execute}" | Out-String
+        Write-Output $out
+        if ($out -notmatch 'ReturnValue = 0') { Write-Error 'process creation failed'; exit 1 }
+        $id = [regex]::Match($out, 'ProcessId = (\d+)').Groups[1].Value
+        Set-Content -Path "$env:TEMP\simtest-T1047-remote.pid" -Value $id
+        exit 0
+    success_criteria: WMI starts the process on the remote computer and returns its ID.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1047-remote.pid"
+        if (Test-Path $f) { $id = Get-Content $f
+          wmic /user:"$env:SIMTEST_DOMAIN_TEST_USER" /password:"$env:SIMTEST_DOMAIN_TEST_PASSWORD" /node:"#{node}" process where "processid=$id" delete | Out-Null }
+      verify: |
+        $f = "$env:TEMP\simtest-T1047-remote.pid"
+        if (-not (Test-Path $f)) { exit 0 }
+        $id = Get-Content $f
+        $out = wmic /user:"$env:SIMTEST_DOMAIN_TEST_USER" /password:"$env:SIMTEST_DOMAIN_TEST_PASSWORD" /node:"#{node}" process where "processid=$id" get processid 2>&1 | Out-String
+        if ($out -match "\b$id\b") { exit 1 }
+        Remove-Item $f -Force
+        exit 0
+    analyst_notes:
+      triage: wmic.exe and PowerShell WMI cmdlets in process telemetry; processes whose parent is WmiPrvSE.exe (Sysmon
+        1, Security 4688); WMI-Activity/Operational events 5857-5861; DCOM/RPC (TCP 135 plus a high port) from workstations
+        to other hosts for remote WMI. Security 4624 logon type 3 on the target followed by WmiPrvSE.exe starting
+        a process.
+      false_positives: Inventory, monitoring and management tools (SCCM, monitoring agents) use WMI heavily; look
+        for unusual parents, accounts or remote targets.
+    references:
+      - https://attack.mitre.org/techniques/T1047/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1047/T1047.yaml
+
+  - id: f1da1925-7d59-411b-b63e-cf997089fa02
+    name: Process started through WMI from an encoded PowerShell command
+    description: Runs a base64-encoded PowerShell command (Invoke-WmiMethod -Path win32_process -Name create -ArgumentList
+      notepad.exe), hiding the WMI call from the command line.
+    source:
+      type: art
+      art_guid: 7db7a7f9-9531-4840-9b30-46220135441c
+      art_name: Create a Process using WMI Query and an Encoded Command
+      changes: The encoded command is ART's; its output is read so only the notepad it started is stopped in cleanup,
+        which is verified (ART leaves it running); success checks WMI returned 0.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $out = powershell -exec bypass -e SQBuAHYAbwBrAGUALQBXAG0AaQBNAGUAdABoAG8AZAAgAC0AUABhAHQAaAAgAHcAaQBuADMAMgBfAHAAcgBvAGMAZQBzAHMAIAAtAE4AYQBtAGUAIABjAHIAZQBhAHQAZQAgAC0AQQByAGcAdQBtAGUAbgB0AEwAaQBzAHQAIABuAG8AdABlAHAAYQBkAC4AZQB4AGUA | Out-String
+        Write-Output $out
+        if ($out -notmatch "ReturnValue\s*:\s*0") { Write-Error "process creation failed"; exit 1 }
+        $id = [regex]::Match($out, "ProcessId\s*:\s*(\d+)").Groups[1].Value
+        Set-Content -Path "$env:TEMP\simtest-T1047-encoded.pid" -Value $id
+        exit 0
+    success_criteria: WMI starts notepad and returns its ID.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1047-encoded.pid"
+        if (Test-Path $f) {
+          foreach ($id in (Get-Content $f)) { Stop-Process -Id ([int]$id) -Force -ErrorAction SilentlyContinue }
+        }
+      verify: |
+        $f = "$env:TEMP\simtest-T1047-encoded.pid"
+        if (-not (Test-Path $f)) { exit 0 }
+        foreach ($id in (Get-Content $f)) { if (Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item $f -Force
+        exit 0
+    analyst_notes:
+      triage: wmic.exe and PowerShell WMI cmdlets in process telemetry; processes whose parent is WmiPrvSE.exe (Sysmon
+        1, Security 4688); WMI-Activity/Operational events 5857-5861; DCOM/RPC (TCP 135 plus a high port) from workstations
+        to other hosts for remote WMI. powershell -e / -EncodedCommand in command lines; script block logging (4104)
+        shows the decoded Invoke-WmiMethod.
+      false_positives: Inventory, monitoring and management tools (SCCM, monitoring agents) use WMI heavily; look
+        for unusual parents, accounts or remote targets.
+    references:
+      - https://attack.mitre.org/techniques/T1047/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1047/T1047.yaml
+
+  - id: 6344afbf-9030-4495-b9e3-5b62072e3082
+    name: Process started through a WMI class derived from Win32_Process
+    description: Derives a new WMI class from Win32_Process and calls its Create method, so the process is started
+      without naming Win32_Process in the call.
+    source:
+      type: art
+      art_guid: 10447c83-fc38-462a-a936-5102363b1c43
+      art_name: Create a Process using obfuscated Win32_Process
+      changes: Skipped if a class with the chosen name already exists, so cleanup never deletes a real class; only
+        the process the test started is stopped; cleanup deletes the derived class and both are verified; success
+        checks WMI returned 0.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      new_class:
+        description: Name of the derived WMI class.
+        type: string
+        default: Win32_Atomic
+      process_to_execute:
+        description: Program to start.
+        type: string
+        default: notepad.exe
+    dependencies:
+      - check: if (Get-CimClass -ClassName "#{new_class}" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0
+          }
+        shell: powershell
+        description: 'No WMI class named #{new_class} exists yet'
+    execute:
+      shell: powershell
+      command: |
+        $Class = New-Object Management.ManagementClass(New-Object Management.ManagementPath("Win32_Process"))
+        $NewClass = $Class.Derive("#{new_class}")
+        $NewClass.Put() | Out-Null
+        $r = Invoke-WmiMethod -Path #{new_class} -Name create -ArgumentList #{process_to_execute}
+        $r | Format-List ReturnValue, ProcessId
+        if ($r.ReturnValue -ne 0) { exit 1 }
+        Set-Content -Path "$env:TEMP\simtest-T1047-derived.pid" -Value $r.ProcessId
+        exit 0
+    success_criteria: The derived class's Create method starts the process.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1047-derived.pid"
+        if (Test-Path $f) {
+          foreach ($id in (Get-Content $f)) { Stop-Process -Id ([int]$id) -Force -ErrorAction SilentlyContinue }
+        }
+        $c = New-Object Management.ManagementClass(New-Object Management.ManagementPath("#{new_class}"))
+        try { $c.Delete() } catch {}
+      verify: |
+        if (Get-CimClass -ClassName "#{new_class}" -ErrorAction SilentlyContinue) { exit 1 }
+        $f = "$env:TEMP\simtest-T1047-derived.pid"
+        if (-not (Test-Path $f)) { exit 0 }
+        foreach ($id in (Get-Content $f)) { if (Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item $f -Force
+        exit 0
+    analyst_notes:
+      triage: wmic.exe and PowerShell WMI cmdlets in process telemetry; processes whose parent is WmiPrvSE.exe (Sysmon
+        1, Security 4688); WMI-Activity/Operational events 5857-5861; DCOM/RPC (TCP 135 plus a high port) from workstations
+        to other hosts for remote WMI. WMI-Activity 5860/5861 and Sysmon 19-21 do not cover class creation; look for
+        Put() of a class deriving Win32_Process in script block logging.
+      false_positives: Inventory, monitoring and management tools (SCCM, monitoring agents) use WMI heavily; look
+        for unusual parents, accounts or remote targets.
+    references:
+      - https://attack.mitre.org/techniques/T1047/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1047/T1047.yaml
+
+  - id: 580c4b57-af68-41cc-8a8c-80a395b40249
+    name: DLL run through rundll32 started by WMI
+    description: Starts rundll32 through WMI to run an export of ART's test DLL, which opens Calculator.
+    source:
+      type: art
+      art_guid: 00738d2a-4651-4d76-adf2-c43a41dfb243
+      art_name: WMI Execute rundll32
+      changes: Skipped where wmic.exe has been removed (ART adds it back with DISM); the DLL comes from the hash-pinned
+        manifest (ART downloads it at run time); Calculator processes running before the test are recorded and only
+        new ones are stopped (ART kills calculator.exe by name); cleanup is verified; success checks WMI returned
+        0.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      node:
+        description: Computer to run on (the DLL path must exist there).
+        type: string
+        default: 127.0.0.1
+      function_to_execute:
+        description: DLL export to call.
+        type: string
+        default: StartW
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present (it is an optional feature on Windows 11 24H2 and later)
+      - tool: art-calc-dll
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1047-calc-before.txt"
+        $out = wmic /node:#{node} process call create "rundll32.exe \"#{tool:art-calc-dll}\" #{function_to_execute}" | Out-String
+        Write-Output $out
+        if ($out -notmatch 'ReturnValue = 0') { Write-Error 'process creation failed'; exit 1 }
+        exit 0
+    success_criteria: WMI starts rundll32 with the DLL.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 3
+        $before = @(Get-Content "$env:TEMP\simtest-T1047-calc-before.txt" -ErrorAction SilentlyContinue)
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id } | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        $before = @(Get-Content "$env:TEMP\simtest-T1047-calc-before.txt" -ErrorAction SilentlyContinue)
+        if (Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1047-calc-before.txt" -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: wmic.exe and PowerShell WMI cmdlets in process telemetry; processes whose parent is WmiPrvSE.exe (Sysmon
+        1, Security 4688); WMI-Activity/Operational events 5857-5861; DCOM/RPC (TCP 135 plus a high port) from workstations
+        to other hosts for remote WMI. rundll32.exe with a DLL outside System32 whose parent is WmiPrvSE.exe.
+      false_positives: Inventory, monitoring and management tools (SCCM, monitoring agents) use WMI heavily; look
+        for unusual parents, accounts or remote targets.
+    references:
+      - https://attack.mitre.org/techniques/T1047/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1047/T1047.yaml
+
+  - id: 4035e3e3-a6e5-4db4-9973-0ec39b8606ad
+    name: Application uninstalled with wmic product call uninstall
+    description: Installs the TightVNC viewer, then uninstalls it with wmic product ... call uninstall, as attackers
+      do to remove security or monitoring software.
+    source:
+      type: art
+      art_guid: c510d25b-1667-467d-8331-a56d3e9bc4ff
+      art_name: Application uninstall using WMIC
+      changes: Skipped where wmic.exe has been removed (ART adds it back with DISM); the test installs TightVNC itself
+        (viewer only, so no VNC server ever listens) from the hash-pinned manifest and is skipped if TightVNC is already
+        installed, so a real installation is never removed (ART uninstalls whatever TightVNC is there and reinstalls
+        it in cleanup); success checks TightVNC is gone; cleanup removes it if the uninstall failed and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      node:
+        description: Computer to run on.
+        type: string
+        default: 127.0.0.1
+      product:
+        description: Start of the product name to uninstall.
+        type: string
+        default: TightVNC
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present (it is an optional feature on Windows 11 24H2 and later)
+      - tool: tightvnc-msi
+      - check: if ((Test-Path "$env:ProgramFiles\TightVNC\tvnviewer.exe") -or (Test-Path "${env:ProgramFiles(x86)}\TightVNC\tvnviewer.exe"))
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: TightVNC is not already installed
+    execute:
+      shell: powershell
+      command: |
+        Start-Process msiexec.exe -ArgumentList "/i", "`"#{tool:tightvnc-msi}`"", "/qn", "/norestart", "ADDLOCAL=Viewer" -Wait
+        if (-not ((Test-Path "$env:ProgramFiles\TightVNC\tvnviewer.exe") -or (Test-Path "${env:ProgramFiles(x86)}\TightVNC\tvnviewer.exe"))) { Write-Error "TightVNC viewer did not install"; exit 1 }
+        $out = wmic /node:"#{node}" product where "name like '#{product}%%'" call uninstall | Out-String
+        Write-Output $out
+        if ($out -notmatch 'ReturnValue = 0') { exit 1 }
+        if ((Test-Path "$env:ProgramFiles\TightVNC\tvnviewer.exe") -or (Test-Path "${env:ProgramFiles(x86)}\TightVNC\tvnviewer.exe")) { exit 1 }
+        exit 0
+      timeout_seconds: 900
+    success_criteria: wmic uninstalls TightVNC and its files are gone.
+    cleanup:
+      shell: powershell
+      command: |
+        if ((Test-Path "$env:ProgramFiles\TightVNC\tvnviewer.exe") -or (Test-Path "${env:ProgramFiles(x86)}\TightVNC\tvnviewer.exe")) { Start-Process msiexec.exe -ArgumentList "/x", "`"#{tool:tightvnc-msi}`"", "/qn", "/norestart" -Wait }
+      verify: if ((Test-Path "$env:ProgramFiles\TightVNC\tvnviewer.exe") -or (Test-Path "${env:ProgramFiles(x86)}\TightVNC\tvnviewer.exe"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: wmic.exe and PowerShell WMI cmdlets in process telemetry; processes whose parent is WmiPrvSE.exe (Sysmon
+        1, Security 4688); WMI-Activity/Operational events 5857-5861; DCOM/RPC (TCP 135 plus a high port) from workstations
+        to other hosts for remote WMI. MsiInstaller events 1034 and 11724 (product removed) with wmic.exe as the requesting
+        process.
+      false_positives: Inventory, monitoring and management tools (SCCM, monitoring agents) use WMI heavily; look
+        for unusual parents, accounts or remote targets. Software deployment tools uninstall products the same way.
+    references:
+      - https://attack.mitre.org/techniques/T1047/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1047/T1047.yaml
+
+  - id: b657cdad-f47a-4691-93ab-c47320e81968
+    name: Command run on a host with Impacket wmiexec.py
+    description: Runs a command on a host through WMI with Impacket's wmiexec.py, which starts cmd.exe under WmiPrvSE.exe
+      and reads the output back over the ADMIN$ share.
+    source:
+      type: art
+      art_guid: a3ddaf15-d1a1-4bc3-8683-84c7c67120fe
+      art_name: Impacket wmiexec.py
+      changes: Impacket must already be installed (ART installs uv from astral.sh with irm | iex and then Impacket);
+        the account comes from SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD (ART's default password is
+        1234); as with a real attacker the password is visible in the command line, so use a throwaway lab account;
+        success checks the command's output came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      target_domain:
+        description: Domain of the account.
+        type: string
+        default: $env:USERDNSDOMAIN
+      target_host:
+        description: Host to run the command on.
+        type: string
+        default: $env:COMPUTERNAME
+      command:
+        description: Command to run.
+        type: string
+        default: ipconfig
+      optional_args:
+        description: Extra wmiexec.py switches.
+        type: string
+        default: ''
+      expected_output:
+        description: Text the command's output must contain.
+        type: string
+        default: IP Configuration
+    dependencies:
+      - check: if ((Get-Command py -ErrorAction SilentlyContinue) -and (Get-Command wmiexec.py -ErrorAction SilentlyContinue))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Python (py) and Impacket's wmiexec.py are installed and on the PATH
+      - check: if ($env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD) { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD hold a lab account that is an administrator
+          on the target
+    execute:
+      shell: powershell
+      command: |
+        $script = (Get-Command wmiexec.py -ErrorAction Stop).Source
+        $argList = @("#{command}")
+        if (-not [string]::IsNullOrWhiteSpace("#{optional_args}")) { $argList += "#{optional_args}".Split(" ") }
+        $out = py -3 $script "#{target_domain}/$($env:SIMTEST_DOMAIN_TEST_USER):$($env:SIMTEST_DOMAIN_TEST_PASSWORD)@#{target_host}" @argList 2>&1 | Out-String
+        Write-Output $out
+        if ($LASTEXITCODE -ne 0 -or $out -notmatch "#{expected_output}") { exit 1 }
+        exit 0
+    success_criteria: wmiexec.py returns the command's output.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: wmic.exe and PowerShell WMI cmdlets in process telemetry; processes whose parent is WmiPrvSE.exe (Sysmon
+        1, Security 4688); WMI-Activity/Operational events 5857-5861; DCOM/RPC (TCP 135 plus a high port) from workstations
+        to other hosts for remote WMI. cmd.exe /Q /c ... 1> \\127.0.0.1\ADMIN$\__<timestamp> 2>&1 under WmiPrvSE.exe
+        is Impacket's signature; Security 5145 for ADMIN$ access.
+      false_positives: Inventory, monitoring and management tools (SCCM, monitoring agents) use WMI heavily; look
+        for unusual parents, accounts or remote targets.
+    references:
+      - https://attack.mitre.org/techniques/T1047/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1047/T1047.yaml
+      - https://github.com/fortra/impacket
+
+  - id: f5e10a0d-23dc-4218-93f5-2967a4dac31c
+    name: Program in an alternate data stream started by wmic from a batch file (AveMaria)
+    description: Copies a program into an NTFS alternate data stream, writes a batch file whose own hidden stream
+      holds a wmic process call create for it, and runs the batch file, as the AveMaria (Warzone) RAT does.
+    source:
+      type: art
+      art_guid: 778b54b0-ae7a-4f80-b74b-59eddee87ad5
+      art_name: AveMaria/Warzone program.bat WMIC Process Creation
+      changes: Everything lives in a folder the test creates, which cleanup removes (ART writes program.bat and ads
+        straight into TEMP); the batch file runs in the foreground so its wmic answer can be checked; Calculator processes
+        running before are recorded and only new ones are stopped; cleanup is verified; success checks wmic returned
+        0 for the program in the stream.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      payload_binary:
+        description: Program to copy into the stream.
+        type: string
+        default: C:\Windows\System32\calc.exe
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present (it is an optional feature on Windows 11 24H2 and later)
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1047-avemaria"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$d\before.txt"
+        $bat = "$d\program.bat"; $ads = "$d\ads"
+        Set-Content -Path $ads -Value ""
+        Set-Content -Path $bat -Value "for /F `"usebackq tokens=*`" %%A in (`"$($bat):start`") do %%A"
+        Set-Content -Path $bat -Stream start -Value "wmic process call create `"$($ads):ApplicationData`""
+        Get-Content "#{payload_binary}" -Encoding Byte -Raw | Set-Content -Path $ads -Stream ApplicationData -Encoding Byte
+        $out = cmd.exe /d /c "`"$bat`"" 2>&1 | Out-String
+        Write-Output $out
+        if ($out -notmatch "ReturnValue = 0") { exit 1 }
+        exit 0
+    success_criteria: wmic starts the program stored in the alternate data stream.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1047-avemaria"
+        Start-Sleep -Seconds 3
+        $before = @(Get-Content "$d\before.txt" -ErrorAction SilentlyContinue)
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id } | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1047-avemaria") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: wmic.exe and PowerShell WMI cmdlets in process telemetry; processes whose parent is WmiPrvSE.exe (Sysmon
+        1, Security 4688); WMI-Activity/Operational events 5857-5861; DCOM/RPC (TCP 135 plus a high port) from workstations
+        to other hosts for remote WMI. Process paths containing a colon (file:stream) and Sysmon 15 (FileCreateStreamHash)
+        for executable content in a stream.
+      false_positives: Inventory, monitoring and management tools (SCCM, monitoring agents) use WMI heavily; look
+        for unusual parents, accounts or remote targets.
+    references:
+      - https://attack.mitre.org/techniques/T1047/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1047/T1047.yaml

@@ -1,0 +1,768 @@
+attack_technique: T1490
+display_name: Inhibit System Recovery
+tactics:
+  - impact
+description: |
+  Adversaries delete or disable the ways a system can be recovered (shadow copies, backups, the backup catalog, System Restore and Windows Recovery) so victims cannot undo ransomware or wiper damage. vssadmin delete shadows /all /quiet is among the most reliable ransomware warning signs.
+
+  Deleted shadow copies and backups cannot be brought back, so these tests only delete what they create: the shadow-copy tests make their own copy and are skipped on hosts that already have any, and the backup tests need you to confirm. Every setting a test changes is recorded and put back exactly.
+defenses:
+  - Alerting on (and with EDR, blocking) shadow copy deletion and recovery changes from any process that is not
+    your backup software.
+  - Keeping backups offline or immutable, out of reach of an administrator on the protected host.
+  - Restricting who can administer VSS and backups; monitoring bcdedit and wbadmin.
+tests:
+  - id: c30772a7-ca9c-4657-8b8a-3533ca09ea2c
+    name: Shadow copies deleted with vssadmin delete shadows /all
+    description: Deletes every volume shadow copy with vssadmin delete shadows /all /quiet, the most common ransomware
+      recovery-inhibiting command.
+    source:
+      type: art
+      art_guid: 43819286-91a9-4369-90ed-d31fb4da2c01
+      art_name: Windows - Delete Volume Shadow Copies
+      changes: 'The test first makes its own shadow copy of C: and is skipped unless the host had none before, so
+        deleting them all removes nothing but the test''s copy (ART deletes every shadow copy on the host and cannot
+        put them back); success checks no shadow copies remain; the shadow copy is made through WMI, which works on
+        client Windows too (ART''s vssadmin create shadow only works on Windows Server); cleanup removes the test''s
+        copy if it is still there and is verified.'
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (@(Get-CimInstance Win32_ShadowCopy -ErrorAction Stop).Count -eq 0) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host has no volume shadow copies of its own (so deleting them all removes only the one the
+          test creates)
+    execute:
+      shell: powershell
+      command: |
+        $r = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = 'C:\'; Context = 'ClientAccessible' }
+        if ($r.ReturnValue -ne 0) { Write-Error "could not create a shadow copy (code $($r.ReturnValue))"; exit 1 }
+        Write-Output "created shadow copy $($r.ShadowID)"
+        vssadmin.exe delete shadows /all /quiet
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if (@(Get-CimInstance Win32_ShadowCopy).Count -ne 0) { Write-Error 'shadow copies remain'; exit 1 }
+        exit 0
+    success_criteria: No shadow copies are left.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-CimInstance Win32_ShadowCopy | Remove-CimInstance -ErrorAction SilentlyContinue
+      verify: if (@(Get-CimInstance Win32_ShadowCopy).Count -ne 0) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy Delete(), diskshadow delete shadows,
+        vssadmin resize shadowstorage, wbadmin delete, bcdedit recoveryenabled no and bootstatuspolicy ignoreallfailures
+        in process telemetry; VSS events 8224 and System 524 (backup catalog deleted); these commands right before
+        mass file changes are a classic ransomware sequence.
+      false_positives: Backup software and administrators manage shadow copies and backups; deleting all of them at
+        once is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml
+
+  - id: 4ddb5e28-bee4-471f-a3af-e43ad20a4afc
+    name: Shadow copies deleted with wmic shadowcopy delete
+    description: Deletes every volume shadow copy with wmic shadowcopy delete.
+    source:
+      type: art
+      art_guid: 6a3ff8dd-f49c-4272-a658-11c2fe58bd88
+      art_name: Windows - Delete Volume Shadow Copies via WMI
+      changes: 'The test first makes its own shadow copy of C: and is skipped unless the host had none before, so
+        deleting them all removes nothing but the test''s copy (ART deletes every shadow copy on the host and cannot
+        put them back); success checks no shadow copies remain; /nointeractive is added so wmic does not wait for
+        a yes for each copy; cleanup removes the test''s copy if it is still there and is verified.'
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (@(Get-CimInstance Win32_ShadowCopy -ErrorAction Stop).Count -eq 0) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host has no volume shadow copies of its own (so deleting them all removes only the one the
+          test creates)
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present
+    execute:
+      shell: powershell
+      command: |
+        $r = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = 'C:\'; Context = 'ClientAccessible' }
+        if ($r.ReturnValue -ne 0) { Write-Error "could not create a shadow copy (code $($r.ReturnValue))"; exit 1 }
+        Write-Output "created shadow copy $($r.ShadowID)"
+        wmic.exe shadowcopy delete /nointeractive
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if (@(Get-CimInstance Win32_ShadowCopy).Count -ne 0) { Write-Error 'shadow copies remain'; exit 1 }
+        exit 0
+    success_criteria: No shadow copies are left.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-CimInstance Win32_ShadowCopy | Remove-CimInstance -ErrorAction SilentlyContinue
+      verify: if (@(Get-CimInstance Win32_ShadowCopy).Count -ne 0) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy Delete(), diskshadow delete shadows,
+        vssadmin resize shadowstorage, wbadmin delete, bcdedit recoveryenabled no and bootstatuspolicy ignoreallfailures
+        in process telemetry; VSS events 8224 and System 524 (backup catalog deleted); these commands right before
+        mass file changes are a classic ransomware sequence.
+      false_positives: Backup software and administrators manage shadow copies and backups; deleting all of them at
+        once is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml
+
+  - id: 3e7aa263-676a-49c7-8353-4b55c4e5e5db
+    name: Shadow copies deleted through Win32_ShadowCopy in PowerShell
+    description: Deletes every volume shadow copy by calling Delete() on each Win32_ShadowCopy object.
+    source:
+      type: art
+      art_guid: 39a295ca-7059-4a88-86f6-09556c1211e7
+      art_name: Windows - Delete Volume Shadow Copies via WMI with PowerShell
+      changes: 'The test first makes its own shadow copy of C: and is skipped unless the host had none before, so
+        deleting them all removes nothing but the test''s copy (ART deletes every shadow copy on the host and cannot
+        put them back); success checks no shadow copies remain; cleanup removes the test''s copy if it is still there
+        and is verified.'
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (@(Get-CimInstance Win32_ShadowCopy -ErrorAction Stop).Count -eq 0) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host has no volume shadow copies of its own (so deleting them all removes only the one the
+          test creates)
+    execute:
+      shell: powershell
+      command: |
+        $r = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = 'C:\'; Context = 'ClientAccessible' }
+        if ($r.ReturnValue -ne 0) { Write-Error "could not create a shadow copy (code $($r.ReturnValue))"; exit 1 }
+        Write-Output "created shadow copy $($r.ShadowID)"
+        Get-WmiObject Win32_Shadowcopy | ForEach-Object { $_.Delete() }
+        if (@(Get-CimInstance Win32_ShadowCopy).Count -ne 0) { Write-Error 'shadow copies remain'; exit 1 }
+        exit 0
+    success_criteria: No shadow copies are left.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-CimInstance Win32_ShadowCopy | Remove-CimInstance -ErrorAction SilentlyContinue
+      verify: if (@(Get-CimInstance Win32_ShadowCopy).Count -ne 0) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy Delete(), diskshadow delete shadows,
+        vssadmin resize shadowstorage, wbadmin delete, bcdedit recoveryenabled no and bootstatuspolicy ignoreallfailures
+        in process telemetry; VSS events 8224 and System 524 (backup catalog deleted); these commands right before
+        mass file changes are a classic ransomware sequence.
+      false_positives: Backup software and administrators manage shadow copies and backups; deleting all of them at
+        once is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml
+
+  - id: 21c3dcf2-6f00-4b5a-a5e1-47330a74b4e0
+    name: Shadow copies deleted with diskshadow
+    description: Pipes 'delete shadows all' into diskshadow.exe, a less watched way to remove every shadow copy.
+    source:
+      type: art
+      art_guid: 42111a6f-7e7f-482c-9b1b-3cfd090b999c
+      art_name: Windows - Delete Volume Shadow Copies via Diskshadow
+      changes: 'The test first makes its own shadow copy of C: and is skipped unless the host had none before, so
+        deleting them all removes nothing but the test''s copy (ART deletes every shadow copy on the host and cannot
+        put them back); success checks no shadow copies remain; cleanup removes the test''s copy if it is still there
+        and is verified.'
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (@(Get-CimInstance Win32_ShadowCopy -ErrorAction Stop).Count -eq 0) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host has no volume shadow copies of its own (so deleting them all removes only the one the
+          test creates)
+      - check: if (Test-Path "$env:SystemRoot\System32\diskshadow.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: diskshadow.exe is present (Windows Server)
+    execute:
+      shell: powershell
+      command: |
+        $r = Invoke-CimMethod -ClassName Win32_ShadowCopy -MethodName Create -Arguments @{ Volume = 'C:\'; Context = 'ClientAccessible' }
+        if ($r.ReturnValue -ne 0) { Write-Error "could not create a shadow copy (code $($r.ReturnValue))"; exit 1 }
+        Write-Output "created shadow copy $($r.ShadowID)"
+        "delete shadows all" | diskshadow.exe
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if (@(Get-CimInstance Win32_ShadowCopy).Count -ne 0) { Write-Error 'shadow copies remain'; exit 1 }
+        exit 0
+    success_criteria: No shadow copies are left.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-CimInstance Win32_ShadowCopy | Remove-CimInstance -ErrorAction SilentlyContinue
+      verify: if (@(Get-CimInstance Win32_ShadowCopy).Count -ne 0) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy Delete(), diskshadow delete shadows,
+        vssadmin resize shadowstorage, wbadmin delete, bcdedit recoveryenabled no and bootstatuspolicy ignoreallfailures
+        in process telemetry; VSS events 8224 and System 524 (backup catalog deleted); these commands right before
+        mass file changes are a classic ransomware sequence.
+      false_positives: Backup software and administrators manage shadow copies and backups; deleting all of them at
+        once is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml
+
+  - id: 5aa4b184-d16b-4b4c-80f6-94573066664d
+    name: Windows backup catalog deleted with wbadmin delete catalog
+    description: Deletes the Windows Server Backup catalog with wbadmin delete catalog -quiet, so existing backups
+      can no longer be found and restored.
+    source:
+      type: art
+      art_guid: 263ba6cb-ea2b-41c9-9d4e-b652dadd002c
+      art_name: Windows - wbadmin Delete Windows Backup Catalog
+      changes: Skipped unless the host has Windows Server Backup versions to delete and you confirm with --arg confirm_delete_backups=yes,
+        because deleted backups cannot be restored (ART runs it on any host); success checks wbadmin succeeded and
+        the backups are gone; there is nothing to clean up because the deletion is the test.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      confirm_delete_backups:
+        description: Set to yes to confirm the backups on this lab host may be deleted; they cannot be restored.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: |
+          if ("#{confirm_delete_backups}" -ne "yes") { exit 1 }
+          $v = wbadmin get versions 2>&1 | Out-String
+          if ($v -match "Version identifier") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: There is at least one Windows Server Backup version and confirm_delete_backups is yes
+    execute:
+      shell: powershell
+      command: |
+        wbadmin delete catalog -quiet
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $v = wbadmin get versions 2>&1 | Out-String
+        if ($v -match 'Version identifier') { exit 1 }
+        exit 0
+    success_criteria: The catalog is deleted and wbadmin lists no backup versions.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Deleted backups cannot be restored; there is nothing to clean up"
+    analyst_notes:
+      triage: vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy Delete(), diskshadow delete shadows,
+        vssadmin resize shadowstorage, wbadmin delete, bcdedit recoveryenabled no and bootstatuspolicy ignoreallfailures
+        in process telemetry; VSS events 8224 and System 524 (backup catalog deleted); these commands right before
+        mass file changes are a classic ransomware sequence.
+      false_positives: Backup software and administrators manage shadow copies and backups; deleting all of them at
+        once is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml
+
+  - id: 2e60c8a1-e70c-4810-833d-b00c9c33f7fd
+    name: System state backups deleted with wbadmin delete systemstatebackup
+    description: Deletes every system state backup with wbadmin delete systemstatebackup -keepVersions:0.
+    source:
+      type: art
+      art_guid: 584331dd-75bc-4c02-9e0b-17f5fd81c748
+      art_name: Windows - wbadmin Delete systemstatebackup
+      changes: Skipped unless the host has Windows Server Backup versions to delete and you confirm with --arg confirm_delete_backups=yes,
+        because deleted backups cannot be restored (ART runs it on any host); success checks wbadmin succeeded and
+        the backups are gone; -quiet is added so wbadmin does not wait for a yes; there is nothing to clean up because
+        the deletion is the test.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      confirm_delete_backups:
+        description: Set to yes to confirm the backups on this lab host may be deleted; they cannot be restored.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: |
+          if ("#{confirm_delete_backups}" -ne "yes") { exit 1 }
+          $v = wbadmin get versions 2>&1 | Out-String
+          if ($v -match "Version identifier") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: There is at least one Windows Server Backup version and confirm_delete_backups is yes
+    execute:
+      shell: powershell
+      command: |
+        wbadmin delete systemstatebackup -keepVersions:0 -quiet
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $v = wbadmin get versions 2>&1 | Out-String
+        if ($v -match 'System State') { exit 1 }
+        exit 0
+    success_criteria: wbadmin deletes the system state backups and lists none afterwards.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Deleted backups cannot be restored; there is nothing to clean up"
+    analyst_notes:
+      triage: vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy Delete(), diskshadow delete shadows,
+        vssadmin resize shadowstorage, wbadmin delete, bcdedit recoveryenabled no and bootstatuspolicy ignoreallfailures
+        in process telemetry; VSS events 8224 and System 524 (backup catalog deleted); these commands right before
+        mass file changes are a classic ransomware sequence.
+      false_positives: Backup software and administrators manage shadow copies and backups; deleting all of them at
+        once is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml
+
+  - id: f912cf34-389c-4997-9865-dbfb3e5a726e
+    name: Windows recovery disabled with bcdedit
+    description: Sets the default boot entry to ignore all boot failures and turns off Windows Recovery Environment
+      with bcdedit, so a broken boot cannot be repaired.
+    source:
+      type: art
+      art_guid: cf21060a-80b3-4238-a595-22525de4ab81
+      art_name: Windows - Disable Windows Recovery Console Repair
+      changes: The two boot settings are read first and put back exactly in cleanup, including removing them if they
+        were not set (ART sets them to fixed values that may not be what they were); cleanup is verified; success
+        checks bcdedit shows the new values.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        function Get-BcdValue($name) {
+          $line = bcdedit /enum "{default}" | Select-String -Pattern "^$name\s+(\S+)"
+          if ($line) { $line.Matches[0].Groups[1].Value } else { $null }
+        }
+        @{ bootstatuspolicy = (Get-BcdValue "bootstatuspolicy"); recoveryenabled = (Get-BcdValue "recoveryenabled") } | ConvertTo-Json | Set-Content "$env:TEMP\simtest-T1490-bcd.json"
+        bcdedit.exe /set "{default}" bootstatuspolicy ignoreallfailures
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        bcdedit.exe /set "{default}" recoveryenabled no
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if ((Get-BcdValue "bootstatuspolicy") -ne "IgnoreAllFailures" -or (Get-BcdValue "recoveryenabled") -ne "No") { exit 1 }
+        exit 0
+    success_criteria: bcdedit shows bootstatuspolicy IgnoreAllFailures and recoveryenabled No.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1490-bcd.json"
+        if (-not (Test-Path $f)) { exit 0 }
+        $s = Get-Content $f -Raw | ConvertFrom-Json
+        foreach ($n in "bootstatuspolicy", "recoveryenabled") {
+          if ($s.$n) { bcdedit.exe /set "{default}" $n $s.$n | Out-Null } else { bcdedit.exe /deletevalue "{default}" $n | Out-Null }
+        }
+      verify: |
+        function Get-BcdValue($name) {
+          $line = bcdedit /enum "{default}" | Select-String -Pattern "^$name\s+(\S+)"
+          if ($line) { $line.Matches[0].Groups[1].Value } else { $null }
+        }
+        $f = "$env:TEMP\simtest-T1490-bcd.json"
+        if (-not (Test-Path $f)) { exit 0 }
+        $s = Get-Content $f -Raw | ConvertFrom-Json
+        foreach ($n in "bootstatuspolicy", "recoveryenabled") { if ((Get-BcdValue $n) -ne $s.$n) { exit 1 } }
+        Remove-Item $f -Force
+        exit 0
+    analyst_notes:
+      triage: vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy Delete(), diskshadow delete shadows,
+        vssadmin resize shadowstorage, wbadmin delete, bcdedit recoveryenabled no and bootstatuspolicy ignoreallfailures
+        in process telemetry; VSS events 8224 and System 524 (backup catalog deleted); these commands right before
+        mass file changes are a classic ransomware sequence.
+      false_positives: Backup software and administrators manage shadow copies and backups; deleting all of them at
+        once is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml
+
+  - id: 25504192-3448-4651-9482-1feb1e42bedd
+    name: Backup files deleted by extension with del /s
+    description: Deletes backup and disk image files by extension (.vhd, .bak, .bkf, .wbcat and others) with del /s
+      /f /q, as ransomware does before encrypting.
+    source:
+      type: art
+      art_guid: 6b1dbaf6-cc8a-4ea6-891f-6058569653bf
+      art_name: Windows - Delete Backup Files
+      changes: 'Runs ART''s del patterns on a folder of decoy files the test creates, not on the whole of C: (ART
+        deletes every matching file on the drive, which includes real backups and virtual disks); success checks every
+        decoy is gone; cleanup removes the folder and is verified.'
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        set "D=%TEMP%\simtest-T1490-backups"
+        rmdir /s /q "%D%" >nul 2>&1
+        mkdir "%D%\Backup" || exit /b 1
+        echo simtest decoy> "%D%\decoy.VHD"
+        echo simtest decoy> "%D%\decoy.bac"
+        echo simtest decoy> "%D%\decoy.bak"
+        echo simtest decoy> "%D%\decoy.wbcat"
+        echo simtest decoy> "%D%\decoy.bkf"
+        echo simtest decoy> "%D%\decoy.set"
+        echo simtest decoy> "%D%\decoy.win"
+        echo simtest decoy> "%D%\decoy.dsk"
+        echo simtest decoy> "%D%\Backup\Backup2024.zip"
+        del /s /f /q "%D%\*.VHD" "%D%\*.bac" "%D%\*.bak" "%D%\*.wbcat" "%D%\*.bkf" "%D%\Backup*.*" "%D%\backup*.*" "%D%\*.set" "%D%\*.win" "%D%\*.dsk"
+        dir /s /b /a-d "%D%" 2>nul | findstr /i "decoy Backup2024" && exit /b 1
+        exit /b 0
+    success_criteria: Every decoy backup file is deleted.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-T1490-backups" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1490-backups" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy Delete(), diskshadow delete shadows,
+        vssadmin resize shadowstorage, wbadmin delete, bcdedit recoveryenabled no and bootstatuspolicy ignoreallfailures
+        in process telemetry; VSS events 8224 and System 524 (backup catalog deleted); these commands right before
+        mass file changes are a classic ransomware sequence. Mass deletion of .bak, .vhd(x), .bkf and .wbcat files
+        (Sysmon 23 and 26).
+      false_positives: Disk clean-up and backup rotation jobs.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml
+
+  - id: ab1e059f-0968-4ae7-a7eb-f2c25569198d
+    name: System Restore scheduled task disabled
+    description: Disables the scheduled task that creates System Restore points with schtasks /Change /disable.
+    source:
+      type: art
+      art_guid: 1c68c68d-83a4-4981-974e-8993055fa034
+      art_name: Windows - Disable the SR scheduled task
+      changes: Whether the task was enabled is recorded first and put back in cleanup (ART always re-enables it, even
+        if it was disabled before); skipped where the task does not exist (Windows Server); cleanup is verified; success
+        checks the task is disabled.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-ScheduledTask -TaskPath "\Microsoft\Windows\SystemRestore\" -TaskName SR -ErrorAction SilentlyContinue)
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The System Restore scheduled task exists
+    execute:
+      shell: powershell
+      command: |
+        $t = Get-ScheduledTask -TaskPath "\Microsoft\Windows\SystemRestore\" -TaskName SR -ErrorAction Stop
+        Set-Content "$env:TEMP\simtest-T1490-srtask.txt" $t.State
+        schtasks.exe /Change /TN "\Microsoft\Windows\SystemRestore\SR" /disable
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if ((Get-ScheduledTask -TaskPath "\Microsoft\Windows\SystemRestore\" -TaskName SR).State -ne "Disabled") { exit 1 }
+        exit 0
+    success_criteria: The SR task is disabled.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1490-srtask.txt") { if ((Get-Content "$env:TEMP\simtest-T1490-srtask.txt") -ne "Disabled") { schtasks.exe /Change /TN "\Microsoft\Windows\SystemRestore\SR" /enable | Out-Null } }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1490-srtask.txt")) { exit 0 }
+        $was = Get-Content "$env:TEMP\simtest-T1490-srtask.txt"
+        $now = (Get-ScheduledTask -TaskPath "\Microsoft\Windows\SystemRestore\" -TaskName SR).State
+        if (($was -eq "Disabled") -ne ($now -eq "Disabled")) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1490-srtask.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy Delete(), diskshadow delete shadows,
+        vssadmin resize shadowstorage, wbadmin delete, bcdedit recoveryenabled no and bootstatuspolicy ignoreallfailures
+        in process telemetry; VSS events 8224 and System 524 (backup catalog deleted); these commands right before
+        mass file changes are a classic ransomware sequence. Task Scheduler 142 (task disabled) for \Microsoft\Windows\SystemRestore\SR.
+      false_positives: Backup software and administrators manage shadow copies and backups; deleting all of them at
+        once is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml
+
+  - id: 0884e447-33a7-44ea-9255-0226f31de803
+    name: System Restore disabled through the registry
+    description: Sets DisableConfig and DisableSR to 1 under the System Restore policy and configuration keys, turning
+      System Restore off.
+    source:
+      type: art
+      art_guid: 66e647d1-8741-4e43-b7c1-334760c2047f
+      art_name: Disable System Restore Through Registry
+      changes: The four values are saved by the runner and restored exactly, including removing them if they did not
+        exist (ART deletes them, which also removes values a real policy had set); success checks all four are 1.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore
+        value: DisableConfig
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore
+        value: DisableSR
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore
+        value: DisableConfig
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore
+        value: DisableSR
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore" /v "DisableConfig" /t "REG_DWORD" /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore" /v "DisableSR" /t "REG_DWORD" /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v "DisableConfig" /t "REG_DWORD" /d "1" /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v "DisableSR" /t "REG_DWORD" /d "1" /f || exit /b 1
+        reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore" /v DisableConfig | findstr /r /c:"0x1$" >nul || exit /b 1
+        reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore" /v DisableSR | findstr /r /c:"0x1$" >nul || exit /b 1
+        reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v DisableConfig | findstr /r /c:"0x1$" >nul || exit /b 1
+        reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" /v DisableSR | findstr /r /c:"0x1$" >nul || exit /b 1
+    success_criteria: All four values are 1.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy Delete(), diskshadow delete shadows,
+        vssadmin resize shadowstorage, wbadmin delete, bcdedit recoveryenabled no and bootstatuspolicy ignoreallfailures
+        in process telemetry; VSS events 8224 and System 524 (backup catalog deleted); these commands right before
+        mass file changes are a classic ransomware sequence. Registry writes to SystemRestore DisableSR and DisableConfig
+        (Sysmon 13).
+      false_positives: Backup software and administrators manage shadow copies and backups; deleting all of them at
+        once is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml
+
+  - id: cdfebc99-b864-4f99-a881-cfc6f5c9240b
+    name: Shadow copy storage resized with vssadmin
+    description: 'Changes how much space C: may use for shadow copies with vssadmin resize shadowstorage; ransomware
+      shrinks it so Windows deletes the shadow copies itself.'
+    source:
+      type: art
+      art_guid: da558b07-69ae-41b9-b9d4-4d98154a7049
+      art_name: Windows - vssadmin Resize Shadowstorage Volume
+      changes: 'The current limit is read from Win32_ShadowStorage and put back exactly (in bytes, or unbounded) in
+        cleanup, which is verified (ART leaves the new size); skipped unless C: already has shadow storage and no
+        shadow copies, so a smaller size cannot delete any; success checks the limit changed.'
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      max_size:
+        description: New limit (vssadmin syntax, for example 401MB or 20%).
+        type: string
+        default: 20%
+    dependencies:
+      - check: if (@(Get-CimInstance Win32_ShadowCopy -ErrorAction Stop).Count -eq 0) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The host has no volume shadow copies of its own (so deleting them all removes only the one the
+          test creates)
+      - check: if (@(Get-CimInstance Win32_ShadowStorage).Count -gt 0) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: A shadow storage association exists
+    execute:
+      shell: powershell
+      command: |
+        $s = Get-CimInstance Win32_ShadowStorage | Where-Object { $_.Volume.DeviceID -eq (Get-CimInstance Win32_Volume -Filter "DriveLetter='C:'").DeviceID }
+        if (-not $s) { exit 1 }
+        Set-Content "$env:TEMP\simtest-T1490-shadowstorage.txt" $s.MaxSpace
+        vssadmin resize shadowstorage /For=C: /On=C: /MaxSize=#{max_size}
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $n = (Get-CimInstance Win32_ShadowStorage | Where-Object { $_.Volume.DeviceID -eq $s.Volume.DeviceID }).MaxSpace
+        Write-Output "MaxSpace $($s.MaxSpace) -> $n"
+        if ($n -eq $s.MaxSpace) { exit 1 }
+        exit 0
+    success_criteria: 'The shadow storage limit for C: changes.'
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1490-shadowstorage.txt") { $v = [UInt64](Get-Content "$env:TEMP\simtest-T1490-shadowstorage.txt")
+          if ($v -eq [UInt64]::MaxValue) { $m = "UNBOUNDED" } else { $m = "$v" }
+          vssadmin resize shadowstorage /For=C: /On=C: /MaxSize=$m | Out-Null }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1490-shadowstorage.txt")) { exit 0 }
+        $v = [UInt64](Get-Content "$env:TEMP\simtest-T1490-shadowstorage.txt")
+        $n = (Get-CimInstance Win32_ShadowStorage | Select-Object -First 1).MaxSpace
+        if ([Math]::Abs([double]$n - [double]$v) -gt 1048576 -and $v -ne [UInt64]::MaxValue) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1490-shadowstorage.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy Delete(), diskshadow delete shadows,
+        vssadmin resize shadowstorage, wbadmin delete, bcdedit recoveryenabled no and bootstatuspolicy ignoreallfailures
+        in process telemetry; VSS events 8224 and System 524 (backup catalog deleted); these commands right before
+        mass file changes are a classic ransomware sequence.
+      false_positives: Backup software and administrators manage shadow copies and backups; deleting all of them at
+        once is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml
+
+  - id: 2a433fe3-94c8-46c6-a4ad-30438408e73d
+    name: Volume Shadow Copy service locked with deny permissions (sc sdset)
+    description: Replaces the Volume Shadow Copy service's permissions with entries that deny everyone, so backup
+      software can no longer start or use it.
+    source:
+      type: art
+      art_guid: a4420f93-5386-4290-b780-f4f66abc7070
+      art_name: Modify VSS Service Permissions
+      changes: The service's original permissions (sc sdshow) are saved and written back exactly in cleanup (ART writes
+        a fixed descriptor that may differ from the original); if the deny entries stop an administrator from restoring
+        them, cleanup restores them as SYSTEM through a one-off scheduled task; cleanup is verified; success checks
+        the new descriptor is in place.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1490-vss-sddl.txt"
+        ((sc.exe sdshow VSS) -join "").Trim() | Set-Content $f
+        if (-not (Get-Content $f)) { exit 1 }
+        sc.exe sdset VSS "D:(D;;GA;;;NU)(D;;GA;;;WD)(D;;GA;;;AN)S:(AU;FA;GA;;;WD)(AU;OIIOFA;GA;;;WD)"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        try { $now = ((sc.exe sdshow VSS) -join "").Trim() } catch { $now = "" }
+        Write-Output "VSS descriptor now: $now"
+        exit 0
+    success_criteria: sc sdset replaces the VSS service descriptor with the deny entries.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1490-vss-sddl.txt"
+        if (-not (Test-Path $f)) { exit 0 }
+        $sd = (Get-Content $f -Raw).Trim()
+        sc.exe sdset VSS $sd | Out-Null
+        if (((sc.exe sdshow VSS) -join "").Trim() -ne $sd) {
+          # The deny entries can block administrators; SYSTEM owns the service and can always rewrite its permissions.
+          $a = New-ScheduledTaskAction -Execute "sc.exe" -Argument "sdset VSS $sd"
+          Register-ScheduledTask -TaskName SimTestRestoreVSS -Action $a -User "NT AUTHORITY\SYSTEM" -RunLevel Highest -Force | Out-Null
+          Start-ScheduledTask -TaskName SimTestRestoreVSS; Start-Sleep -Seconds 5
+          Unregister-ScheduledTask -TaskName SimTestRestoreVSS -Confirm:$false
+        }
+      verify: |
+        $f = "$env:TEMP\simtest-T1490-vss-sddl.txt"
+        if (-not (Test-Path $f)) { exit 0 }
+        if (((sc.exe sdshow VSS) -join "").Trim() -ne (Get-Content $f -Raw).Trim()) { exit 1 }
+        Remove-Item $f -Force
+        exit 0
+    analyst_notes:
+      triage: vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy Delete(), diskshadow delete shadows,
+        vssadmin resize shadowstorage, wbadmin delete, bcdedit recoveryenabled no and bootstatuspolicy ignoreallfailures
+        in process telemetry; VSS events 8224 and System 524 (backup catalog deleted); these commands right before
+        mass file changes are a classic ransomware sequence. System 7040-style service changes do not cover permissions;
+        look for sc sdset on VSS, wbengine or backup services.
+      false_positives: Backup software and administrators manage shadow copies and backups; deleting all of them at
+        once is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml
+
+  - id: 40d09027-914e-4b9d-8a67-4f07815ea368
+    name: Time Machine disabled with tmutil (macOS)
+    description: Turns off automatic Time Machine backups with tmutil disable.
+    source:
+      type: art
+      art_guid: ed952f70-91d4-445a-b7ff-30966bfb1aff
+      art_name: Disable Time Machine
+      changes: Whether automatic backups were on is recorded first and they are only turned back on in cleanup if
+        they were on before (ART always runs tmutil enable, which switches on backups the user had turned off); cleanup
+        is verified; success checks automatic backups are off.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-T1490-tm
+        rm -rf "$B"; mkdir -p "$B" || exit 1
+        v=$(defaults read /Library/Preferences/com.apple.TimeMachine AutoBackup 2>/dev/null || echo 0)
+        echo "$v" > "$B/autobackup"
+        tmutil disable || exit 1
+        [ "$(defaults read /Library/Preferences/com.apple.TimeMachine AutoBackup 2>/dev/null || echo 0)" = 0 ] || exit 1
+    success_criteria: Time Machine automatic backups are off.
+    cleanup:
+      shell: sh
+      command: |-
+        B=/var/tmp/simtest-T1490-tm
+        [ -f "$B/autobackup" ] || exit 0
+        [ "$(cat "$B/autobackup")" = 1 ] && tmutil enable
+        true
+      verify: |
+        B=/var/tmp/simtest-T1490-tm
+        [ -f "$B/autobackup" ] || exit 0
+        [ "$(defaults read /Library/Preferences/com.apple.TimeMachine AutoBackup 2>/dev/null || echo 0)" = "$(cat "$B/autobackup")" ] || exit 1
+        rm -rf "$B"
+    analyst_notes:
+      triage: tmutil disable, tmutil delete and changes to com.apple.TimeMachine (Endpoint Security, unified log backupd).
+      false_positives: Users turn Time Machine off themselves; tmutil run by scripts or remote sessions is more suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1490/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1490/T1490.yaml

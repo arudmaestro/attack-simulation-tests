@@ -159,9 +159,8 @@ tests:
       type: art
       art_guid: a2d71eee-a353-4232-9f86-54f4288dd8c1
       art_name: Find machines where user has local admin access (PowerView)
-      changes: PowerView comes from the hash-pinned manifest at the older commit ART uses, because these functions
-        were renamed in later PowerView; errors are caught so a blocked load fails the test; success checks the function
-        ran.
+      changes: PowerView comes from the hash-pinned manifest at the commit ART uses (f94a5d2, PowerView 3.0); errors
+        are caught so a blocked load fails the test; success checks the function ran.
     platforms:
       - windows
     privilege: user
@@ -204,9 +203,9 @@ tests:
       type: art
       art_guid: a5f0d9f8-d3c9-46c0-8378-846ddd6b1cbd
       art_name: Find local admins on all machines in domain (PowerView)
-      changes: PowerView comes from the hash-pinned manifest at the older commit ART uses, because these functions
-        were renamed in later PowerView; errors are caught so a blocked load fails the test; success checks the function
-        ran.
+      changes: Uses PowerView 2.0 (PowerSploit commit f650520, manifest tool powerview-2), hash-pinned.
+        ART loads commit f94a5d2 (PowerView 3.0), where Invoke-EnumerateLocalAdmin no longer exists, so ART's test always fails;
+        errors are caught so a blocked load fails the test; success checks the function ran.
     platforms:
       - windows
     privilege: user
@@ -218,14 +217,14 @@ tests:
       av_trigger_likely: true
       network_activity: internal
     dependencies:
-      - tool: powerview-f94a5d2
+      - tool: powerview-2
       - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
         shell: powershell
         description: The host is domain-joined
     execute:
       shell: powershell
       command: |
-        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview-f94a5d2}")
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview-2}")
         if (-not (Get-Command Invoke-EnumerateLocalAdmin -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
         try { Invoke-EnumerateLocalAdmin -Verbose -ErrorAction Stop } catch { Write-Error $_; exit 1 }
     success_criteria: PowerView loads and the function runs.
@@ -250,9 +249,9 @@ tests:
       type: art
       art_guid: 64fdb43b-5259-467a-b000-1b02c00e510a
       art_name: Find Local Admins via Group Policy (PowerView)
-      changes: PowerView comes from the hash-pinned manifest at the older commit ART uses, because these functions
-        were renamed in later PowerView; errors are caught so a blocked load fails the test; success checks the function
-        ran.
+      changes: Uses PowerView 2.0 (PowerSploit commit f650520, manifest tool powerview-2), hash-pinned.
+        ART loads commit f94a5d2 (PowerView 3.0), where Find-GPOComputerAdmin no longer exists, so ART's test always fails;
+        errors are caught so a blocked load fails the test; success checks the function ran.
     platforms:
       - windows
     privilege: user
@@ -264,14 +263,14 @@ tests:
       av_trigger_likely: true
       network_activity: internal
     dependencies:
-      - tool: powerview-f94a5d2
+      - tool: powerview-2
       - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
         shell: powershell
         description: The host is domain-joined
     execute:
       shell: powershell
       command: |
-        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview-f94a5d2}")
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview-2}")
         if (-not (Get-Command Find-GPOComputerAdmin -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
         try { Find-GPOComputerAdmin -ComputerName #{computer_name} -Verbose -ErrorAction Stop } catch { Write-Error $_; exit 1 }
     success_criteria: PowerView loads and the function runs.

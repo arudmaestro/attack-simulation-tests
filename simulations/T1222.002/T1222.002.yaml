@@ -1,0 +1,664 @@
+attack_technique: T1222.002
+display_name: 'File and Directory Permissions Modification: Linux and Mac Permissions'
+tactics:
+  - defense-impairment
+description: |
+  Adversaries change file modes, owners and attributes on Linux and macOS to get at protected files or to protect their own. Typical examples: making a payload executable or world-writable, giving a binary to root before setting setuid, and removing the immutable attribute from crontabs, SSH keys or binaries (chattr -i, chflags) before rewriting them. Malware can also make the system calls directly, which no chmod or chown process shows.
+
+  Every test works on files it creates itself, never on real system files.
+defenses:
+  - Auditing the permission-change system calls (auditd rules on chmod, fchmod, fchmodat, chown and the related
+    calls) for sensitive paths.
+  - File integrity monitoring on cron spools, SSH key folders, sudoers and system binaries.
+  - Mounting /tmp, /var/tmp and /dev/shm with noexec where the workload allows it.
+tests:
+  - id: b991a8e3-e683-4f6d-8aaf-b722e9c5e63d
+    name: Mode changed with chmod (numeric)
+    description: Changes a folder's mode with chmod and a numeric mode.
+    source:
+      type: art
+      art_guid: 34ca1464-de9d-40c6-8c77-690adf36a135
+      art_name: chmod - Change file or folder mode (numeric mode)
+      changes: Works on a folder the test creates with a known starting mode (ART changes the mode of its own atomics
+        folder, which may not exist and is never put back); success checks the mode really changed; cleanup removes
+        the folder and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      numeric_mode:
+        description: Mode to set.
+        type: string
+        default: '755'
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-t1222-num
+        rm -rf "$D"; mkdir -p "$D/sub" && echo simtest > "$D/sub/file.txt" && chmod -R 700 "$D" || exit 1
+        mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+        before=$(mode "$D")
+        chmod #{numeric_mode} "$D" || exit 1
+        after=$(mode "$D"); echo "$D: $before -> $after"
+        [ "$after" = "#{numeric_mode}" ] || exit 1
+    success_criteria: The folder's mode changed as requested.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-t1222-num"
+      verify: '[ ! -e "/tmp/simtest-t1222-num" ]'
+    analyst_notes:
+      triage: chmod, chown, chattr and chflags in process telemetry, above all on /tmp, /dev/shm, /var/tmp, cron spools,
+        SSH key folders and binaries; auditd rules on the chmod, fchmod, fchmodat, chown, fchown, lchown and fchownat
+        system calls, which also catch programs that change permissions without running chmod; Endpoint Security setattr
+        and setmode events on macOS.
+      false_positives: Package managers, installers, configuration management and build scripts change modes and owners
+        constantly; focus on unusual parents, paths and accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.002/T1222.002.yaml
+
+  - id: 005914ff-4d75-4a70-a357-6bb29df1f035
+    name: Mode changed with chmod (symbolic)
+    description: Changes a folder's mode with chmod and a symbolic mode (default a+w, world-writable).
+    source:
+      type: art
+      art_guid: fc9d6695-d022-4a80-91b1-381f5c35aff3
+      art_name: chmod - Change file or folder mode (symbolic mode)
+      changes: Works on a folder the test creates with a known starting mode (ART changes the mode of its own atomics
+        folder, which may not exist and is never put back); success checks the mode really changed; cleanup removes
+        the folder and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      symbolic_mode:
+        description: Symbolic mode to apply.
+        type: string
+        default: a+w
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-t1222-sym
+        rm -rf "$D"; mkdir -p "$D/sub" && echo simtest > "$D/sub/file.txt" && chmod -R 700 "$D" || exit 1
+        mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+        before=$(mode "$D")
+        chmod #{symbolic_mode} "$D" || exit 1
+        after=$(mode "$D"); echo "$D: $before -> $after"
+        [ "$after" != "$before" ] || exit 1
+    success_criteria: The folder's mode changed as requested.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-t1222-sym"
+      verify: '[ ! -e "/tmp/simtest-t1222-sym" ]'
+    analyst_notes:
+      triage: chmod, chown, chattr and chflags in process telemetry, above all on /tmp, /dev/shm, /var/tmp, cron spools,
+        SSH key folders and binaries; auditd rules on the chmod, fchmod, fchmodat, chown, fchown, lchown and fchownat
+        system calls, which also catch programs that change permissions without running chmod; Endpoint Security setattr
+        and setmode events on macOS.
+      false_positives: Package managers, installers, configuration management and build scripts change modes and owners
+        constantly; focus on unusual parents, paths and accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.002/T1222.002.yaml
+
+  - id: b5052d0a-7122-44a2-a6b7-47cca3871793
+    name: Mode changed recursively with chmod -R (numeric)
+    description: Changes the mode of a folder and everything in it with chmod -R and a numeric mode.
+    source:
+      type: art
+      art_guid: ea79f937-4a4d-4348-ace6-9916aec453a4
+      art_name: chmod - Change file or folder mode (numeric mode) recursively
+      changes: Works on a folder the test creates with a known starting mode (ART changes the mode of its own atomics
+        folder, which may not exist and is never put back); success checks the mode really changed; cleanup removes
+        the folder and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      numeric_mode:
+        description: Mode to set.
+        type: string
+        default: '755'
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-t1222-rnum
+        rm -rf "$D"; mkdir -p "$D/sub" && echo simtest > "$D/sub/file.txt" && chmod -R 700 "$D" || exit 1
+        mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+        before=$(mode "$D")
+        chmod -R #{numeric_mode} "$D" || exit 1
+        after=$(mode "$D"); echo "$D: $before -> $after"
+        [ "$after" = "#{numeric_mode}" ] || exit 1
+        fafter=$(mode "$D/sub/file.txt"); echo "$D/sub/file.txt: 700 -> $fafter"
+        [ "$fafter" != 700 ] || exit 1
+    success_criteria: The folder's mode and the mode of everything inside it changed as requested.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-t1222-rnum"
+      verify: '[ ! -e "/tmp/simtest-t1222-rnum" ]'
+    analyst_notes:
+      triage: chmod, chown, chattr and chflags in process telemetry, above all on /tmp, /dev/shm, /var/tmp, cron spools,
+        SSH key folders and binaries; auditd rules on the chmod, fchmod, fchmodat, chown, fchown, lchown and fchownat
+        system calls, which also catch programs that change permissions without running chmod; Endpoint Security setattr
+        and setmode events on macOS.
+      false_positives: Package managers, installers, configuration management and build scripts change modes and owners
+        constantly; focus on unusual parents, paths and accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.002/T1222.002.yaml
+
+  - id: 78a0b1b1-9d25-40a8-a938-f33b42098108
+    name: Mode changed recursively with chmod -R (symbolic)
+    description: Changes the mode of a folder and everything in it with chmod -R and a symbolic mode.
+    source:
+      type: art
+      art_guid: 0451125c-b5f6-488f-993b-5a32b09f7d8f
+      art_name: chmod - Change file or folder mode (symbolic mode) recursively
+      changes: Works on a folder the test creates with a known starting mode (ART changes the mode of its own atomics
+        folder, which may not exist and is never put back); success checks the mode really changed; cleanup removes
+        the folder and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      symbolic_mode:
+        description: Symbolic mode to apply.
+        type: string
+        default: a+w
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-t1222-rsym
+        rm -rf "$D"; mkdir -p "$D/sub" && echo simtest > "$D/sub/file.txt" && chmod -R 700 "$D" || exit 1
+        mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+        before=$(mode "$D")
+        chmod -R #{symbolic_mode} "$D" || exit 1
+        after=$(mode "$D"); echo "$D: $before -> $after"
+        [ "$after" != "$before" ] || exit 1
+        fafter=$(mode "$D/sub/file.txt"); echo "$D/sub/file.txt: 700 -> $fafter"
+        [ "$fafter" != 700 ] || exit 1
+    success_criteria: The folder's mode and the mode of everything inside it changed as requested.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-t1222-rsym"
+      verify: '[ ! -e "/tmp/simtest-t1222-rsym" ]'
+    analyst_notes:
+      triage: chmod, chown, chattr and chflags in process telemetry, above all on /tmp, /dev/shm, /var/tmp, cron spools,
+        SSH key folders and binaries; auditd rules on the chmod, fchmod, fchmodat, chown, fchown, lchown and fchownat
+        system calls, which also catch programs that change permissions without running chmod; Endpoint Security setattr
+        and setmode events on macOS.
+      false_positives: Package managers, installers, configuration management and build scripts change modes and owners
+        constantly; focus on unusual parents, paths and accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.002/T1222.002.yaml
+
+  - id: 08ea2c87-4a84-43a4-a26a-1e1ef1370c76
+    name: Owner and group changed with chown
+    description: Gives a file to root, owner and group, with chown.
+    source:
+      type: art
+      art_guid: d169e71b-85f9-44ec-8343-27093ff3dfc0
+      art_name: chown - Change file or folder ownership and group
+      changes: Works on files the test creates and first gives to the nobody account, so the change to root is real
+        (ART changes the owner of its own atomics files, which may not exist); the group defaults to 0 because macOS
+        has no group called root, so ART's root:root fails there; success checks the new owner (and group); cleanup
+        removes the files and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      owner:
+        description: New owner.
+        type: string
+        default: root
+      group:
+        description: New group, as a number (0 is root on Linux and wheel on macOS).
+        type: string
+        default: '0'
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-t1222-chown-g
+        rm -rf "$D"; mkdir -p "$D/sub" && echo simtest > "$D/sub/file.txt" || exit 1
+        chown -R nobody "$D" && chgrp -R "$(id -gn nobody)" "$D" || exit 1
+        own() { stat -c %u:%g "$1" 2>/dev/null || stat -f %u:%g "$1"; }
+        chown #{owner}:#{group} "$D/sub/file.txt" || exit 1
+        got=$(own "$D/sub/file.txt"); echo "$D/sub/file.txt now $got"
+        [ "$got" = "$(id -u #{owner}):#{group}" ] || exit 1
+    success_criteria: 'The file now belongs to #{owner} and group #{group}.'
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-t1222-chown-g"
+      verify: '[ ! -e "/tmp/simtest-t1222-chown-g" ]'
+    analyst_notes:
+      triage: chmod, chown, chattr and chflags in process telemetry, above all on /tmp, /dev/shm, /var/tmp, cron spools,
+        SSH key folders and binaries; auditd rules on the chmod, fchmod, fchmodat, chown, fchown, lchown and fchownat
+        system calls, which also catch programs that change permissions without running chmod; Endpoint Security setattr
+        and setmode events on macOS.
+      false_positives: Package managers, installers, configuration management and build scripts change modes and owners
+        constantly; focus on unusual parents, paths and accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.002/T1222.002.yaml
+
+  - id: 9004730c-476e-45ab-8371-2cbb339ea900
+    name: Owner and group changed recursively with chown -R
+    description: Gives a folder and everything in it to root, owner and group, with chown -R.
+    source:
+      type: art
+      art_guid: b78598be-ff39-448f-a463-adbf2a5b7848
+      art_name: chown - Change file or folder ownership and group recursively
+      changes: Works on files the test creates and first gives to the nobody account, so the change to root is real
+        (ART changes the owner of its own atomics files, which may not exist); the group defaults to 0 because macOS
+        has no group called root, so ART's root:root fails there; success checks the new owner (and group); cleanup
+        removes the files and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      owner:
+        description: New owner.
+        type: string
+        default: root
+      group:
+        description: New group, as a number (0 is root on Linux and wheel on macOS).
+        type: string
+        default: '0'
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-t1222-chown-rg
+        rm -rf "$D"; mkdir -p "$D/sub" && echo simtest > "$D/sub/file.txt" || exit 1
+        chown -R nobody "$D" && chgrp -R "$(id -gn nobody)" "$D" || exit 1
+        own() { stat -c %u:%g "$1" 2>/dev/null || stat -f %u:%g "$1"; }
+        chown -R #{owner}:#{group} "$D" || exit 1
+        got=$(own "$D/sub/file.txt"); echo "$D/sub/file.txt now $got"
+        [ "$got" = "$(id -u #{owner}):#{group}" ] || exit 1
+        [ "$(own "$D")" = "$(id -u #{owner}):#{group}" ] || exit 1
+    success_criteria: 'The folder and everything in it now belong to #{owner} and group #{group}.'
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-t1222-chown-rg"
+      verify: '[ ! -e "/tmp/simtest-t1222-chown-rg" ]'
+    analyst_notes:
+      triage: chmod, chown, chattr and chflags in process telemetry, above all on /tmp, /dev/shm, /var/tmp, cron spools,
+        SSH key folders and binaries; auditd rules on the chmod, fchmod, fchmodat, chown, fchown, lchown and fchownat
+        system calls, which also catch programs that change permissions without running chmod; Endpoint Security setattr
+        and setmode events on macOS.
+      false_positives: Package managers, installers, configuration management and build scripts change modes and owners
+        constantly; focus on unusual parents, paths and accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.002/T1222.002.yaml
+
+  - id: 96efff7b-d6ef-4a2b-9ff8-fa8e438813d2
+    name: Owner changed with chown
+    description: Gives a file to root with chown, leaving its group alone.
+    source:
+      type: art
+      art_guid: 967ba79d-f184-4e0e-8d09-6362b3162e99
+      art_name: chown - Change file or folder mode ownership only
+      changes: Works on files the test creates and first gives to the nobody account, so the change to root is real
+        (ART changes the owner of its own atomics files, which may not exist); the group defaults to 0 because macOS
+        has no group called root, so ART's root:root fails there; success checks the new owner (and group); cleanup
+        removes the files and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      owner:
+        description: New owner.
+        type: string
+        default: root
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-t1222-chown-
+        rm -rf "$D"; mkdir -p "$D/sub" && echo simtest > "$D/sub/file.txt" || exit 1
+        chown -R nobody "$D" && chgrp -R "$(id -gn nobody)" "$D" || exit 1
+        own() { stat -c %u:%g "$1" 2>/dev/null || stat -f %u:%g "$1"; }
+        chown #{owner} "$D/sub/file.txt" || exit 1
+        got=$(own "$D/sub/file.txt"); echo "$D/sub/file.txt now $got"
+        [ "$got" = "$(id -u #{owner}):$(id -g nobody)" ] || exit 1
+    success_criteria: 'The file now belongs to #{owner}.'
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-t1222-chown-"
+      verify: '[ ! -e "/tmp/simtest-t1222-chown-" ]'
+    analyst_notes:
+      triage: chmod, chown, chattr and chflags in process telemetry, above all on /tmp, /dev/shm, /var/tmp, cron spools,
+        SSH key folders and binaries; auditd rules on the chmod, fchmod, fchmodat, chown, fchown, lchown and fchownat
+        system calls, which also catch programs that change permissions without running chmod; Endpoint Security setattr
+        and setmode events on macOS.
+      false_positives: Package managers, installers, configuration management and build scripts change modes and owners
+        constantly; focus on unusual parents, paths and accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.002/T1222.002.yaml
+
+  - id: f95317b8-e0e5-493c-a158-220ac37bf251
+    name: Owner changed recursively with chown -R
+    description: Gives a folder and everything in it to root with chown -R, leaving the group alone.
+    source:
+      type: art
+      art_guid: 3b015515-b3d8-44e9-b8cd-6fa84faf30b2
+      art_name: chown - Change file or folder ownership recursively
+      changes: Works on files the test creates and first gives to the nobody account, so the change to root is real
+        (ART changes the owner of its own atomics files, which may not exist); the group defaults to 0 because macOS
+        has no group called root, so ART's root:root fails there; success checks the new owner (and group); cleanup
+        removes the files and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      owner:
+        description: New owner.
+        type: string
+        default: root
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-t1222-chown-r
+        rm -rf "$D"; mkdir -p "$D/sub" && echo simtest > "$D/sub/file.txt" || exit 1
+        chown -R nobody "$D" && chgrp -R "$(id -gn nobody)" "$D" || exit 1
+        own() { stat -c %u:%g "$1" 2>/dev/null || stat -f %u:%g "$1"; }
+        chown -R #{owner} "$D" || exit 1
+        got=$(own "$D/sub/file.txt"); echo "$D/sub/file.txt now $got"
+        [ "$got" = "$(id -u #{owner}):$(id -g nobody)" ] || exit 1
+        [ "$(own "$D")" = "$(id -u #{owner}):$(id -g nobody)" ] || exit 1
+    success_criteria: 'The folder and everything in it now belong to #{owner}.'
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-t1222-chown-r"
+      verify: '[ ! -e "/tmp/simtest-t1222-chown-r" ]'
+    analyst_notes:
+      triage: chmod, chown, chattr and chflags in process telemetry, above all on /tmp, /dev/shm, /var/tmp, cron spools,
+        SSH key folders and binaries; auditd rules on the chmod, fchmod, fchmodat, chown, fchown, lchown and fchownat
+        system calls, which also catch programs that change permissions without running chmod; Endpoint Security setattr
+        and setmode events on macOS.
+      false_positives: Package managers, installers, configuration management and build scripts change modes and owners
+        constantly; focus on unusual parents, paths and accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.002/T1222.002.yaml
+
+  - id: 2fdf9316-b2b1-4e83-9ae8-d85b795382a7
+    name: Immutable attribute removed with chattr -i
+    description: Marks a test file immutable with chattr +i, then removes the attribute with chattr -i, as cryptominers
+      and ransomware do before rewriting cron files, SSH keys or binaries.
+    source:
+      type: art
+      art_guid: e7469fe2-ad41-4382-8965-99b94dd3c13f
+      art_name: chattr - Remove immutable file attribute
+      changes: Works on a file the test creates and marks immutable first (ART runs chattr -i on root's real crontab,
+        /var/spool/cron/root); runs on Linux only, because macOS has no chattr; the file lives in /var/tmp because
+        /tmp is often tmpfs, which has no such attribute; success checks lsattr no longer shows i; cleanup removes
+        the file and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v chattr >/dev/null 2>&1 && command -v lsattr >/dev/null 2>&1
+        shell: sh
+        description: chattr and lsattr are installed
+      - check: f=/var/tmp/.simtest-attr-probe; touch $f && lsattr $f >/dev/null 2>&1; r=$?; rm -f $f; exit $r
+        shell: sh
+        description: /var/tmp is on a file system that supports file attributes
+    execute:
+      shell: sh
+      command: |
+        F=/var/tmp/simtest-t1222-immutable.txt
+        rm -f "$F"; echo simtest > "$F" && chattr +i "$F" || exit 1
+        lsattr "$F" | awk '{print $1}' | grep -q i || exit 1
+        chattr -i "$F" || exit 1
+        lsattr "$F"
+        lsattr "$F" | awk '{print $1}' | grep -q i && exit 1
+        exit 0
+    success_criteria: The test file no longer has the immutable attribute.
+    cleanup:
+      shell: sh
+      command: chattr -i "/var/tmp/simtest-t1222-immutable.txt" 2>/dev/null; rm -f "/var/tmp/simtest-t1222-immutable.txt"
+      verify: '[ ! -e "/var/tmp/simtest-t1222-immutable.txt" ]'
+    analyst_notes:
+      triage: chmod, chown, chattr and chflags in process telemetry, above all on /tmp, /dev/shm, /var/tmp, cron spools,
+        SSH key folders and binaries; auditd rules on the chmod, fchmod, fchmodat, chown, fchown, lchown and fchownat
+        system calls, which also catch programs that change permissions without running chmod; Endpoint Security setattr
+        and setmode events on macOS. chattr -i on cron, SSH and system files is a strong signal.
+      false_positives: Package managers, installers, configuration management and build scripts change modes and owners
+        constantly; focus on unusual parents, paths and accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.002/T1222.002.yaml
+
+  - id: 07d7b677-9fa1-4ac1-b0d6-6a52a7ada9c7
+    name: Immutable flag removed with chflags
+    description: Sets an immutable flag on a test file with chflags, then removes it, as attackers do on macOS and
+      BSD before changing protected files.
+    source:
+      type: art
+      art_guid: 60eee3ea-2ebd-453b-a666-c52ce08d2709
+      art_name: chflags - Remove immutable file attribute
+      changes: Runs on macOS, which has chflags (ART lists Linux, meaning FreeBSD; Linux has no chflags); the flag
+        is an input that defaults to uchg, the owner's immutable flag, so the test runs without root; use --arg flag=schg
+        as root for the system immutable flag ART sets (simmutable); success checks the file has no flags left; cleanup
+        removes the file and is verified.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      flag:
+        description: Immutable flag to set and remove (uchg, or schg as root).
+        type: string
+        default: uchg
+    execute:
+      shell: sh
+      command: |
+        F=/tmp/simtest-t1222-chflags.txt
+        rm -f "$F"; touch "$F" && chflags #{flag} "$F" || exit 1
+        [ "$(stat -f %f "$F")" != 0 ] || exit 1
+        chflags no#{flag} "$F" || exit 1
+        ls -lO "$F"
+        [ "$(stat -f %f "$F")" = 0 ] || exit 1
+    success_criteria: The test file has no flags left.
+    cleanup:
+      shell: sh
+      command: chflags nouchg "/tmp/simtest-t1222-chflags.txt" 2>/dev/null; chflags noschg "/tmp/simtest-t1222-chflags.txt"
+        2>/dev/null; rm -f "/tmp/simtest-t1222-chflags.txt"
+      verify: '[ ! -e "/tmp/simtest-t1222-chflags.txt" ]'
+    analyst_notes:
+      triage: chmod, chown, chattr and chflags in process telemetry, above all on /tmp, /dev/shm, /var/tmp, cron spools,
+        SSH key folders and binaries; auditd rules on the chmod, fchmod, fchmodat, chown, fchown, lchown and fchownat
+        system calls, which also catch programs that change permissions without running chmod; Endpoint Security setattr
+        and setmode events on macOS.
+      false_positives: Package managers, installers, configuration management and build scripts change modes and owners
+        constantly; focus on unusual parents, paths and accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.002/T1222.002.yaml
+
+  - id: af13b039-58aa-4830-b0c4-6ef04a2663f4
+    name: Mode changed through system calls by a small C program (fchmod, chmod, fchmodat)
+    description: 'Compiles ART''s C program and runs it on a test file: it changes the mode with the fchmod, chmod
+      and fchmodat system calls, so no chmod process appears.'
+    source:
+      type: art
+      art_guid: 973631cf-6680-4ffa-a053-045e1b6b67ab
+      art_name: Chmod through c script
+      changes: The C source comes from the hash-pinned manifest and is compiled with cc during the test (ART compiles
+        with gcc in a prerequisite that runs every time); the program works on a test folder; success checks the program
+        reported no failures and the final mode is 755; cleanup removes the folder and the program and is verified.
+        ART's FreeBSD copy of this test is excluded as a duplicate.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1222-chmod-c
+      - check: command -v cc >/dev/null 2>&1
+        shell: sh
+        description: A C compiler (cc) is installed
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-t1222-csyscall
+        rm -rf "$D"; mkdir -p "$D" || exit 1
+        cc "#{tool:art-t1222-chmod-c}" -o "$D/chmodprog" || exit 1
+        out=$("$D/chmodprog" "$D" target.txt) || exit 1
+        echo "$out"
+        echo "$out" | grep -q failed && exit 1
+        mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+        [ "$(mode "$D/target.txt")" = 755 ] || exit 1
+    success_criteria: The program reports no failures and the test file ends with mode 755.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-t1222-csyscall"
+      verify: '[ ! -e "/tmp/simtest-t1222-csyscall" ]'
+    analyst_notes:
+      triage: chmod, chown, chattr and chflags in process telemetry, above all on /tmp, /dev/shm, /var/tmp, cron spools,
+        SSH key folders and binaries; auditd rules on the chmod, fchmod, fchmodat, chown, fchown, lchown and fchownat
+        system calls, which also catch programs that change permissions without running chmod; Endpoint Security setattr
+        and setmode events on macOS. Only system-call auditing sees this one.
+      false_positives: Package managers, installers, configuration management and build scripts change modes and owners
+        constantly; focus on unusual parents, paths and accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.002/T1222.002.yaml
+
+  - id: c26e01ad-c9ff-4a5e-a122-4d6454c14bbf
+    name: Owner changed through the chown system call by a small C program
+    description: 'Compiles ART''s C program and runs it on a test file owned by nobody: it gives the file to root
+      with the chown system call, so no chown process appears.'
+    source:
+      type: art
+      art_guid: 18592ba1-5f88-4e3c-abc8-ab1c6042e389
+      art_name: Chown through c script
+      changes: The C source comes from the hash-pinned manifest and is compiled with cc during the test; the program
+        changes a test file the test gives to nobody first (ART runs it on its own source file); success checks the
+        program reported no failure and the file now belongs to root; cleanup removes the folder and is verified.
+        ART's FreeBSD copy of this test is excluded as a duplicate.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1222-chown-c
+      - check: command -v cc >/dev/null 2>&1
+        shell: sh
+        description: A C compiler (cc) is installed
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-t1222-csyscall-own
+        rm -rf "$D"; mkdir -p "$D" && echo simtest > "$D/target.txt" && chown nobody "$D/target.txt" || exit 1
+        cc "#{tool:art-t1222-chown-c}" -o "$D/chownprog" || exit 1
+        out=$("$D/chownprog" "$D/target.txt") || exit 1
+        echo "$out"
+        echo "$out" | grep -q failed && exit 1
+        [ "$(stat -c %u "$D/target.txt" 2>/dev/null || stat -f %u "$D/target.txt")" = 0 ] || exit 1
+    success_criteria: The program reports no failure and the test file belongs to root.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-t1222-csyscall-own"
+      verify: '[ ! -e "/tmp/simtest-t1222-csyscall-own" ]'
+    analyst_notes:
+      triage: chmod, chown, chattr and chflags in process telemetry, above all on /tmp, /dev/shm, /var/tmp, cron spools,
+        SSH key folders and binaries; auditd rules on the chmod, fchmod, fchmodat, chown, fchown, lchown and fchownat
+        system calls, which also catch programs that change permissions without running chmod; Endpoint Security setattr
+        and setmode events on macOS. Only system-call auditing sees this one.
+      false_positives: Package managers, installers, configuration management and build scripts change modes and owners
+        constantly; focus on unusual parents, paths and accounts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.002/T1222.002.yaml

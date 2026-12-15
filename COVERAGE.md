@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 29 |
+| Curated | 39 |
 | In progress | 2 |
 | Drafted | 0 |
-| Not started | 322 |
+| Not started | 312 |
 | No ART coverage | 353 |
-| ART tests ported or excluded | 684 / 1950 |
+| ART tests ported or excluded | 814 / 1950 |
 | Original tests (beyond ART) | 1 |
-| Tests lab validated | 0 / 684 |
+| Tests lab validated | 0 / 809 |
 
 ## By tactic
 
@@ -23,19 +23,19 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|---|---|
 | reconnaissance | 46 | 0 | 2 |
 | resource-development | 51 | 0 | 0 |
-| initial-access | 22 | 0 | 28 |
-| execution | 66 | 3 | 132 |
-| persistence | 113 | 5 | 207 |
-| privilege-escalation | 96 | 3 | 218 |
-| stealth | 151 | 2 | 365 |
-| defense-impairment | 57 | 9 | 71 |
+| initial-access | 22 | 1 | 15 |
+| execution | 66 | 5 | 107 |
+| persistence | 113 | 6 | 194 |
+| privilege-escalation | 96 | 5 | 192 |
+| stealth | 151 | 5 | 325 |
+| defense-impairment | 57 | 10 | 57 |
 | credential-access | 68 | 5 | 143 |
-| discovery | 49 | 5 | 215 |
+| discovery | 49 | 7 | 190 |
 | lateral-movement | 23 | 0 | 28 |
-| collection | 41 | 0 | 69 |
+| collection | 41 | 1 | 56 |
 | command-and-control | 45 | 2 | 52 |
 | exfiltration | 20 | 0 | 29 |
-| impact | 33 | 1 | 51 |
+| impact | 33 | 2 | 38 |
 
 ## Techniques
 
@@ -123,8 +123,8 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1039 | Data from Network Shared Drive | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | [T1040](simulations/T1040/T1040.md) | Network Sniffing | Curated | 16 | 16 | 0 | 0 | 0 | 0/16 |
 | T1041 | Exfiltration Over C2 Channel | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1046 | Network Service Discovery | Not started | 13 | 0 | 0 | 0 | 0 | - |
-| T1047 | Windows Management Instrumentation | Not started | 12 | 0 | 0 | 0 | 0 | - |
+| [T1046](simulations/T1046/T1046.md) | Network Service Discovery | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
+| [T1047](simulations/T1047/T1047.md) | Windows Management Instrumentation | Curated | 12 | 12 | 0 | 0 | 0 | 0/12 |
 | T1048 | Exfiltration Over Alternative Protocol | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1048.001 | Exfiltration Over Alternative Protocol: Exfiltration Over Symmetric Encrypted Non-C2 Protocol | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1048.002 | Exfiltration Over Alternative Protocol: Exfiltration Over Asymmetric Encrypted Non-C2 Protocol | Not started | 4 | 0 | 0 | 0 | 0 | - |
@@ -138,7 +138,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1053.005](simulations/T1053.005/T1053.005.md) | Scheduled Task/Job: Scheduled Task | Curated | 14 | 14 | 0 | 0 | 0 | 0/14 |
 | T1053.006 | Scheduled Task/Job: Systemd Timers | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1053.007 | Scheduled Task/Job: Container Orchestration Job | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1055 | Process Injection | Not started | 13 | 0 | 0 | 0 | 0 | - |
+| [T1055](simulations/T1055/T1055.md) | Process Injection | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
 | T1055.001 | Process Injection: Dynamic-link Library Injection | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1055.002 | Process Injection: Portable Executable Injection | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1055.003 | Process Injection: Thread Execution Hijacking | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -177,7 +177,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1069.002](simulations/T1069.002/T1069.002.md) | Permission Groups Discovery: Domain Groups | Curated | 15 | 15 | 0 | 0 | 0 | 0/15 |
 | T1069.003 | Permission Groups Discovery: Cloud Groups | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1070 | Indicator Removal | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1070.003 | Indicator Removal: Clear Command History | Not started | 14 | 0 | 0 | 0 | 0 | - |
+| [T1070.003](simulations/T1070.003/T1070.003.md) | Indicator Removal: Clear Command History | Curated | 14 | 14 | 0 | 0 | 0 | 0/14 |
 | T1070.004 | Indicator Removal: File Deletion | Not started | 11 | 0 | 0 | 0 | 0 | - |
 | T1070.005 | Indicator Removal: Network Share Connection Removal | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1070.006 | Indicator Removal: Timestomp | Not started | 10 | 0 | 0 | 0 | 0 | - |
@@ -198,7 +198,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1078 | Valid Accounts | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1078.001 | Valid Accounts: Default Accounts | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1078.002 | Valid Accounts: Domain Accounts | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1078.003 | Valid Accounts: Local Accounts | Not started | 13 | 0 | 0 | 0 | 0 | - |
+| [T1078.003](simulations/T1078.003/T1078.003.md) | Valid Accounts: Local Accounts | Curated | 13 | 11 | 2 | 0 | 0 | 0/11 |
 | T1078.004 | Valid Accounts: Cloud Accounts | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1080 | Taint Shared Content | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1082](simulations/T1082/T1082.md) | System Information Discovery | Curated | 41 | 41 | 0 | 0 | 0 | 0/41 |
@@ -264,7 +264,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1134.003 | Access Token Manipulation: Make and Impersonate Token | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1134.004 | Access Token Manipulation: Parent PID Spoofing | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1134.005 | Access Token Manipulation: SID-History Injection | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1135 | Network Share Discovery | Not started | 12 | 0 | 0 | 0 | 0 | - |
+| [T1135](simulations/T1135/T1135.md) | Network Share Discovery | Curated | 12 | 11 | 1 | 0 | 0 | 0/11 |
 | T1136 | Create Account | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1136.001](simulations/T1136.001/T1136.001.md) | Create Account: Local Account | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1136.002 | Create Account: Domain Account | Not started | 5 | 0 | 0 | 0 | 0 | - |
@@ -296,7 +296,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1203 | Exploitation for Client Execution | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1204 | User Execution | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1204.001 | User Execution: Malicious Link | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1204.002 | User Execution: Malicious File | Not started | 13 | 0 | 0 | 0 | 0 | - |
+| [T1204.002](simulations/T1204.002/T1204.002.md) | User Execution: Malicious File | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
 | T1204.003 | User Execution: Malicious Image | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1204.004 | User Execution: Malicious Copy and Paste | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1204.005 | User Execution: Malicious Library | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -341,7 +341,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1221 | Template Injection | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1222 | File and Directory Permissions Modification | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1222.001 | File and Directory Permissions Modification: Windows Permissions | Not started | 6 | 0 | 0 | 0 | 0 | - |
-| T1222.002 | File and Directory Permissions Modification: Linux and Mac Permissions | Not started | 14 | 0 | 0 | 0 | 0 | - |
+| [T1222.002](simulations/T1222.002/T1222.002.md) | File and Directory Permissions Modification: Linux and Mac Permissions | Curated | 14 | 12 | 2 | 0 | 0 | 0/12 |
 | T1480 | Execution Guardrails | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1480.001 | Execution Guardrails: Environmental Keying | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1480.002 | Execution Guardrails: Mutual Exclusion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -353,7 +353,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1485.001 | Data Destruction: Lifecycle-Triggered Deletion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1486 | Data Encrypted for Impact | Not started | 10 | 0 | 0 | 0 | 0 | - |
 | T1489 | Service Stop | Not started | 9 | 0 | 0 | 0 | 0 | - |
-| T1490 | Inhibit System Recovery | Not started | 13 | 0 | 0 | 0 | 0 | - |
+| [T1490](simulations/T1490/T1490.md) | Inhibit System Recovery | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
 | T1491 | Defacement | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1491.001 | Defacement: Internal Defacement | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1491.002 | Defacement: External Defacement | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -504,7 +504,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1559.002 | Inter-Process Communication: Dynamic Data Exchange | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1559.003 | Inter-Process Communication: XPC Services | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1560 | Archive Collected Data | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1560.001 | Archive Collected Data: Archive via Utility | Not started | 13 | 0 | 0 | 0 | 0 | - |
+| [T1560.001](simulations/T1560.001/T1560.001.md) | Archive Collected Data: Archive via Utility | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
 | T1560.002 | Archive Collected Data: Archive via Library | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1560.003 | Archive Collected Data: Archive via Custom Method | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1561 | Disk Wipe | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |

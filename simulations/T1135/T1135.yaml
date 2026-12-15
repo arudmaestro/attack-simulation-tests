@@ -1,0 +1,530 @@
+attack_technique: T1135
+display_name: Network Share Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries look for shared folders on local and remote systems to find data to collect and places to move laterally. On Windows they use net view, net share and Get-SmbShare, or tools that sweep the whole domain (PowerView, SharpShares, Snaffler); on Linux and macOS smbstatus, smbutil and showmount.
+
+  The domain-wide tests touch every computer in the domain, so run them in a lab domain.
+defenses:
+  - Limiting who can list shares remotely (restrict anonymous enumeration, NetCease-style session enumeration hardening).
+  - Alerting on one host connecting to the shares of many others in a short time.
+  - Removing open shares and reviewing share permissions so discovered shares hold nothing useful.
+tests:
+  - id: eaa341b8-3497-4abf-bdf3-663734fac84c
+    name: Shares listed with df, smbutil and showmount (macOS)
+    description: Lists mounted file systems with df, then asks a host for its SMB shares with smbutil view and its
+      NFS exports with showmount.
+    source:
+      type: art
+      art_guid: f94b5ad9-911c-4eff-9718-fd21899db4f7
+      art_name: Network Share Discovery
+      changes: Asks localhost by default (ART asks computer1, which does not exist); smbutil and showmount often find
+        nothing on a lab Mac, so success only needs df to list the mounts and both share queries to run; showmount
+        uses -e so it lists exports.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      computer_name:
+        description: Host to ask for shares.
+        type: string
+        default: localhost
+    execute:
+      shell: sh
+      command: |
+        df -aH || exit 1
+        smbutil view -g //#{computer_name}
+        showmount -e #{computer_name}
+        exit 0
+    success_criteria: df lists mounted file systems and both share queries run.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: net view, net share, Get-SmbShare, smbutil view, showmount and smbstatus in process telemetry; many
+        SMB connections (TCP 445) and srvsvc NetShareEnum calls from one host (Security event 5140 and 5145 on file
+        servers, Zeek smb logs); share-finding tools such as PowerView, SharpShares and Snaffler.
+      false_positives: Administrators, backup software and inventory tools list shares; look for sweeps across many
+        hosts.
+    references:
+      - https://attack.mitre.org/techniques/T1135/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1135/T1135.yaml
+
+  - id: b5a378ca-3eda-44e0-98aa-60844abdd82c
+    name: Samba shares listed with smbstatus
+    description: Lists the shares a Samba server is serving and who is connected, with smbstatus --shares.
+    source:
+      type: art
+      art_guid: 875805bc-9e86-4e87-be86-3a5527315cae
+      art_name: Network Share Discovery - linux
+      changes: Samba must already be installed (ART installs it, which starts a file server); success checks smbstatus
+        ran.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v smbstatus >/dev/null 2>&1
+        shell: sh
+        description: Samba (smbstatus) is installed
+    execute:
+      shell: sh
+      command: |
+        smbstatus --shares || exit 1
+    success_criteria: smbstatus lists the shares in use.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: net view, net share, Get-SmbShare, smbutil view, showmount and smbstatus in process telemetry; many
+        SMB connections (TCP 445) and srvsvc NetShareEnum calls from one host (Security event 5140 and 5145 on file
+        servers, Zeek smb logs); share-finding tools such as PowerView, SharpShares and Snaffler.
+      false_positives: Administrators, backup software and inventory tools list shares; look for sweeps across many
+        hosts.
+    references:
+      - https://attack.mitre.org/techniques/T1135/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1135/T1135.yaml
+
+  - id: 360c55a3-66df-4a6d-a751-87577bdd2d7e
+    name: Shares listed with net view
+    description: Lists a computer's shared folders with net view.
+    source:
+      type: art
+      art_guid: 20f1097d-81c1-405c-8380-32174d493bbb
+      art_name: Network Share Discovery command prompt
+      changes: Success checks net view answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      computer_name:
+        description: Computer to ask.
+        type: string
+        default: localhost
+    execute:
+      shell: cmd
+      command: |
+        net view \\#{computer_name} || exit /b 1
+    success_criteria: net view lists the computer's shares.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: net view, net share, Get-SmbShare, smbutil view, showmount and smbstatus in process telemetry; many
+        SMB connections (TCP 445) and srvsvc NetShareEnum calls from one host (Security event 5140 and 5145 on file
+        servers, Zeek smb logs); share-finding tools such as PowerView, SharpShares and Snaffler.
+      false_positives: Administrators, backup software and inventory tools list shares; look for sweeps across many
+        hosts.
+    references:
+      - https://attack.mitre.org/techniques/T1135/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1135/T1135.yaml
+
+  - id: d56d06a8-72d6-4cb1-bb21-232053f1fe09
+    name: Shares listed with Get-SmbShare
+    description: Lists this computer's SMB shares with Get-SmbShare.
+    source:
+      type: art
+      art_guid: 1b0814d1-bb24-402d-9615-1b20c50733fb
+      art_name: Network Share Discovery PowerShell
+      changes: Success checks at least one share was returned (every Windows host has the administrative shares).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $s = Get-SmbShare -ErrorAction Stop
+        $s | Format-Table -AutoSize Name, Path, Description
+        if (-not $s) { exit 1 }
+        exit 0
+    success_criteria: Get-SmbShare lists the shares.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: net view, net share, Get-SmbShare, smbutil view, showmount and smbstatus in process telemetry; many
+        SMB connections (TCP 445) and srvsvc NetShareEnum calls from one host (Security event 5140 and 5145 on file
+        servers, Zeek smb logs); share-finding tools such as PowerView, SharpShares and Snaffler.
+      false_positives: Administrators, backup software and inventory tools list shares; look for sweeps across many
+        hosts.
+    references:
+      - https://attack.mitre.org/techniques/T1135/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1135/T1135.yaml
+
+  - id: 571a2be3-1963-4146-add4-bec5b724ad18
+    name: Shares listed with net share
+    description: Lists this computer's shared folders with net share.
+    source:
+      type: art
+      art_guid: ab39a04f-0c93-4540-9ff2-83f862c385ae
+      art_name: View available share drives
+      changes: Success checks net share answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        net share || exit /b 1
+    success_criteria: net share lists the shares.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: net view, net share, Get-SmbShare, smbutil view, showmount and smbstatus in process telemetry; many
+        SMB connections (TCP 445) and srvsvc NetShareEnum calls from one host (Security event 5140 and 5145 on file
+        servers, Zeek smb logs); share-finding tools such as PowerView, SharpShares and Snaffler.
+      false_positives: Administrators, backup software and inventory tools list shares; look for sweeps across many
+        hosts.
+    references:
+      - https://attack.mitre.org/techniques/T1135/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1135/T1135.yaml
+
+  - id: d30c39ec-3f72-4c10-b896-5fba020cb01b
+    name: Domain shares found and access checked with PowerView Find-DomainShare
+    description: Loads PowerView and runs Find-DomainShare -CheckShareAccess, which lists the shares of every computer
+      in the domain and checks which the user can read.
+    source:
+      type: art
+      art_guid: b1636f0a-ba82-435c-b699-0d78794d8bfd
+      art_name: Share Discovery with PowerView
+      changes: PowerView comes from the hash-pinned manifest at the commit ART uses (ART downloads it at run time);
+        skipped unless domain-joined; success checks the function loaded and ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: powerview-f94a5d2
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview-f94a5d2}")
+        if (-not (Get-Command Find-DomainShare -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Find-DomainShare -CheckShareAccess -Verbose -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    success_criteria: Find-DomainShare runs and lists the shares the user can read.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: net view, net share, Get-SmbShare, smbutil view, showmount and smbstatus in process telemetry; many
+        SMB connections (TCP 445) and srvsvc NetShareEnum calls from one host (Security event 5140 and 5145 on file
+        servers, Zeek smb logs); share-finding tools such as PowerView, SharpShares and Snaffler. LDAP queries for
+        every computer object followed by SMB connections to each.
+      false_positives: Administrators, backup software and inventory tools list shares; look for sweeps across many
+        hosts.
+    references:
+      - https://attack.mitre.org/techniques/T1135/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1135/T1135.yaml
+
+  - id: cf1f957d-c459-437d-9056-91dd9bb59524
+    name: Domain shares found with Veil PowerView Invoke-ShareFinder
+    description: Loads the Veil-Framework edition of PowerView and runs Invoke-ShareFinder, which lists the shares
+      of every computer in the domain.
+    source:
+      type: art
+      art_guid: d07e4cc1-98ae-447e-9d31-36cb430d28c4
+      art_name: PowerView ShareFinder
+      changes: Veil-PowerView comes from the hash-pinned manifest at the commit ART uses; skipped unless domain-joined;
+        success checks the function loaded and ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      parameters:
+        description: Switches for Invoke-ShareFinder.
+        type: string
+        default: -CheckShareAccess
+    dependencies:
+      - tool: veil-powerview
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:veil-powerview}")
+        if (-not (Get-Command Invoke-ShareFinder -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Invoke-ShareFinder #{parameters} -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    success_criteria: Invoke-ShareFinder runs and lists shares.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: net view, net share, Get-SmbShare, smbutil view, showmount and smbstatus in process telemetry; many
+        SMB connections (TCP 445) and srvsvc NetShareEnum calls from one host (Security event 5140 and 5145 on file
+        servers, Zeek smb logs); share-finding tools such as PowerView, SharpShares and Snaffler. LDAP queries for
+        every computer object followed by SMB connections to each.
+      false_positives: Administrators, backup software and inventory tools list shares; look for sweeps across many
+        hosts.
+    references:
+      - https://attack.mitre.org/techniques/T1135/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1135/T1135.yaml
+
+  - id: 07ded04c-4047-455e-8d1b-0f27a9124abb
+    name: Domain shares and sensitive files found with WinPwn's shareenumeration
+    description: Loads WinPwn and runs shareenumeration, which lists shares across the domain and searches them and
+      this host for sensitive files. Output is not stored in reports. WinPwn downloads further scripts from GitHub
+      while it runs, so this needs internet access.
+    source:
+      type: art
+      art_guid: 987901d1-5b87-4558-a6d9-cffcabc638b8
+      art_name: WinPwn - shareenumeration
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder,
+        which cleanup removes and verifies; skipped unless the host is domain-joined and GitHub is reachable; success
+        checks the function loaded and finished.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: winpwn
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-winpwn-shareenumeration" | Out-Null
+        Set-Location "$env:TEMP\simtest-winpwn-shareenumeration"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command shareenumeration -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { shareenumeration -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    success_criteria: WinPwn loads and shareenumeration finishes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item "$env:TEMP\simtest-winpwn-shareenumeration" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-winpwn-shareenumeration") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: net view, net share, Get-SmbShare, smbutil view, showmount and smbstatus in process telemetry; many
+        SMB connections (TCP 445) and srvsvc NetShareEnum calls from one host (Security event 5140 and 5145 on file
+        servers, Zeek smb logs); share-finding tools such as PowerView, SharpShares and Snaffler. AMSI and script
+        block logging (4104) show WinPwn and the scripts it downloads.
+      false_positives: Authorised penetration tests and vulnerability scans.
+    references:
+      - https://attack.mitre.org/techniques/T1135/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1135/T1135.yaml
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+
+  - id: 7bec1dfa-5421-449c-933e-f7d72fab8f6e
+    name: Administrative shares browsed with dir
+    description: Lists the C$, ADMIN$ and IPC$ administrative shares of a computer with dir, as attackers do to test
+      admin access.
+    source:
+      type: art
+      art_guid: 13daa2cf-195a-43df-a8bd-7dd5ffb607b5
+      art_name: Network Share Discovery via dir command
+      changes: Needs admin rights for C$ and ADMIN$ (ART does not ask for them); IPC$ cannot be listed, so its error
+        is expected; success checks C$ could be listed.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      computer_ip:
+        description: Computer to browse.
+        type: string
+        default: 127.0.0.1
+    execute:
+      shell: cmd
+      command: |
+        dir \\#{computer_ip}\c$ || exit /b 1
+        dir \\#{computer_ip}\admin$
+        dir \\#{computer_ip}\IPC$
+        exit /b 0
+    success_criteria: dir lists the C$ share.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: net view, net share, Get-SmbShare, smbutil view, showmount and smbstatus in process telemetry; many
+        SMB connections (TCP 445) and srvsvc NetShareEnum calls from one host (Security event 5140 and 5145 on file
+        servers, Zeek smb logs); share-finding tools such as PowerView, SharpShares and Snaffler. Security 5140 for
+        C$ and ADMIN$ access.
+      false_positives: Administrators, backup software and inventory tools list shares; look for sweeps across many
+        hosts.
+    references:
+      - https://attack.mitre.org/techniques/T1135/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1135/T1135.yaml
+
+  - id: 397457d4-d4d5-4f66-a86a-601a289bfdfb
+    name: Domain shares listed with SharpShares
+    description: Runs SharpShares /ldap:all, which finds every computer in the domain through LDAP and lists the shares
+      the user can reach.
+    source:
+      type: art
+      art_guid: d1fa2a69-b0a2-4e8a-9112-529b00c19a41
+      art_name: Enumerate All Network Shares with SharpShares
+      changes: SharpShares comes from the hash-pinned manifest (ART downloads it at run time); skipped unless domain-joined;
+        success checks it finished and wrote its list; cleanup removes the list and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: sharpshares
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        & "#{tool:sharpshares}" /ldap:all | Out-File -FilePath "$env:TEMP\simtest-T1135-SharpShares.txt"
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$env:TEMP\simtest-T1135-SharpShares.txt")) { exit 1 }
+        Get-Content "$env:TEMP\simtest-T1135-SharpShares.txt" -TotalCount 40
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: SharpShares finishes and writes its share list.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1135-SharpShares.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1135-SharpShares.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: net view, net share, Get-SmbShare, smbutil view, showmount and smbstatus in process telemetry; many
+        SMB connections (TCP 445) and srvsvc NetShareEnum calls from one host (Security event 5140 and 5145 on file
+        servers, Zeek smb logs); share-finding tools such as PowerView, SharpShares and Snaffler. SharpShares.exe
+        in process telemetry.
+      false_positives: Administrators, backup software and inventory tools list shares; look for sweeps across many
+        hosts.
+    references:
+      - https://attack.mitre.org/techniques/T1135/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1135/T1135.yaml
+
+  - id: db6bc040-7cca-4634-86f7-55584f7a0243
+    name: Domain shares listed with Snaffler
+    description: Runs Snaffler in share-listing mode (-a), which finds domain computers and lists their readable shares,
+      for up to 90 seconds.
+    source:
+      type: art
+      art_guid: b19d74b7-5e72-450a-8499-82e49e379d1a
+      art_name: Enumerate All Network Shares with Snaffler
+      changes: Snaffler comes from the hash-pinned manifest (ART downloads it at run time); only the Snaffler process
+        the test started is stopped (ART stops every process named snaffler); the run time is an input; skipped unless
+        domain-joined; success checks Snaffler started and wrote output; cleanup removes the output and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      seconds:
+        description: How long to let Snaffler run.
+        type: integer
+        default: 90
+    dependencies:
+      - tool: snaffler
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        $p = Start-Process -FilePath "#{tool:snaffler}" -ArgumentList "-a", "-o", "$env:TEMP\simtest-T1135-Snaffler.txt" -PassThru -WindowStyle Hidden
+        $p | Wait-Process -Timeout #{seconds} -ErrorAction SilentlyContinue
+        if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+        if (-not (Test-Path "$env:TEMP\simtest-T1135-Snaffler.txt")) { Write-Error "Snaffler wrote no output"; exit 1 }
+        Get-Content "$env:TEMP\simtest-T1135-Snaffler.txt" -TotalCount 40
+        exit 0
+      timeout_seconds: 600
+    success_criteria: Snaffler runs and writes share findings to its output file.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1135-Snaffler.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1135-Snaffler.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: net view, net share, Get-SmbShare, smbutil view, showmount and smbstatus in process telemetry; many
+        SMB connections (TCP 445) and srvsvc NetShareEnum calls from one host (Security event 5140 and 5145 on file
+        servers, Zeek smb logs); share-finding tools such as PowerView, SharpShares and Snaffler. Snaffler.exe in
+        process telemetry.
+      false_positives: Administrators, backup software and inventory tools list shares; look for sweeps across many
+        hosts.
+    references:
+      - https://attack.mitre.org/techniques/T1135/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1135/T1135.yaml

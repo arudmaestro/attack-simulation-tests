@@ -1,0 +1,795 @@
+attack_technique: T1560.001
+display_name: 'Archive Collected Data: Archive via Utility'
+tactics:
+  - collection
+description: |
+  Adversaries compress and often encrypt the data they collect before taking it out, to make it smaller and to hide what it is. They use whatever archivers are at hand: WinRAR, 7-Zip, WinZip, makecab and .NET on Windows; zip, tar, gzip, ditto, gpg and openssl on Linux and macOS. Password-protected archives of user data in staging folders are a strong sign of exfiltration.
+
+  Tests archive decoy files the test creates, except where the point is a real sensitive location (login records, AppData, Keychains); those archives are created readable only by their owner and removed in cleanup.
+defenses:
+  - Data loss prevention and egress monitoring for password-protected or encrypted archives leaving the network.
+  - Alerting on archivers run over user profile, AppData or Keychain folders by unusual processes.
+  - Removing archivers that are not needed from servers.
+tests:
+  - id: f76be39f-7fc0-4079-bb23-fbff7a51f706
+    name: Files archived with rar a -r
+    description: Archives every .txt file under a folder, recursively, with WinRAR's command-line Rar.exe.
+    source:
+      type: art
+      art_guid: 02ea31cb-3b4c-4a2d-9bf1-e4e70ebcf5d0
+      art_name: Compress Data for Exfiltration With Rar
+      changes: Works in a folder of decoy files the test creates, which cleanup removes and verifies; WinRAR must
+        already be installed (ART downloads the installer with bitsadmin and installs it); archives decoy files instead
+        of every .txt file in the user's profile; success checks the archive was written.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      rar_exe:
+        description: Path to Rar.exe.
+        type: string
+        default: '%ProgramFiles%\WinRAR\Rar.exe'
+      file_extension:
+        description: Extension of the files to archive.
+        type: string
+        default: .txt
+    dependencies:
+      - check: if exist "#{rar_exe}" (exit /b 0) else (exit /b 1)
+        shell: cmd
+        description: WinRAR's Rar.exe is installed
+    execute:
+      shell: cmd
+      command: |
+        set "D=%TEMP%\simtest-T1560-rar"
+        rmdir /s /q "%D%" >nul 2>&1
+        mkdir "%D%" || exit /b 1
+        cd /d "%D%"
+        echo simtest decoy document> "%D%\report.txt"
+        echo simtest decoy notes> "%D%\notes.txt"
+        "#{rar_exe}" a -r "%D%\T1560.001-data.rar" "%D%\*#{file_extension}" || exit /b 1
+        if not exist "%D%\T1560.001-data.rar" exit /b 1
+    success_criteria: The archive exists in the test folder.
+    cleanup:
+      shell: cmd
+      command: |
+        cd /d "%TEMP%"
+        rmdir /s /q "%TEMP%\simtest-T1560-rar" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1560-rar" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Archivers (rar, 7z, winzip, makecab, zip, tar, gzip, ditto) and openssl or gpg encryption in process
+        telemetry, above all with password switches (-hp, -p, -s, --password) or run over user folders; new archives
+        in TEMP, ProgramData or home folders (Sysmon 11); archives followed by outbound transfers.
+      false_positives: Users and backup jobs create archives every day; look for password-protected archives of user
+        data, unusual parents and staging folders.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml
+
+  - id: e4a8849c-e56f-4ca8-a73f-049fec77cc77
+    name: Files archived with a password using rar -hp
+    description: Archives files into a password-protected RAR whose file names are also encrypted (-hp).
+    source:
+      type: art
+      art_guid: 8dd61a55-44c6-43cc-af0c-8bdda276860c
+      art_name: Compress Data and lock with password for Exfiltration with winrar
+      changes: Works in a folder of decoy files the test creates, which cleanup removes and verifies; WinRAR must
+        already be installed (ART downloads the installer with bitsadmin and installs it); the files to archive are
+        named (ART's command names none); success checks the archive was written.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      rar_exe:
+        description: Path to Rar.exe.
+        type: string
+        default: '%ProgramFiles%\WinRAR\Rar.exe'
+      password:
+        description: Archive password (test value).
+        type: string
+        default: blue
+    dependencies:
+      - check: if exist "#{rar_exe}" (exit /b 0) else (exit /b 1)
+        shell: cmd
+        description: WinRAR's Rar.exe is installed
+    execute:
+      shell: cmd
+      command: |
+        set "D=%TEMP%\simtest-T1560-rarpw"
+        rmdir /s /q "%D%" >nul 2>&1
+        mkdir "%D%" || exit /b 1
+        cd /d "%D%"
+        echo simtest decoy document> "%D%\report.txt"
+        echo simtest decoy notes> "%D%\notes.txt"
+        "#{rar_exe}" a -hp"#{password}" hello.rar *.txt || exit /b 1
+        dir
+        if not exist "%D%\hello.rar" exit /b 1
+    success_criteria: The archive exists in the test folder.
+    cleanup:
+      shell: cmd
+      command: |
+        cd /d "%TEMP%"
+        rmdir /s /q "%TEMP%\simtest-T1560-rarpw" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1560-rarpw" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Archivers (rar, 7z, winzip, makecab, zip, tar, gzip, ditto) and openssl or gpg encryption in process
+        telemetry, above all with password switches (-hp, -p, -s, --password) or run over user folders; new archives
+        in TEMP, ProgramData or home folders (Sysmon 11); archives followed by outbound transfers.
+      false_positives: Users and backup jobs create archives every day; look for password-protected archives of user
+        data, unusual parents and staging folders.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml
+
+  - id: 0220b868-b9fa-4be1-8096-e9597b671a0b
+    name: Files archived with a password using WinZip
+    description: Archives files into a password-protected ZIP with WinZip's command line.
+    source:
+      type: art
+      art_guid: 01df0353-d531-408d-a0c5-3161bf822134
+      art_name: Compress Data and lock with password for Exfiltration with winzip
+      changes: Works in a folder of decoy files the test creates, which cleanup removes and verifies; WinZip must
+        already be installed (ART downloads and installs WinZip 24); only the decoy files are archived (ART's * also
+        takes the archive itself); success checks the archive was written.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      winzip_exe:
+        description: Path to winzip64.exe.
+        type: string
+        default: '%ProgramFiles%\WinZip\winzip64.exe'
+      password:
+        description: Archive password (test value).
+        type: string
+        default: hello
+    dependencies:
+      - check: if exist "#{winzip_exe}" (exit /b 0) else (exit /b 1)
+        shell: cmd
+        description: WinZip is installed
+    execute:
+      shell: cmd
+      command: |
+        set "D=%TEMP%\simtest-T1560-winzip"
+        rmdir /s /q "%D%" >nul 2>&1
+        mkdir "%D%" || exit /b 1
+        cd /d "%D%"
+        echo simtest decoy document> "%D%\report.txt"
+        echo simtest decoy notes> "%D%\notes.txt"
+        "#{winzip_exe}" -min -a -s"#{password}" archive.zip *.txt || exit /b 1
+        dir
+        if not exist "%D%\archive.zip" exit /b 1
+    success_criteria: The archive exists in the test folder.
+    cleanup:
+      shell: cmd
+      command: |
+        cd /d "%TEMP%"
+        rmdir /s /q "%TEMP%\simtest-T1560-winzip" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1560-winzip" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Archivers (rar, 7z, winzip, makecab, zip, tar, gzip, ditto) and openssl or gpg encryption in process
+        telemetry, above all with password switches (-hp, -p, -s, --password) or run over user folders; new archives
+        in TEMP, ProgramData or home folders (Sysmon 11); archives followed by outbound transfers.
+      false_positives: Users and backup jobs create archives every day; look for password-protected archives of user
+        data, unusual parents and staging folders.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml
+
+  - id: b3e200a4-f26c-4585-b4cb-7d5db728ae60
+    name: Files archived with a password using 7-Zip
+    description: Archives files into a password-protected 7z archive with 7z.exe.
+    source:
+      type: art
+      art_guid: d1334303-59cb-4a03-8313-b3e24d02c198
+      art_name: Compress Data and lock with password for Exfiltration with 7zip
+      changes: Works in a folder of decoy files the test creates, which cleanup removes and verifies; 7-Zip must already
+        be installed (ART downloads and installs it); success also checks the archive opens with the password; success
+        checks the archive was written.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      7zip_exe:
+        description: Path to 7z.exe.
+        type: string
+        default: '%ProgramFiles%\7-Zip\7z.exe'
+      password:
+        description: Archive password (test value).
+        type: string
+        default: blue
+    dependencies:
+      - check: if exist "#{7zip_exe}" (exit /b 0) else (exit /b 1)
+        shell: cmd
+        description: 7-Zip is installed
+    execute:
+      shell: cmd
+      command: |
+        set "D=%TEMP%\simtest-T1560-7zip"
+        rmdir /s /q "%D%" >nul 2>&1
+        mkdir "%D%" || exit /b 1
+        cd /d "%D%"
+        echo simtest decoy document> "%D%\report.txt"
+        echo simtest decoy notes> "%D%\notes.txt"
+        "#{7zip_exe}" u archive.7z *txt -p#{password} || exit /b 1
+        dir
+        if not exist "%D%\archive.7z" exit /b 1
+        "#{7zip_exe}" t archive.7z -p#{password} >nul || exit /b 1
+    success_criteria: The archive exists in the test folder.
+    cleanup:
+      shell: cmd
+      command: |
+        cd /d "%TEMP%"
+        rmdir /s /q "%TEMP%\simtest-T1560-7zip" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1560-7zip" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Archivers (rar, 7z, winzip, makecab, zip, tar, gzip, ditto) and openssl or gpg encryption in process
+        telemetry, above all with password switches (-hp, -p, -s, --password) or run over user folders; new archives
+        in TEMP, ProgramData or home folders (Sysmon 11); archives followed by outbound transfers.
+      false_positives: Users and backup jobs create archives every day; look for password-protected archives of user
+        data, unusual parents and staging folders.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml
+
+  - id: e23aa39a-de26-4f23-944e-fda7aceddd9c
+    name: System login records archived with zip
+    description: Archives the login record files /var/log/wtmp and /var/log/btmp with zip, as attackers do to take
+      logs away or before clearing them.
+    source:
+      type: art
+      art_guid: c51cec55-28dd-4ad2-9461-1eacbc82c3a0
+      art_name: Data Compressed - nix - zip
+      changes: The archive goes to /tmp and is readable only by its owner (ART writes data.zip into the home folder
+        with default permissions); zip must already be installed (ART installs it); success checks the archive lists
+        the files; cleanup removes it and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      input_files:
+        description: Files to archive.
+        type: string
+        default: /var/log/{w,b}tmp
+    dependencies:
+      - check: 'command -v zip >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1 && ls #{input_files} >/dev/null
+          2>&1'
+        shell: bash
+        description: zip and unzip are installed and the files to archive exist
+    execute:
+      shell: bash
+      command: |
+        umask 077
+        zip /tmp/simtest-T1560-data.zip #{input_files} || exit 1
+        unzip -l /tmp/simtest-T1560-data.zip || exit 1
+    success_criteria: The archive contains the login record files.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1560-data.zip"
+      verify: '[ ! -e "/tmp/simtest-T1560-data.zip" ]'
+    analyst_notes:
+      triage: Archivers (rar, 7z, winzip, makecab, zip, tar, gzip, ditto) and openssl or gpg encryption in process
+        telemetry, above all with password switches (-hp, -p, -s, --password) or run over user folders; new archives
+        in TEMP, ProgramData or home folders (Sysmon 11); archives followed by outbound transfers.
+      false_positives: Users and backup jobs create archives every day; look for password-protected archives of user
+        data, unusual parents and staging folders.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml
+
+  - id: 36fc7b1a-9c12-4a72-bce0-972a6b11435a
+    name: File compressed with gzip -k
+    description: Compresses a file holding sample personal data (a well-known test social security number and card
+      number) with gzip, keeping the original.
+    source:
+      type: art
+      art_guid: cde3c2af-3485-49eb-9c1f-0ed60e9cc0af
+      art_name: Data Compressed - nix - gzip Single File
+      changes: The sample file is always created by the test in its own folder (ART appends to $HOME/victim-gzip.txt,
+        or compresses whatever file of that name exists); success checks the .gz is valid; cleanup removes the folder
+        and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      input_content:
+        description: Text written to the sample file (ART's test numbers, not real data).
+        type: string
+        default: 'confidential! SSN: 078-05-1120 - CCN: 4000 1234 5678 9101'
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-T1560-gzip
+        rm -rf "$D"; mkdir -p "$D" || exit 1
+        echo '#{input_content}' > "$D/victim-gzip.txt"
+        gzip -k "$D/victim-gzip.txt" || exit 1
+        gzip -t "$D/victim-gzip.txt.gz" || exit 1
+    success_criteria: victim-gzip.txt.gz exists and is a valid gzip file.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1560-gzip"
+      verify: '[ ! -e "/tmp/simtest-T1560-gzip" ]'
+    analyst_notes:
+      triage: Archivers (rar, 7z, winzip, makecab, zip, tar, gzip, ditto) and openssl or gpg encryption in process
+        telemetry, above all with password switches (-hp, -p, -s, --password) or run over user folders; new archives
+        in TEMP, ProgramData or home folders (Sysmon 11); archives followed by outbound transfers. DLP tools may also
+        flag the sample numbers.
+      false_positives: Users and backup jobs create archives every day; look for password-protected archives of user
+        data, unusual parents and staging folders.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml
+
+  - id: 68f9883e-4607-4798-bb0f-87b52e1d236d
+    name: Folder archived with tar -czf
+    description: Archives a folder of documents into a compressed tarball with tar -cvzf.
+    source:
+      type: art
+      art_guid: 7af2b51e-ad1c-498c-aca8-d3290c19535a
+      art_name: Data Compressed - nix - tar Folder or File
+      changes: Archives a folder of decoy documents the test creates (ART's default $HOME/$USERNAME is just the home
+        folder on Linux, where USERNAME is usually unset, so it archives the whole home folder); success checks the
+        tarball lists the files; cleanup removes everything and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-T1560-tar
+        rm -rf "$D"; mkdir -p "$D/docs" || exit 1
+        for f in report notes budget; do echo "simtest decoy $f" > "$D/docs/$f.txt"; done
+        umask 077
+        tar -cvzf "$D/data.tar.gz" -C "$D" docs || exit 1
+        tar -tzf "$D/data.tar.gz" | grep -q "docs/report.txt" || exit 1
+    success_criteria: data.tar.gz contains the decoy documents.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1560-tar"
+      verify: '[ ! -e "/tmp/simtest-T1560-tar" ]'
+    analyst_notes:
+      triage: Archivers (rar, 7z, winzip, makecab, zip, tar, gzip, ditto) and openssl or gpg encryption in process
+        telemetry, above all with password switches (-hp, -p, -s, --password) or run over user folders; new archives
+        in TEMP, ProgramData or home folders (Sysmon 11); archives followed by outbound transfers.
+      false_positives: Users and backup jobs create archives every day; look for password-protected archives of user
+        data, unusual parents and staging folders.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml
+
+  - id: f4360749-31d1-4e2f-b3c5-457b765fa6be
+    name: Files zipped with a password and encrypted with gpg
+    description: Zips files with a password, then encrypts the zip with gpg symmetric encryption, a double wrapping
+      attackers use before exfiltration.
+    source:
+      type: art
+      art_guid: 0286eb44-e7ce-41a0-b109-3da516e05a5f
+      art_name: Data Encrypted with zip and gpg symmetric
+      changes: Runs in its own folder with its own GnuPG home, so the user's ~/.gnupg is never created or touched
+        (ART uses the default, creating ~/.gnupg on first use); uses --pinentry-mode loopback where gpg supports it,
+        so gpg 2 does not try to open a passphrase dialog; zip and gpg must already be installed (ART installs them);
+        success checks the encrypted file exists; cleanup removes the folder and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      encryption_password:
+        description: Password for the zip and gpg (test value).
+        type: string
+        default: InsertPasswordHere
+    dependencies:
+      - check: command -v gpg >/dev/null 2>&1 && command -v zip >/dev/null 2>&1
+        shell: sh
+        description: gpg and zip are installed
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-T1560-gpg
+        rm -rf "$D"; mkdir -p "$D/files" "$D/gnupg" || exit 1
+        chmod 700 "$D/gnupg"
+        export GNUPGHOME="$D/gnupg"
+        cd "$D/files" && touch a b c d e f g || exit 1
+        zip --password "#{encryption_password}" "$D/T1560.zip" ./* || exit 1
+        LB=""; gpg --help 2>/dev/null | grep -q pinentry-mode && LB="--pinentry-mode loopback"
+        echo "#{encryption_password}" | gpg --batch --yes $LB --passphrase-fd 0 --output "$D/T1560.zip.gpg" -c "$D/T1560.zip" || exit 1
+        ls -l "$D"
+        [ -s "$D/T1560.zip.gpg" ] || exit 1
+    success_criteria: T1560.zip.gpg exists and is not empty.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1560-gpg"
+      verify: '[ ! -e "/tmp/simtest-T1560-gpg" ]'
+    analyst_notes:
+      triage: Archivers (rar, 7z, winzip, makecab, zip, tar, gzip, ditto) and openssl or gpg encryption in process
+        telemetry, above all with password switches (-hp, -p, -s, --password) or run over user folders; new archives
+        in TEMP, ProgramData or home folders (Sysmon 11); archives followed by outbound transfers.
+      false_positives: Users and backup jobs create archives every day; look for password-protected archives of user
+        data, unusual parents and staging folders.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml
+
+  - id: 47a13bd8-35dd-4465-a929-fcf990620ebd
+    name: Files zipped, encrypted with openssl AES-256 and base64-encoded
+    description: Zips a folder, encrypts the zip with openssl enc -aes-256-cbc and prints it base64-encoded, ready
+      to paste or send out.
+    source:
+      type: art
+      art_guid: a743e3a6-e8b2-4a30-abe7-ca85d201b5d3
+      art_name: Encrypts collected data with AES-256 and Base64
+      changes: Works on files the test creates in its own folder (ART's prerequisite only creates them if the folder
+        is missing); the base64 output is not printed in full; success checks the encrypted file exists; cleanup removes
+        the folder and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      input_file:
+        description: Base name of the archive.
+        type: string
+        default: t1560_data
+      enc_pass:
+        description: Encryption password (test value).
+        type: string
+        default: atomic_enc_pass
+    dependencies:
+      - check: command -v zip >/dev/null 2>&1 && command -v openssl >/dev/null 2>&1
+        shell: sh
+        description: zip and openssl are installed
+    execute:
+      shell: bash
+      command: |
+        D=/tmp/simtest-T1560-openssl
+        rm -rf "$D"; mkdir -p "$D/data" || exit 1
+        cd "$D/data" && touch {a..z}.data || exit 1
+        zip -r "$D/#{input_file}.zip" "$D/data" || exit 1
+        openssl enc -aes-256-cbc -pass pass:#{enc_pass} -p -in "$D/#{input_file}.zip" -out "$D/#{input_file}.enc" || exit 1
+        base64 < "$D/#{input_file}.enc" | head -c 300; echo
+        [ -s "$D/#{input_file}.enc" ] || exit 1
+    success_criteria: The encrypted file exists and base64 encodes it.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1560-openssl"
+      verify: '[ ! -e "/tmp/simtest-T1560-openssl" ]'
+    analyst_notes:
+      triage: Archivers (rar, 7z, winzip, makecab, zip, tar, gzip, ditto) and openssl or gpg encryption in process
+        telemetry, above all with password switches (-hp, -p, -s, --password) or run over user folders; new archives
+        in TEMP, ProgramData or home folders (Sysmon 11); archives followed by outbound transfers.
+      false_positives: Users and backup jobs create archives every day; look for password-protected archives of user
+        data, unusual parents and staging folders.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml
+
+  - id: 69336f3c-42b1-434e-af92-0a5d11b265b4
+    name: ESXi remote syslog server removed (esxcli over plink)
+    description: Connects to an ESXi host with plink and points its remote syslog setting at nothing, so the host
+      stops sending logs to the SIEM, as ESXi ransomware operators do before encrypting. (ART files this under archiving;
+      it is log tampering.)
+    source:
+      type: art
+      art_guid: 36c62584-d360-41d6-886f-d194654be7c2
+      art_name: ESXi - Remove Syslog remote IP
+      changes: The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART keeps
+        the password in an input and does not check the host key); plink comes from the hash-pinned manifest; the
+        current remote syslog setting is saved on the host and put back exactly in cleanup, including an empty one,
+        which is verified (ART re-adds only the first IP address it finds and loses ports, protocols and host names);
+        success checks the setting changed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host and hostkey are set and SIMTEST_ESXI_PASSWORD holds the ESXi password
+    execute:
+      shell: cmd
+      command: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo esxcli system syslog config get ^| awk -F': ' '/Remote Host/ {print $2}' ^> /tmp/simtest-loghost.txt
+        >> "%TEMP%\simtest-esx.txt" echo echo "saved loghost: $(cat /tmp/simtest-loghost.txt)"
+        >> "%TEMP%\simtest-esx.txt" echo esxcli system syslog config set --loghost=0 ^|^| exit 1
+        >> "%TEMP%\simtest-esx.txt" echo esxcli system syslog reload
+        >> "%TEMP%\simtest-esx.txt" echo [ "$(esxcli system syslog config get ^| awk -F': ' '/Remote Host/ {print $2}')" = "$(cat /tmp/simtest-loghost.txt)" ] ^&^& exit 1
+        >> "%TEMP%\simtest-esx.txt" echo exit 0
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}" || exit /b 1
+    success_criteria: The host's remote syslog setting no longer points at the original server.
+    cleanup:
+      shell: cmd
+      command: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo [ -f /tmp/simtest-loghost.txt ] ^|^| exit 0
+        >> "%TEMP%\simtest-esx.txt" echo L=$(cat /tmp/simtest-loghost.txt)
+        >> "%TEMP%\simtest-esx.txt" echo if [ -z "$L" ] ^|^| [ "$L" = "^<none^>" ]; then esxcli system syslog config set --reset=loghost; else esxcli system syslog config set --loghost="$L"; fi
+        >> "%TEMP%\simtest-esx.txt" echo esxcli system syslog reload
+        >> "%TEMP%\simtest-esx.txt" echo exit 0
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}"
+      verify: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo [ -f /tmp/simtest-loghost.txt ] ^|^| exit 0
+        >> "%TEMP%\simtest-esx.txt" echo [ "$(esxcli system syslog config get ^| awk -F': ' '/Remote Host/ {print $2}')" = "$(cat /tmp/simtest-loghost.txt)" ] ^|^| exit 1
+        >> "%TEMP%\simtest-esx.txt" echo rm -f /tmp/simtest-loghost.txt
+        >> "%TEMP%\simtest-esx.txt" echo exit 0
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}" || exit /b 1
+        del /q "%TEMP%\simtest-esx.txt" >nul 2>&1
+        exit /b 0
+    analyst_notes:
+      triage: ESXi shell.log and hostd.log entries for esxcli system syslog config set; the host's syslog stream stopping
+        at the SIEM.
+      false_positives: Virtualisation admins changing log destinations.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml
+
+  - id: 87710093-3735-4666-b8e7-aa596f56b70e
+    name: File compressed with makecab
+    description: Compresses a file named like a stolen registry hive (sam.hiv) with the built-in makecab.exe, naming
+      the output .zip, as seen in intrusions.
+    source:
+      type: art
+      art_guid: 2a7bc405-9555-4f49-ace2-b2ae2941d629
+      art_name: Compress a File for Exfiltration using Makecab
+      changes: The 10 MB stand-in file is created by the test in its own folder (ART's prerequisite needs fsutil,
+        which needs admin, and writes to C:\Temp); success checks the output is a cabinet file; cleanup removes the
+        folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1560-makecab"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        $f = [IO.File]::Create("$d\sam.hiv"); $f.SetLength(10MB); $f.Close()
+        makecab.exe "$d\sam.hiv" "$d\art.zip"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $b = [IO.File]::ReadAllBytes("$d\art.zip")[0..3]
+        if ([Text.Encoding]::ASCII.GetString($b) -ne "MSCF") { exit 1 }
+        exit 0
+    success_criteria: art.zip is a cabinet file holding sam.hiv.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1560-makecab" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1560-makecab")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Archivers (rar, 7z, winzip, makecab, zip, tar, gzip, ditto) and openssl or gpg encryption in process
+        telemetry, above all with password switches (-hp, -p, -s, --password) or run over user folders; new archives
+        in TEMP, ProgramData or home folders (Sysmon 11); archives followed by outbound transfers. makecab.exe compressing
+        files named like registry hives or dumps.
+      false_positives: Users and backup jobs create archives every day; look for password-protected archives of user
+        data, unusual parents and staging folders.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml
+
+  - id: cac1d0df-7a1e-45ff-984c-a053564ead73
+    name: AppData folder copied and zipped with .NET ZipFile
+    description: Copies a folder from the user's AppData, file by file, into a staging folder and zips it with System.IO.Compression,
+      as infostealers do with browser and application data.
+    source:
+      type: art
+      art_guid: 05e8942e-f04f-460a-b560-f7781257feec
+      art_name: Copy and Compress AppData Folder
+      changes: The folder to copy is an input that defaults to AppData\Roaming\Microsoft\Windows (ART copies all of
+        AppData, often many gigabytes including browser profiles, and needs admin for no reason); staging and the
+        zip go to the test's own folder rather than the Desktop; success checks the zip holds files; cleanup removes
+        the folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      source_folder:
+        description: AppData folder to copy.
+        type: string
+        default: $env:APPDATA\Microsoft\Windows
+    dependencies:
+      - check: if (Test-Path "#{source_folder}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The folder to copy exists
+    execute:
+      shell: powershell
+      command: |
+        $AppData = "#{source_folder}"
+        $d = "$env:TEMP\simtest-T1560-appdata"
+        $Copy = "$d\AppDataCopy"
+        $Zip = "$d\AppDataBackup.zip"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Path $Copy -Force | Out-Null
+        Get-ChildItem $AppData -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object {
+          $rel = $_.FullName.Substring($AppData.TrimEnd("\").Length + 1)
+          $dest = Join-Path $Copy $rel
+          if ($_.PSIsContainer) { New-Item -ItemType Directory -Path $dest -Force | Out-Null }
+          else { Copy-Item $_.FullName -Destination $dest -Force -ErrorAction SilentlyContinue }
+        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::CreateFromDirectory($Copy, $Zip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+        $z = [System.IO.Compression.ZipFile]::OpenRead($Zip); $n = $z.Entries.Count; $z.Dispose()
+        Write-Output "$n entries in $Zip"
+        if ($n -lt 1) { exit 1 }
+        exit 0
+      timeout_seconds: 900
+    success_criteria: The zip contains files copied from AppData.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1560-appdata" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1560-appdata")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Archivers (rar, 7z, winzip, makecab, zip, tar, gzip, ditto) and openssl or gpg encryption in process
+        telemetry, above all with password switches (-hp, -p, -s, --password) or run over user folders; new archives
+        in TEMP, ProgramData or home folders (Sysmon 11); archives followed by outbound transfers. Mass reads under
+        AppData followed by a new zip (Sysmon 11).
+      false_positives: Users and backup jobs create archives every day; look for password-protected archives of user
+        data, unusual parents and staging folders.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml
+
+  - id: e2b86e48-471e-4fd3-b6bd-5d74e1cda223
+    name: Keychain folder archived with ditto (macOS)
+    description: Archives the user's Keychains folder into a zip with ditto -c -k, as macOS infostealers do before
+      sending it out. The keychains inside stay encrypted.
+    source:
+      type: art
+      art_guid: 2794f321-55c4-4484-9eef-0557996f715a
+      art_name: Data Compressed - macOS - ditto Archive of a Sensitive Directory
+      changes: The archive is created readable only by its owner (ART leaves a copy of the keychains in world-readable
+        /tmp); the folder is not created if missing (ART's prerequisite creates an empty one); success checks the
+        archive lists files; cleanup removes it and is verified.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      source_path:
+        description: Folder to archive.
+        type: string
+        default: $HOME/Library/Keychains
+    dependencies:
+      - check: '[ -d "#{source_path}" ]'
+        shell: sh
+        description: The folder to archive exists
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        ditto -c -k --sequesterRsrc --keepParent "#{source_path}" "/tmp/simtest-T1560-ditto.zip" || exit 1
+        unzip -l "/tmp/simtest-T1560-ditto.zip" | tail -3
+        [ -s "/tmp/simtest-T1560-ditto.zip" ] || exit 1
+    success_criteria: The zip holds the Keychains folder.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1560-ditto.zip"
+      verify: '[ ! -e "/tmp/simtest-T1560-ditto.zip" ]'
+    analyst_notes:
+      triage: Archivers (rar, 7z, winzip, makecab, zip, tar, gzip, ditto) and openssl or gpg encryption in process
+        telemetry, above all with password switches (-hp, -p, -s, --password) or run over user folders; new archives
+        in TEMP, ProgramData or home folders (Sysmon 11); archives followed by outbound transfers. Any process other
+        than securityd reading ~/Library/Keychains (Endpoint Security file events).
+      false_positives: Users and backup jobs create archives every day; look for password-protected archives of user
+        data, unusual parents and staging folders.
+    references:
+      - https://attack.mitre.org/techniques/T1560/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.001/T1560.001.yaml

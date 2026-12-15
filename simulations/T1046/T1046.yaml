@@ -1,0 +1,797 @@
+attack_technique: T1046
+display_name: Network Service Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries list the services running on hosts they can reach, to find targets for lateral movement and exploitation. They use port scanners (nmap, RustScan, masscan), quick loops in bash, Python or PowerShell when no tools are available, and vulnerability checks for well-known flaws such as MS17-010 and BlueKeep.
+
+  Scans default to this host (127.0.0.1); tests that sweep a network need you to name the range, so nothing is scanned that you did not choose.
+defenses:
+  - Network segmentation and host firewalls that stop workstations reaching each other's service ports.
+  - Alerting on one internal source touching many ports or hosts (NetFlow, Zeek, firewall logs, EDR network telemetry).
+  - Patching the flaws scanners look for (MS17-010, BlueKeep, PrintNightmare-era spooler exposure).
+tests:
+  - id: 5ff67dd4-a75c-44d1-9225-aa91bb1fd422
+    name: Ports scanned with bash /dev/tcp
+    description: Tries a TCP connection to every port in a range with bash's /dev/tcp, a scan that needs no tools.
+    source:
+      type: art
+      art_guid: 68e907da-2539-48f6-9fc9-257a78c05540
+      art_name: Port Scan
+      changes: Scans 127.0.0.1 ports 1-1024 by default (ART scans all 65,535 ports of 192.168.1.1, which may be someone
+        else's router); each attempt is limited to one second where timeout exists, so filtered ports do not stall
+        the loop; success checks the loop reached the last port.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      host:
+        description: Host to scan. Scan only hosts you are allowed to scan.
+        type: string
+        default: 127.0.0.1
+      first_port:
+        description: First port.
+        type: integer
+        default: 1
+      last_port:
+        description: Last port.
+        type: integer
+        default: 1024
+    execute:
+      shell: bash
+      command: |
+        p=#{first_port}; open=0
+        T=""; command -v timeout >/dev/null 2>&1 && T="timeout 1"
+        while [ $p -le #{last_port} ]; do
+          if $T bash -c "echo > /dev/tcp/#{host}/$p" 2>/dev/null; then echo "port $p is open"; open=$((open+1)); fi
+          p=$((p+1))
+        done
+        echo "scanned #{host} ports #{first_port}-#{last_port}: $open open"
+        [ $p -gt #{last_port} ] || exit 1
+    success_criteria: Every port in the range was tried; open ones are listed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: One source connecting to many ports or many hosts in a short time (firewall and NetFlow logs, Zeek conn.log,
+        Sysmon 3, EDR network telemetry); scanner binaries and scripts (nmap, rustscan, masscan, Python or PowerShell
+        socket loops) in process telemetry.
+      false_positives: Vulnerability scanners, asset discovery and monitoring systems; keep an allow list of their
+        sources.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml
+
+  - id: 4819c61c-73f5-4030-a2ca-2cb1e3626374
+    name: Network swept with an nmap SYN scan, then probed with telnet and nc
+    description: Runs an nmap SYN scan of a network range for one port, then connects to one host on that port with
+      telnet and nc.
+    source:
+      type: art
+      art_guid: 515942b0-a09f-4163-a7bb-22fefb6f185f
+      art_name: Port Scan Nmap
+      changes: network_range has no default and the test is skipped until you set it (ART sweeps 192.168.1.0/24, which
+        may be someone else's network); nothing is installed (ART installs nmap, nc and telnet with the package manager);
+        telnet is used only where it is installed, because current macOS and many Linux builds lack it; nc only tests
+        the port (-z) with a timeout instead of waiting for input; success checks nmap finished.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      host:
+        description: Host to scan. Scan only hosts you are allowed to scan.
+        type: string
+        default: 127.0.0.1
+      port:
+        description: Port to scan.
+        type: string
+        default: '80'
+      network_range:
+        description: Network to sweep, in CIDR form. Required; scan only networks you are allowed to scan.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v nmap >/dev/null 2>&1 && command -v nc >/dev/null 2>&1
+        shell: sh
+        description: nmap and nc are installed
+      - check: '[ -n "#{network_range}" ]'
+        shell: sh
+        description: network_range is set (--arg network_range=...)
+    execute:
+      shell: sh
+      command: |
+        nmap -sS -p #{port} #{network_range} || exit 1
+        if command -v telnet >/dev/null 2>&1; then telnet #{host} #{port} </dev/null; fi
+        nc -nv -z -w 3 #{host} #{port}
+        exit 0
+    success_criteria: nmap finishes the sweep.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: One source connecting to many ports or many hosts in a short time (firewall and NetFlow logs, Zeek conn.log,
+        Sysmon 3, EDR network telemetry); scanner binaries and scripts (nmap, rustscan, masscan, Python or PowerShell
+        socket loops) in process telemetry.
+      false_positives: Vulnerability scanners, asset discovery and monitoring systems; keep an allow list of their
+        sources.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml
+
+  - id: d1c68a4b-3be3-4ae6-b427-7f365684d405
+    name: Host scanned with nmap (Windows)
+    description: Scans a host's 1,000 most common ports with nmap on Windows.
+    source:
+      type: art
+      art_guid: d696a3cb-d7a8-4976-8eb5-5af4abf2e3df
+      art_name: Port Scan NMap for Windows
+      changes: Nmap must already be installed; nothing is downloaded or installed (ART downloads and silently installs
+        Nmap 7.80 and Npcap, and never removes them); success checks nmap finished its scan.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      host:
+        description: Host to scan. Scan only hosts you are allowed to scan.
+        type: string
+        default: 127.0.0.1
+    dependencies:
+      - check: if (Get-Command nmap -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Nmap is installed and on the PATH
+    execute:
+      shell: powershell
+      command: |
+        $out = nmap #{host} 2>&1 | Out-String
+        Write-Output $out
+        if ($LASTEXITCODE -ne 0 -or $out -notmatch "Nmap done") { exit 1 }
+        exit 0
+    success_criteria: nmap prints its 'Nmap done' summary.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: One source connecting to many ports or many hosts in a short time (firewall and NetFlow logs, Zeek conn.log,
+        Sysmon 3, EDR network telemetry); scanner binaries and scripts (nmap, rustscan, masscan, Python or PowerShell
+        socket loops) in process telemetry.
+      false_positives: Vulnerability scanners, asset discovery and monitoring systems; keep an allow list of their
+        sources.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml
+
+  - id: d0397abf-db93-4ec7-bb5f-531daa765ef9
+    name: Ports scanned with a Python socket script (Windows)
+    description: Runs a short Python TCP connect scanner against a host, as attackers do with Python already on the
+      box.
+    source:
+      type: art
+      art_guid: 6ca45b04-9f15-4424-b9d3-84a217285a5c
+      art_name: Port Scan using python
+      changes: Uses a bounded scanner written to TEMP during the test instead of ART's T1046.py, which starts 65,536
+        threads at once and prints the wrong port number for each hit; scans ports 1-1024 by default; Python must
+        already be installed (ART downloads and installs Python 3.10); success checks the scan finished; cleanup removes
+        the script and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      host:
+        description: Host to scan. Scan only hosts you are allowed to scan.
+        type: string
+        default: 127.0.0.1
+      port_range:
+        description: Port range, first-last.
+        type: string
+        default: 1-1024
+    dependencies:
+      - check: if (Get-Command py -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Python is installed (the py launcher is on the PATH)
+    execute:
+      shell: powershell
+      command: |
+        $py = @'
+        import socket, sys
+        from concurrent.futures import ThreadPoolExecutor
+        host = sys.argv[1]
+        first, last = (int(x) for x in sys.argv[2].split('-'))
+        def probe(port):
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(0.5)
+            try:
+                return port if s.connect_ex((host, port)) == 0 else None
+            finally:
+                s.close()
+        with ThreadPoolExecutor(100) as pool:
+            found = [p for p in pool.map(probe, range(first, last + 1)) if p]
+        for p in found:
+            print(f'{host}/{p} - open')
+        print(f'scanned {host} ports {first}-{last}: {len(found)} open')
+        '@
+        Set-Content -Path "$env:TEMP\simtest-T1046-portscan.py" -Value $py -Encoding ascii
+        py -3 "$env:TEMP\simtest-T1046-portscan.py" #{host} #{port_range}
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        exit 0
+    success_criteria: The script reports how many ports it scanned and which were open.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1046-portscan.py" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1046-portscan.py")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: One source connecting to many ports or many hosts in a short time (firewall and NetFlow logs, Zeek conn.log,
+        Sysmon 3, EDR network telemetry); scanner binaries and scripts (nmap, rustscan, masscan, Python or PowerShell
+        socket loops) in process telemetry.
+      false_positives: Vulnerability scanners, asset discovery and monitoring systems; keep an allow list of their
+        sources.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml
+
+  - id: eeb58a4b-d031-426b-bcbc-d746c75fbaf6
+    name: Domain controllers checked for the Print Spooler RPC service with WinPwn
+    description: Loads WinPwn and runs spoolvulnscan, which asks every domain controller whether the MS-RPRN print
+      spooler interface is reachable (the PrinterBug coercion path). WinPwn downloads further scripts from GitHub
+      while it runs, so this needs internet access.
+    source:
+      type: art
+      art_guid: 54574908-f1de-4356-9021-8053dd57439a
+      art_name: WinPwn - spoolvulnscan
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder,
+        which cleanup removes and verifies; skipped unless the host is domain-joined and GitHub is reachable; success
+        checks the function loaded and finished.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: winpwn
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-winpwn-spoolvulnscan" | Out-Null
+        Set-Location "$env:TEMP\simtest-winpwn-spoolvulnscan"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command spoolvulnscan -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { spoolvulnscan -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    success_criteria: WinPwn loads and spoolvulnscan finishes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item "$env:TEMP\simtest-winpwn-spoolvulnscan" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-winpwn-spoolvulnscan") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: One source connecting to many ports or many hosts in a short time (firewall and NetFlow logs, Zeek conn.log,
+        Sysmon 3, EDR network telemetry); scanner binaries and scripts (nmap, rustscan, masscan, Python or PowerShell
+        socket loops) in process telemetry. SMB, RPC and RDP probes to many servers from a workstation. AMSI and script
+        block logging (4104) show WinPwn and the scripts it downloads.
+      false_positives: Authorised penetration tests and vulnerability scans.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+
+  - id: 6754e92d-95f6-47e5-a199-16fbacda07bf
+    name: Domain servers scanned for MS17-010 with WinPwn
+    description: Loads WinPwn and runs MS17-10, which finds Windows servers in the domain and checks each for the
+      EternalBlue SMB flaw (MS17-010). WinPwn downloads further scripts from GitHub while it runs, so this needs internet
+      access.
+    source:
+      type: art
+      art_guid: 97585b04-5be2-40e9-8c31-82157b8af2d6
+      art_name: WinPwn - MS17-10
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder,
+        which cleanup removes and verifies; skipped unless the host is domain-joined and GitHub is reachable; success
+        checks the function loaded and finished.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: winpwn
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-winpwn-ms17-10" | Out-Null
+        Set-Location "$env:TEMP\simtest-winpwn-ms17-10"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command MS17-10 -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { MS17-10 -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    success_criteria: WinPwn loads and MS17-10 finishes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item "$env:TEMP\simtest-winpwn-ms17-10" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-winpwn-ms17-10") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: One source connecting to many ports or many hosts in a short time (firewall and NetFlow logs, Zeek conn.log,
+        Sysmon 3, EDR network telemetry); scanner binaries and scripts (nmap, rustscan, masscan, Python or PowerShell
+        socket loops) in process telemetry. SMB, RPC and RDP probes to many servers from a workstation. AMSI and script
+        block logging (4104) show WinPwn and the scripts it downloads.
+      false_positives: Authorised penetration tests and vulnerability scans.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+
+  - id: 8a30a6a9-a62f-4743-8bd4-f8b37ecac2a6
+    name: Domain servers scanned for BlueKeep with WinPwn
+    description: Loads WinPwn and runs bluekeep, which finds pingable Windows servers in the domain and checks each
+      for the BlueKeep RDP flaw (CVE-2019-0708). WinPwn downloads further scripts from GitHub while it runs, so this
+      needs internet access.
+    source:
+      type: art
+      art_guid: 1cca5640-32a9-46e6-b8e0-fabbe2384a73
+      art_name: WinPwn - bluekeep
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder,
+        which cleanup removes and verifies; skipped unless the host is domain-joined and GitHub is reachable; success
+        checks the function loaded and finished.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: winpwn
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-winpwn-bluekeep" | Out-Null
+        Set-Location "$env:TEMP\simtest-winpwn-bluekeep"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command bluekeep -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { bluekeep -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    success_criteria: WinPwn loads and bluekeep finishes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item "$env:TEMP\simtest-winpwn-bluekeep" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-winpwn-bluekeep") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: One source connecting to many ports or many hosts in a short time (firewall and NetFlow logs, Zeek conn.log,
+        Sysmon 3, EDR network telemetry); scanner binaries and scripts (nmap, rustscan, masscan, Python or PowerShell
+        socket loops) in process telemetry. SMB, RPC and RDP probes to many servers from a workstation. AMSI and script
+        block logging (4104) show WinPwn and the scripts it downloads.
+      false_positives: Authorised penetration tests and vulnerability scans.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+
+  - id: 5d808b98-0fdc-42e5-bff6-7341f3ef7c68
+    name: Network scanned for weak web applications with WinPwn's fruit (Find-Fruit)
+    description: Loads WinPwn and runs fruit, which scans a network range for web applications that are often left
+      with default credentials (Tomcat, Jenkins, JBoss and others). WinPwn downloads further scripts from GitHub while
+      it runs, so this needs internet access.
+    source:
+      type: art
+      art_guid: bb037826-cbe8-4a41-93ea-b94059d6bb98
+      art_name: WinPwn - fruit
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder,
+        which cleanup removes and verifies; skipped unless the host is domain-joined and GitHub is reachable; success
+        checks the function loaded and finished; fruit takes no switches and asks for the network with Read-Host and
+        then waits at pause, so ART's run hangs; the test answers the prompt with network_cidr (required, no default)
+        and skips the pause by defining Read-Host and pause in its own scope.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      network_cidr:
+        description: Network for fruit to scan, in CIDR form. Required; scan only networks you are allowed to scan.
+        type: string
+        default: ''
+    dependencies:
+      - tool: winpwn
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+      - check: if ("#{network_cidr}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: network_cidr is set (--arg network_cidr=...)
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-winpwn-fruit" | Out-Null
+        Set-Location "$env:TEMP\simtest-winpwn-fruit"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command fruit -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        function Read-Host { param([string]$Prompt) "#{network_cidr}" }
+        function pause { }
+        try { fruit } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1800
+    success_criteria: WinPwn loads and fruit finishes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item "$env:TEMP\simtest-winpwn-fruit" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-winpwn-fruit") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: One source connecting to many ports or many hosts in a short time (firewall and NetFlow logs, Zeek conn.log,
+        Sysmon 3, EDR network telemetry); scanner binaries and scripts (nmap, rustscan, masscan, Python or PowerShell
+        socket loops) in process telemetry. Many HTTP requests for well-known admin paths from one workstation. AMSI
+        and script block logging (4104) show WinPwn and the scripts it downloads.
+      false_positives: Authorised penetration tests and vulnerability scans.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml
+      - https://github.com/S3cur3Th1sSh1t/WinPwn
+
+  - id: 0ca4be26-30b1-4560-b5b1-4fba510094f9
+    name: Network scanned with nmap from inside a container
+    description: Builds a small Ubuntu image with nmap, starts a container from it and scans the container host (its
+      default gateway) from inside, as attackers do after landing in a container.
+    source:
+      type: art
+      art_guid: 06eaafdb-8982-426e-8a31-d572da633caa
+      art_name: Network Service Discovery for Containers
+      changes: The Dockerfile is written inline and pinned to ubuntu:24.04 (ART builds ubuntu:latest from its own
+        folder); the scan targets the container's gateway, the Docker host, on ports 1-1024; ART's tcpdump step is
+        left out because it passes an IP address where an interface is expected and always fails; the container and
+        image (simtest-t1046) are removed in cleanup, which is verified; skipped if an image or container of that
+        name already exists.
+    platforms:
+      - containers
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: docker info >/dev/null 2>&1
+        shell: sh
+        description: Docker is installed and its daemon is running
+      - check: '! docker image inspect simtest-t1046 >/dev/null 2>&1 && ! docker container inspect simtest-t1046 >/dev/null
+          2>&1'
+        shell: sh
+        description: No image or container named simtest-t1046 exists
+    execute:
+      shell: sh
+      command: |
+        B=$(mktemp -d) || exit 1
+        cat > "$B/Dockerfile" <<'EOF'
+        FROM ubuntu:24.04
+        RUN apt-get update && apt-get install -y --no-install-recommends nmap iproute2 net-tools && rm -rf /var/lib/apt/lists/*
+        EOF
+        docker build -q -t simtest-t1046 "$B" || { rm -rf "$B"; exit 1; }
+        rm -rf "$B"
+        docker run -d --name simtest-t1046 simtest-t1046 sleep 600 >/dev/null || exit 1
+        docker exec simtest-t1046 sh -c 'ip -4 addr; GW=$(ip route | awk "/default/{print \$3}"); echo "scanning $GW"; nmap -sT -p 1-1024 "$GW"; ss -tuwx' > /tmp/simtest-t1046.out 2>&1
+        cat /tmp/simtest-t1046.out
+        grep -q "Nmap done" /tmp/simtest-t1046.out || exit 1
+      timeout_seconds: 1200
+    success_criteria: nmap inside the container finishes a scan of the Docker host.
+    cleanup:
+      shell: sh
+      command: docker rm -f simtest-t1046 >/dev/null 2>&1; docker rmi -f simtest-t1046 >/dev/null 2>&1; rm -f /tmp/simtest-t1046.out;
+        true
+      verify: '! docker container inspect simtest-t1046 >/dev/null 2>&1 && ! docker image inspect simtest-t1046 >/dev/null
+        2>&1 && [ ! -e /tmp/simtest-t1046.out ]'
+    analyst_notes:
+      triage: One source connecting to many ports or many hosts in a short time (firewall and NetFlow logs, Zeek conn.log,
+        Sysmon 3, EDR network telemetry); scanner binaries and scripts (nmap, rustscan, masscan, Python or PowerShell
+        socket loops) in process telemetry. Container runtime telemetry (Falco, Defender for Containers) showing nmap
+        run inside a container.
+      false_positives: Developers debugging container networking.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml
+
+  - id: d7330b9a-5f5d-4942-b6f4-1a7e5dfe5ea8
+    name: Subnet swept for SMB and RDP with a PowerShell TcpClient loop
+    description: Connects to ports 445 and 3389 on every address of the local /24 (or on the addresses given) with
+      .NET TcpClient, a scan that needs no tools.
+    source:
+      type: art
+      art_guid: 05df2a79-dba6-4088-a804-9ca0802ca8e4
+      art_name: Port-Scanning /24 Subnet with PowerShell
+      changes: Keeps ART's loop; when the interface has more than one IPv4 address the first is used (ART's Substring
+        call fails on the list); each socket is disposed; success checks every address was tried.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      ip_address:
+        description: Comma-separated addresses to scan; empty scans the /24 of this host's first IPv4 address.
+        type: string
+        default: ''
+      port_list:
+        description: Ports to try, comma-separated.
+        type: string
+        default: 445, 3389
+      timeout_ms:
+        description: Milliseconds to wait for each connection.
+        type: string
+        default: '200'
+    execute:
+      shell: powershell
+      command: |
+        $ipAddr = "#{ip_address}"
+        $ports = @(#{port_list})
+        if ($ipAddr -like "*,*") { $targets = $ipAddr -split "," | ForEach-Object { $_.Trim() } }
+        else {
+          if ($ipAddr -eq "") {
+            $interface = Get-NetIPInterface -AddressFamily IPv4 -ConnectionState Connected | Where-Object InterfaceAlias -notlike "Loopback*" | Select-Object -ExpandProperty InterfaceAlias -First 1
+            $ipAddr = Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias $interface | Select-Object -ExpandProperty IPAddress -First 1
+          }
+          if (-not $ipAddr) { Write-Error "no IPv4 address found"; exit 1 }
+          $base = $ipAddr.Substring(0, $ipAddr.LastIndexOf(".") + 1)
+          Write-Output "[i] Assuming /24 subnet, scanning ${base}1 to ${base}254"
+          $targets = 1..254 | ForEach-Object { "$base$_" }
+        }
+        $tried = 0
+        foreach ($ip in $targets) {
+          foreach ($port in $ports) {
+            $tcp = New-Object Net.Sockets.TcpClient
+            try { $tcp.ConnectAsync($ip, $port).Wait(#{timeout_ms}) | Out-Null } catch {}
+            if ($tcp.Connected) { Write-Output "Port $port is open on $ip" }
+            $tcp.Dispose(); $tried++
+          }
+        }
+        Write-Output "tried $tried address and port pairs"
+        if ($tried -ne @($targets).Count * $ports.Count) { exit 1 }
+        exit 0
+      timeout_seconds: 900
+    success_criteria: Every address and port pair was tried; open ones are listed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: One source connecting to many ports or many hosts in a short time (firewall and NetFlow logs, Zeek conn.log,
+        Sysmon 3, EDR network telemetry); scanner binaries and scripts (nmap, rustscan, masscan, Python or PowerShell
+        socket loops) in process telemetry.
+      false_positives: Vulnerability scanners, asset discovery and monitoring systems; keep an allow list of their
+        sources.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml
+
+  - id: 6503aef7-8ede-4ff3-863d-760d2b518699
+    name: Remote Desktop services checked with Get-Service
+    description: Checks whether the Remote Desktop services are installed and running with Get-Service, as attackers
+      do before planning RDP access.
+    source:
+      type: art
+      art_guid: 9e55750e-4cbf-4013-9627-e9a045b541bf
+      art_name: Remote Desktop Services Discovery via PowerShell
+      changes: Looks the services up by display name with -DisplayName (ART passes display names to -Name, which matches
+        service names, so it finds nothing); does not need admin rights (ART asks for them); success checks at least
+        one service was found.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $s = Get-Service -DisplayName "Remote Desktop Services", "Remote Desktop Configuration" -ErrorAction SilentlyContinue
+        $s | Format-Table -AutoSize Name, DisplayName, Status, StartType
+        if (-not $s) { Write-Error "no Remote Desktop services found"; exit 1 }
+        exit 0
+    success_criteria: Get-Service returns the Remote Desktop services and their state.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Service queries for TermService and SessionEnv from scripts (PowerShell 4104).
+      false_positives: Administrators and inventory tools checking service state.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml
+
+  - id: 9b919c97-2530-4c09-bc9e-612795223b03
+    name: Ports and service versions scanned with nmap -sV
+    description: Scans a host for open ports and identifies the services on them with nmap -sV.
+    source:
+      type: art
+      art_guid: 0d5a2b03-3a26-45e4-96ae-89485b4d1f97
+      art_name: Port Scan using nmap (Port range)
+      changes: Scans ports 1-1024 by default (ART scans all 65,536 ports, which takes a long time with -sV); does
+        not need root (nmap falls back to a connect scan); nmap must already be installed (ART installs it); success
+        checks nmap finished.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      host:
+        description: Host to scan. Scan only hosts you are allowed to scan.
+        type: string
+        default: 127.0.0.1
+      port_range:
+        description: Ports to scan.
+        type: string
+        default: 1-1024
+    dependencies:
+      - check: command -v nmap >/dev/null 2>&1
+        shell: sh
+        description: nmap is installed
+    execute:
+      shell: sh
+      command: |
+        nmap -Pn -sV -p #{port_range} #{host} > /tmp/simtest-T1046-nmap.out 2>&1
+        rc=$?
+        cat /tmp/simtest-T1046-nmap.out
+        [ $rc -eq 0 ] && grep -q "Nmap done" /tmp/simtest-T1046-nmap.out || exit 1
+      timeout_seconds: 900
+    success_criteria: nmap prints its 'Nmap done' summary.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1046-nmap.out"
+      verify: '[ ! -e "/tmp/simtest-T1046-nmap.out" ]'
+    analyst_notes:
+      triage: One source connecting to many ports or many hosts in a short time (firewall and NetFlow logs, Zeek conn.log,
+        Sysmon 3, EDR network telemetry); scanner binaries and scripts (nmap, rustscan, masscan, Python or PowerShell
+        socket loops) in process telemetry.
+      false_positives: Vulnerability scanners, asset discovery and monitoring systems; keep an allow list of their
+        sources.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml
+
+  - id: e3aced6c-09ce-45ae-8dca-77210dee43c8
+    name: Ports scanned with RustScan (Windows)
+    description: Scans a list of ports on a host with RustScan, a fast scanner seen in intrusions.
+    source:
+      type: art
+      art_guid: 32c268dd-96a7-4530-817c-848534a39d09
+      art_name: Windows - Port Scan using RustScan (Port list)
+      changes: RustScan comes from the hash-pinned manifest (ART downloads it at run time); the Visual C++ runtime
+        must already be present (ART downloads and silently installs it and deletes the installer, leaving the runtime);
+        success checks RustScan finished.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      host:
+        description: Host to scan. Scan only hosts you are allowed to scan.
+        type: string
+        default: 127.0.0.1
+      port_list:
+        description: Ports to scan, comma-separated.
+        type: string
+        default: 22,80,443,3389
+    dependencies:
+      - tool: rustscan
+      - check: if (Test-Path "$env:SystemRoot\System32\vcruntime140.dll") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The Microsoft Visual C++ runtime (vcruntime140.dll) is installed
+    execute:
+      shell: powershell
+      command: |
+        & "#{tool:rustscan}" -a #{host} --greppable -p #{port_list}
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        exit 0
+    success_criteria: RustScan finishes and lists any open ports.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: One source connecting to many ports or many hosts in a short time (firewall and NetFlow logs, Zeek conn.log,
+        Sysmon 3, EDR network telemetry); scanner binaries and scripts (nmap, rustscan, masscan, Python or PowerShell
+        socket loops) in process telemetry. rustscan.exe in process telemetry.
+      false_positives: Vulnerability scanners, asset discovery and monitoring systems; keep an allow list of their
+        sources.
+    references:
+      - https://attack.mitre.org/techniques/T1046/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1046/T1046.yaml

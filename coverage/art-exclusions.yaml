@@ -8,3 +8,37 @@ exclusions:
       ATT&CK v20 does not list Office Suite or SaaS among T1685's platforms, so a Microsoft 365 test cannot be filed
       under T1685 without breaking the ATT&CK consistency check. Port it under the technique ATT&CK maps M365
       anti-phishing tampering to once one exists.
+  da40b5fe-3098-4b3b-a410-ff177e49ee2e:
+    technique: T1222.002
+    art_name: Chmod through c script (freebsd)
+    reason: >-
+      FreeBSD copy of "Chmod through c script": the same source and command, compiled with cc instead of gcc. SimTest's
+      port of that test already compiles with cc, which works on FreeBSD, Linux and macOS, and FreeBSD is not an
+      ATT&CK platform.
+  eb577a19-b730-4918-9b03-c5edcf51dc4e:
+    technique: T1222.002
+    art_name: Chown through c script (freebsd)
+    reason: >-
+      FreeBSD copy of "Chown through c script": the same source and command, compiled with cc instead of gcc. SimTest's
+      port of that test already compiles with cc, which works on FreeBSD, Linux and macOS, and FreeBSD is not an
+      ATT&CK platform.
+  77e468a6-3e5c-45a1-9948-c4b5603747cb:
+    technique: T1135
+    art_name: Network Share Discovery - FreeBSD
+    reason: >-
+      FreeBSD copy of "Network Share Discovery - linux": the same smbstatus --shares command, with a FreeBSD package
+      check. SimTest's port of the Linux test only needs smbstatus to be present, which also covers FreeBSD, and FreeBSD
+      is not an ATT&CK platform.
+  09e3380a-fae5-4255-8b19-9950be0252cf:
+    technique: T1078.003
+    art_name: Reactivate a locked/expired account (FreeBSD)
+    reason: >-
+      FreeBSD copy of "Reactivate a locked/expired account (Linux)" using pw instead of usermod. FreeBSD is not an ATT&CK
+      platform, and ART's version sets the password of testuser1 instead of the account it creates and leaves an
+      interactive su waiting.
+  16f6374f-7600-459a-9b16-6a88fd96d310:
+    technique: T1078.003
+    art_name: Login as nobody (freebsd)
+    reason: >-
+      FreeBSD copy of "Login as nobody (Linux)" using pw instead of chsh and usermod. FreeBSD is not an ATT&CK platform,
+      and ART's version leaves an interactive su waiting and never removes the password it sets.
