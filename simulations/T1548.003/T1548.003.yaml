@@ -1,0 +1,177 @@
+attack_technique: T1548.003
+display_name: 'Abuse Elevation Control Mechanism: Sudo and Sudo Caching'
+tactics:
+  - privilege-escalation
+description: |
+  Adversaries abuse sudo to run commands as root: they list what the current user may run, read sudoers for weak rules, and change sudo's caching so a password typed once keeps working (timestamp_timeout=-1) or works from any terminal (!tty_tickets).
+
+  The tests that change /etc/sudoers save it first and put it back byte for byte.
+defenses:
+  - Monitoring /etc/sudoers and /etc/sudoers.d for changes.
+  - Keeping tty_tickets on and short timestamp timeouts.
+tests:
+  - id: 31fb4a25-3fc4-443c-9aef-df53ef58bd00
+    name: sudo rights listed and sudoers read and opened in an editor
+    description: Lists the user's sudo rights with sudo -l, prints /etc/sudoers and opens it in vim, as attackers
+      do to find what they can run as root.
+    source:
+      type: art
+      art_guid: 150c3a08-ee6e-48a6-aeaf-3659d24ceb4e
+      art_name: Sudo usage
+      changes: vim is run with -es -c q, which opens the file and quits without writing (ART opens vim interactively,
+        which waits for someone to type); the vim step is skipped where vim is missing; success checks sudo -l and
+        the read worked.
+    platforms:
+      - macos
+      - linux
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+    execute:
+      shell: sh
+      command: |
+        sudo -l || exit 1
+        sudo cat /etc/sudoers > /dev/null || exit 1
+        if command -v vim >/dev/null 2>&1; then sudo vim -es -c q /etc/sudoers; fi
+        exit 0
+    success_criteria: sudo lists the rights and sudoers is read.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: sudo -l and reads of /etc/sudoers by users, editors opened on /etc/sudoers outside visudo, and changes
+        to sudoers that weaken caching (timestamp_timeout=-1, !tty_tickets); auditd watches on /etc/sudoers and /etc/sudoers.d;
+        sudo logs in auth.log or the unified log.
+      false_positives: Administrators run sudo -l and edit sudoers with visudo; edits with sed or echo, and caching
+        changes, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1548/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1548.003/T1548.003.yaml
+
+  - id: 317de89d-5612-448b-ac81-3ce59a2fb049
+    name: sudo credential cache made permanent (timestamp_timeout=-1)
+    description: Changes the env_reset default in /etc/sudoers to env_reset,timestamp_timeout=-1, so a sudo password,
+      once typed, is never asked for again.
+    source:
+      type: art
+      art_guid: a7b17659-dd5e-46f7-b7d1-e6792c91d0bc
+      art_name: Unlimited sudo cache timeout
+      changes: /etc/sudoers is copied to a root-only folder first; if visudo rejects the changed file it is put back
+        at once; cleanup puts the original back byte for byte, checks it with visudo and is verified; success checks
+        the change is in sudoers and visudo accepts it. ART's sed -i fails on macOS, which needs an empty suffix argument.
+    platforms:
+      - macos
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: command -v sudo >/dev/null 2>&1 && command -v visudo >/dev/null 2>&1 && visudo -c -f /etc/sudoers >/dev/null
+        shell: sh
+        description: sudo and visudo are installed and /etc/sudoers is valid
+      - check: '[ ! -e /var/tmp/simtest-T1548.003 ]'
+        shell: sh
+        description: No SimTest sudoers backup is left from an earlier run
+      - check: grep -q 'env_reset' /etc/sudoers
+        shell: sh
+        description: /etc/sudoers has an env_reset default
+    execute:
+      shell: sh
+      command: |
+        b=/var/tmp/simtest-T1548.003
+        if [ ! -e "$b/sudoers" ]; then mkdir -p "$b" && chmod 700 "$b" && cp -p /etc/sudoers "$b/sudoers" || exit 1; fi
+        if [ "$(uname)" = Darwin ]; then sudo sed -i '' 's/env_reset.*$/env_reset,timestamp_timeout=-1/' /etc/sudoers; else sudo sed -i 's/env_reset.*$/env_reset,timestamp_timeout=-1/' /etc/sudoers; fi
+        if ! sudo visudo -c -f /etc/sudoers; then cat /var/tmp/simtest-T1548.003/sudoers > /etc/sudoers; exit 1; fi
+        grep -q "timestamp_timeout=-1" /etc/sudoers || exit 1
+    success_criteria: sudoers sets timestamp_timeout=-1 and stays valid.
+    cleanup:
+      shell: sh
+      command: |
+        b=/var/tmp/simtest-T1548.003
+        if [ -e "$b/sudoers" ]; then cat "$b/sudoers" > /etc/sudoers && cmp -s "$b/sudoers" /etc/sudoers && visudo -c -f /etc/sudoers >/dev/null && rm -rf "$b"; fi
+        true
+      verify: '[ ! -e /var/tmp/simtest-T1548.003 ] && visudo -c -f /etc/sudoers >/dev/null'
+    analyst_notes:
+      triage: sudo -l and reads of /etc/sudoers by users, editors opened on /etc/sudoers outside visudo, and changes
+        to sudoers that weaken caching (timestamp_timeout=-1, !tty_tickets); auditd watches on /etc/sudoers and /etc/sudoers.d;
+        sudo logs in auth.log or the unified log.
+      false_positives: Administrators run sudo -l and edit sudoers with visudo; edits with sed or echo, and caching
+        changes, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1548/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1548.003/T1548.003.yaml
+
+  - id: f3584e4f-8403-458c-91f8-1ea0278e7dff
+    name: sudo caching shared across terminals (!tty_tickets)
+    description: Appends Defaults !tty_tickets to /etc/sudoers, so a sudo password typed in one terminal also unlocks
+      sudo in every other session of the user.
+    source:
+      type: art
+      art_guid: 91a60b03-fb75-4d24-a42e-2eb8956e8de1
+      art_name: Disable tty_tickets for sudo caching
+      changes: /etc/sudoers is copied to a root-only folder first; if visudo rejects the changed file it is put back
+        at once; cleanup puts the original back byte for byte, checks it with visudo and is verified; success checks
+        the change is in sudoers and visudo accepts it.
+    platforms:
+      - macos
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: command -v sudo >/dev/null 2>&1 && command -v visudo >/dev/null 2>&1 && visudo -c -f /etc/sudoers >/dev/null
+        shell: sh
+        description: sudo and visudo are installed and /etc/sudoers is valid
+      - check: '[ ! -e /var/tmp/simtest-T1548.003 ]'
+        shell: sh
+        description: No SimTest sudoers backup is left from an earlier run
+    execute:
+      shell: sh
+      command: |
+        b=/var/tmp/simtest-T1548.003
+        if [ ! -e "$b/sudoers" ]; then mkdir -p "$b" && chmod 700 "$b" && cp -p /etc/sudoers "$b/sudoers" || exit 1; fi
+        sudo sh -c "echo Defaults "'!'"tty_tickets >> /etc/sudoers"
+        if ! sudo visudo -c -f /etc/sudoers; then cat /var/tmp/simtest-T1548.003/sudoers > /etc/sudoers; exit 1; fi
+        grep -q "^Defaults !tty_tickets" /etc/sudoers || exit 1
+    success_criteria: sudoers disables tty_tickets and stays valid.
+    cleanup:
+      shell: sh
+      command: |
+        b=/var/tmp/simtest-T1548.003
+        if [ -e "$b/sudoers" ]; then cat "$b/sudoers" > /etc/sudoers && cmp -s "$b/sudoers" /etc/sudoers && visudo -c -f /etc/sudoers >/dev/null && rm -rf "$b"; fi
+        true
+      verify: '[ ! -e /var/tmp/simtest-T1548.003 ] && visudo -c -f /etc/sudoers >/dev/null'
+    analyst_notes:
+      triage: sudo -l and reads of /etc/sudoers by users, editors opened on /etc/sudoers outside visudo, and changes
+        to sudoers that weaken caching (timestamp_timeout=-1, !tty_tickets); auditd watches on /etc/sudoers and /etc/sudoers.d;
+        sudo logs in auth.log or the unified log.
+      false_positives: Administrators run sudo -l and edit sudoers with visudo; edits with sed or echo, and caching
+        changes, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1548/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1548.003/T1548.003.yaml

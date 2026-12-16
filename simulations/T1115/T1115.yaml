@@ -1,0 +1,285 @@
+attack_technique: T1115
+display_name: Clipboard Data
+tactics:
+  - collection
+description: |
+  Adversaries read the clipboard to collect what users copy (passwords, account numbers, crypto addresses) and use it to move commands, including lures that make users paste and run a command. Each test saves the user's clipboard text and puts it back afterwards.
+defenses:
+  - Script and command-line logging, and user awareness of paste-to-run lures.
+  - Password managers that clear the clipboard after use.
+tests:
+  - id: eb339eab-f48b-40bb-8dcd-6f55a02183d6
+    name: Command output and a file copied to the clipboard with clip.exe
+    description: Pipes dir output into clip.exe, then loads a file's contents into the clipboard with clip < file.
+    source:
+      type: art
+      art_guid: 0cd14633-58d4-4422-9ede-daa2c9474ae7
+      art_name: Utilize Clipboard to store or execute commands from
+      changes: The user's clipboard text is saved first, in a folder only the user can read, and put back in cleanup
+        (anything other than text, such as an image, is lost); success checks the file's text reached the clipboard;
+        cleanup also removes the file and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:LOCALAPPDATA\SimTest-T1115"
+        if (-not (Test-Path "$d\clip.txt")) { New-Item -ItemType Directory -Path $d -Force | Out-Null; $c = Get-Clipboard -Raw; if ($null -eq $c) { $c = "" }; Set-Content -Path "$d\clip.txt" -Value $c -NoNewline }
+        cmd /c "dir | clip"
+        Set-Content -Path "$env:TEMP\simtest-T1115.txt" -Value "SimTest T1115"
+        cmd /c "clip < `"%TEMP%\simtest-T1115.txt`""
+        if ((Get-Clipboard -Raw) -notmatch "SimTest T1115") { exit 1 }
+        exit 0
+    success_criteria: clip.exe puts the file's text on the clipboard.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:LOCALAPPDATA\SimTest-T1115"
+        if (Test-Path "$d\clip.txt") { $c = Get-Content -Raw "$d\clip.txt"; if ($c) { Set-Clipboard -Value $c } else { Set-Clipboard -Value $null }; Remove-Item $d -Recurse -Force }
+        Remove-Item "$env:TEMP\simtest-T1115.txt" -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:LOCALAPPDATA\SimTest-T1115") -or (Test-Path "$env:TEMP\simtest-T1115.txt")) { exit
+        1 } else { exit 0 }
+    analyst_notes:
+      triage: clip.exe, Get-Clipboard/Set-Clipboard, pbcopy/pbpaste and xclip in process and script logs, especially
+        followed by Invoke-Expression or a shell evaluating the clipboard; Office macros reading the clipboard through
+        the Forms 2.0 DataObject ({1C3B4210-F441-11CE-B9EA-00AA006B1A69}).
+      false_positives: People and tools use the clipboard all the time; scripts reading it and executing or saving
+        its contents are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1115/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1115/T1115.yaml
+
+  - id: 33774458-a77c-4d46-bbed-3f02f3e8c7e4
+    name: Command run from the clipboard with Get-Clipboard | iex
+    description: Puts a command on the clipboard and runs it with Get-Clipboard | Invoke-Expression, as ClickFix-style
+      lures make users do.
+    source:
+      type: art
+      art_guid: d6dc21af-bec9-4152-be86-326b6babd416
+      art_name: Execute Commands from Clipboard using PowerShell
+      changes: The user's clipboard text is saved first, in a folder only the user can read, and put back in cleanup
+        (anything other than text, such as an image, is lost); success checks the command from the clipboard ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:LOCALAPPDATA\SimTest-T1115"
+        if (-not (Test-Path "$d\clip.txt")) { New-Item -ItemType Directory -Path $d -Force | Out-Null; $c = Get-Clipboard -Raw; if ($null -eq $c) { $c = "" }; Set-Content -Path "$d\clip.txt" -Value $c -NoNewline }
+        echo Get-Process | clip
+        $r = Get-Clipboard | Invoke-Expression
+        $r | Select-Object -First 5 | Format-Table -AutoSize
+        if (-not $r) { exit 1 }
+        exit 0
+    success_criteria: Get-Process runs from the clipboard.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:LOCALAPPDATA\SimTest-T1115"
+        if (Test-Path "$d\clip.txt") { $c = Get-Content -Raw "$d\clip.txt"; if ($c) { Set-Clipboard -Value $c } else { Set-Clipboard -Value $null }; Remove-Item $d -Recurse -Force }
+      verify: if (Test-Path "$env:LOCALAPPDATA\SimTest-T1115") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: clip.exe, Get-Clipboard/Set-Clipboard, pbcopy/pbpaste and xclip in process and script logs, especially
+        followed by Invoke-Expression or a shell evaluating the clipboard; Office macros reading the clipboard through
+        the Forms 2.0 DataObject ({1C3B4210-F441-11CE-B9EA-00AA006B1A69}). The same pattern drives ClickFix and fake-CAPTCHA
+        lures, where users paste a clipboard command into Run or PowerShell.
+      false_positives: People and tools use the clipboard all the time; scripts reading it and executing or saving
+        its contents are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1115/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1115/T1115.yaml
+
+  - id: 0d61c0e0-6a44-4f38-81cd-dc369ae6607d
+    name: Command run from the clipboard with pbpaste (macOS)
+    description: Puts ifconfig on the clipboard with pbcopy and runs whatever pbpaste returns.
+    source:
+      type: art
+      art_guid: 1ac2247f-65f8-4051-b51f-b0ccdfaaa5ff
+      art_name: Execute commands from clipboard
+      changes: The user's clipboard text is saved first, in a folder only the user can read, and put back in cleanup;
+        success checks the command from the clipboard ran.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: bash
+      command: |
+        d="$HOME/Library/Caches/simtest-T1115"
+        if [ ! -e "$d/clip.txt" ]; then mkdir -p "$d" && chmod 700 "$d" && pbpaste > "$d/clip.txt" || exit 1; fi
+        echo ifconfig | pbcopy
+        out=$($(pbpaste)) || exit 1
+        echo "$out" | head -20
+        [ -n "$out" ] || exit 1
+    success_criteria: ifconfig runs from the clipboard.
+    cleanup:
+      shell: bash
+      command: |
+        d="$HOME/Library/Caches/simtest-T1115"
+        if [ -e "$d/clip.txt" ]; then pbcopy < "$d/clip.txt" && rm -rf "$d"; fi
+        true
+      verify: '[ ! -e "$HOME/Library/Caches/simtest-T1115" ]'
+    analyst_notes:
+      triage: clip.exe, Get-Clipboard/Set-Clipboard, pbcopy/pbpaste and xclip in process and script logs, especially
+        followed by Invoke-Expression or a shell evaluating the clipboard; Office macros reading the clipboard through
+        the Forms 2.0 DataObject ({1C3B4210-F441-11CE-B9EA-00AA006B1A69}).
+      false_positives: People and tools use the clipboard all the time; scripts reading it and executing or saving
+        its contents are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1115/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1115/T1115.yaml
+
+  - id: 25719a59-26dd-41ba-b555-80e3ab2c5d58
+    name: Clipboard read by a Word macro
+    description: Puts text on the clipboard and runs ART's Word macro, which reads it through the Forms 2.0 DataObject
+      and writes it to a file in TEMP.
+    source:
+      type: art
+      art_guid: 9c8d5a72-9c98-48d3-b9bf-da2cc43bdf52
+      art_name: Collect Clipboard Data via VBA
+      changes: ART's Invoke-MalDoc is inlined and its macro comes from the hash-pinned manifest; VBA project access
+        is always turned off again and the test is skipped if it was already on; The user's clipboard text is saved
+        first, in a folder only the user can read, and put back in cleanup (anything other than text, such as an image,
+        is lost); success checks the macro wrote the clipboard text; cleanup removes the file and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1115-macrocode
+      - check: try { $a = New-Object -ComObject "Word.Application"; $a.Quit(); exit 0 } catch { exit 1 }
+        shell: powershell
+        description: Microsoft Word is installed
+      - check: |-
+          $on = Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | Where-Object {
+              (Get-ItemProperty -Path "$($_.PSPath)\Word\Security" -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM -eq 1 }
+          if ($on) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Trust access to the VBA project object model (AccessVBOM) is not already enabled
+      - check: if (Test-Path "$env:TEMP\atomic_T1115_clipboard_data.txt") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: atomic_T1115_clipboard_data.txt does not already exist in TEMP
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:LOCALAPPDATA\SimTest-T1115"
+        if (-not (Test-Path "$d\clip.txt")) { New-Item -ItemType Directory -Path $d -Force | Out-Null; $c = Get-Clipboard -Raw; if ($null -eq $c) { $c = "" }; Set-Content -Path "$d\clip.txt" -Value $c -NoNewline }
+        Set-Clipboard -Value "SimTest T1115, grab data from clipboard via VBA"
+        $app = New-Object -ComObject "Word.Application"
+        $key = "HKCU:\Software\Microsoft\Office\$($app.Version)\Word\Security"
+        if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+        Set-ItemProperty -Path $key -Name AccessVBOM -Value 1
+        try {
+          $doc = $app.Documents.Add()
+          $comp = $doc.VBProject.VBComponents.Add(1)
+          $comp.CodeModule.AddFromString((Get-Content -Raw "#{tool:art-t1115-macrocode}"))
+          $app.Run("GetClipboard")
+          $doc.Close(0)
+        } finally {
+          $app.Quit()
+          Remove-ItemProperty -Path $key -Name AccessVBOM -ErrorAction SilentlyContinue
+          [void][Runtime.InteropServices.Marshal]::ReleaseComObject($app)
+        }
+        if (-not (Select-String -Path "$env:TEMP\atomic_T1115_clipboard_data.txt" -SimpleMatch "SimTest T1115" -Quiet -ErrorAction SilentlyContinue)) { exit 1 }
+        exit 0
+    success_criteria: The macro writes the clipboard text to a file.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:LOCALAPPDATA\SimTest-T1115"
+        if (Test-Path "$d\clip.txt") { $c = Get-Content -Raw "$d\clip.txt"; if ($c) { Set-Clipboard -Value $c } else { Set-Clipboard -Value $null }; Remove-Item $d -Recurse -Force }
+        Remove-Item "$env:TEMP\atomic_T1115_clipboard_data.txt" -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:LOCALAPPDATA\SimTest-T1115") -or (Test-Path "$env:TEMP\atomic_T1115_clipboard_data.txt"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: clip.exe, Get-Clipboard/Set-Clipboard, pbcopy/pbpaste and xclip in process and script logs, especially
+        followed by Invoke-Expression or a shell evaluating the clipboard; Office macros reading the clipboard through
+        the Forms 2.0 DataObject ({1C3B4210-F441-11CE-B9EA-00AA006B1A69}). WINWORD.EXE writing text files to TEMP
+        from a macro.
+      false_positives: None.
+    references:
+      - https://attack.mitre.org/techniques/T1115/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1115/T1115.yaml
+
+  - id: 352b8d2e-f5a3-486c-ba31-43b00093f04f
+    name: Shell history copied to the clipboard and saved with xclip
+    description: Copies the last 30 lines of the user's bash history to the clipboard with xclip and writes the clipboard
+      back out to a file.
+    source:
+      type: art
+      art_guid: ee363e53-b083-4230-aff3-f8d955f2d5bb
+      art_name: Add or copy content to clipboard with xClip
+      changes: ART installs xclip with apt and runs history in a script, where it is empty; this test needs xclip
+        and an X display already, reads ~/.bash_history directly, saves and restores the clipboard text, and writes
+        the output to a folder only the user can read, removed in cleanup; output is not stored in reports; success
+        checks the clipboard round trip worked.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v xclip >/dev/null 2>&1 && [ -n "$DISPLAY" ]
+        shell: sh
+        description: xclip is installed and an X display is available
+    sensitive_output: true
+    execute:
+      shell: bash
+      command: |
+        d="$HOME/.cache/simtest-T1115"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        [ -e "$d/clip.txt" ] || xclip -o -sel clip > "$d/clip.txt" 2>/dev/null || : > "$d/clip.txt"
+        { echo "SimTest T1115"; tail -n 30 "$HOME/.bash_history" 2>/dev/null; } | xclip -sel clip || exit 1
+        xclip -o -sel clip > "$d/history.txt" || exit 1
+        grep -q "SimTest T1115" "$d/history.txt" || exit 1
+    success_criteria: The history goes through the clipboard into a file.
+    cleanup:
+      shell: bash
+      command: |
+        d="$HOME/.cache/simtest-T1115"
+        if [ -e "$d/clip.txt" ]; then xclip -sel clip < "$d/clip.txt"; fi
+        rm -rf "$d"
+        true
+      verify: '[ ! -e "$HOME/.cache/simtest-T1115" ]'
+    analyst_notes:
+      triage: clip.exe, Get-Clipboard/Set-Clipboard, pbcopy/pbpaste and xclip in process and script logs, especially
+        followed by Invoke-Expression or a shell evaluating the clipboard; Office macros reading the clipboard through
+        the Forms 2.0 DataObject ({1C3B4210-F441-11CE-B9EA-00AA006B1A69}).
+      false_positives: People and tools use the clipboard all the time; scripts reading it and executing or saving
+        its contents are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1115/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1115/T1115.yaml

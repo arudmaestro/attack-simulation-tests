@@ -1,0 +1,320 @@
+attack_technique: T1106
+display_name: Native API
+tactics:
+  - execution
+description: |
+  Adversaries call operating-system APIs directly, from compiled programs, .NET code loaded into PowerShell, or shellcode, to start processes in ways command lines do not show: spoofed parent processes, impersonated tokens and direct syscalls.
+defenses:
+  - Telemetry that records parent process spoofing and token use (EDR, Sysmon 1 with ParentProcessGuid).
+  - Alerting on children of lsass.exe and on pipe-impersonation services.
+tests:
+  - id: 31c286ac-c80f-4b8e-bddb-a8c6ae0e02ae
+    name: Calculator started through the CreateProcess API from a program compiled on the spot
+    description: Compiles ART's CreateProcess.cs with csc.exe and runs it; the program calls CreateProcess directly
+      to start cmd.exe /c calc.exe.
+    source:
+      type: art
+      art_guid: 99be2089-c52d-4a4a-b5c3-261ee42c8b62
+      art_name: Execution through API - CreateProcess
+      changes: CreateProcess.cs comes from the hash-pinned manifest; success checks Calculator started; cleanup stops
+        only the Calculator the test started, removes the program and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1106-createprocess
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1106-calc-before.txt"
+        & "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe" /nologo /out:"$env:TEMP\simtest-T1106.exe" /target:exe "#{tool:art-t1106-createprocess}"
+        if (-not (Test-Path "$env:TEMP\simtest-T1106.exe")) { exit 1 }
+        & "$env:TEMP\simtest-T1106.exe"
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1106-calc-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: Calculator starts.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1106-calc-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1106.exe" -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1106.exe") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1106-calc-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1106-calc-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1106-calc-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Processes created through native APIs in unusual ways: parent process ID spoofing (a child whose parent
+        is lsass.exe or another process that never starts programs), CreateProcessWithTokenW after named pipe impersonation,
+        temporary services that write to a named pipe (\\.\pipe\HighPriv), shellcode run through direct syscalls,
+        and programs compiled with csc.exe in TEMP that start other programs.'
+      false_positives: Rare; few legitimate programs start children with lsass.exe as their parent or impersonate
+        pipe clients to get SYSTEM.
+    references:
+      - https://attack.mitre.org/techniques/T1106/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1106/T1106.yaml
+
+  - id: 959ad665-796d-463d-a85b-690e9128690d
+    name: SYSTEM PowerShell started with lsass.exe as its spoofed parent
+    description: Runs Get-CreateProcessSystem.ps1 (from p0wnedShell), which opens a handle to lsass.exe and starts
+      powershell.exe with lsass as its parent, so it inherits SYSTEM.
+    source:
+      type: art
+      art_guid: ce4e76e6-de70-4392-9efe-b281fc2b4087
+      art_name: WinPwn - Get SYSTEM shell - Pop System Shell using CreateProcess technique
+      changes: The script comes from the hash-pinned manifest at a fixed commit (ART downloads master at run time)
+        and I read it before pinning; its console output is captured; it needs an elevated administrator; success
+        checks a new powershell.exe with lsass.exe as parent appeared; cleanup stops only that process and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: getsystem-createprocess
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'powershell' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1106-ps-before.txt"
+        $sw = New-Object System.IO.StringWriter
+        $old = [Console]::Out
+        [Console]::SetOut($sw)
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:getsystem-createprocess}")
+        [Console]::SetOut($old)
+        $out = $sw.ToString()
+        Write-Output $out
+        $n = 0
+        for ($i = 0; $i -lt 10 -and $n -eq 0; $i++) { Start-Sleep -Seconds 1; $n = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ParentProcessId -eq (Get-Process lsass).Id -and @(Get-Content "$env:TEMP\simtest-T1106-ps-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.ProcessId }).Count }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: PowerShell runs as SYSTEM under lsass.exe.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ParentProcessId -eq (Get-Process lsass).Id -and @(Get-Content "$env:TEMP\simtest-T1106-ps-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.ProcessId }) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1106-ps-before.txt")) { exit 0 }
+        if (@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ParentProcessId -eq (Get-Process lsass).Id -and @(Get-Content "$env:TEMP\simtest-T1106-ps-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.ProcessId }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1106-ps-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Processes created through native APIs in unusual ways: parent process ID spoofing (a child whose parent
+        is lsass.exe or another process that never starts programs), CreateProcessWithTokenW after named pipe impersonation,
+        temporary services that write to a named pipe (\\.\pipe\HighPriv), shellcode run through direct syscalls,
+        and programs compiled with csc.exe in TEMP that start other programs.'
+      false_positives: Rare; few legitimate programs start children with lsass.exe as their parent or impersonate
+        pipe clients to get SYSTEM.
+    references:
+      - https://attack.mitre.org/techniques/T1106/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1106/T1106.yaml
+
+  - id: dd5d34d6-954e-4b30-95d8-e9a1723ca870
+    name: SYSTEM PowerShell bind shell on 127.0.0.1:4444 started under lsass.exe
+    description: Runs Get-CreateProcessSystemBind.ps1, which starts powershell.exe with lsass.exe as its spoofed parent;
+      that SYSTEM PowerShell opens a bind shell listening on 127.0.0.1:4444.
+    source:
+      type: art
+      art_guid: 7ec5b74e-8289-4ff2-a162-b6f286a33abd
+      art_name: WinPwn - Get SYSTEM shell - Bind System Shell using CreateProcess technique
+      changes: The script comes from the hash-pinned manifest at a fixed commit (ART downloads master at run time)
+        and I read it before pinning; its console output is captured; the listener is bound to 127.0.0.1 only; port
+        4444 must be free beforehand; success checks a SYSTEM PowerShell under lsass.exe is listening on 4444; cleanup
+        stops only that process and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: getsystem-bind
+      - check: if (Get-NetTCPConnection -LocalPort 4444 -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: TCP port 4444 is free
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'powershell' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1106-ps-before.txt"
+        $sw = New-Object System.IO.StringWriter
+        $old = [Console]::Out
+        [Console]::SetOut($sw)
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:getsystem-bind}")
+        [Console]::SetOut($old)
+        $out = $sw.ToString()
+        Write-Output $out
+        $ok = $false
+        for ($i = 0; $i -lt 15 -and -not $ok; $i++) { Start-Sleep -Seconds 1; $l = Get-NetTCPConnection -LocalPort 4444 -State Listen -ErrorAction SilentlyContinue; $ok = [bool]($l -and (@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ParentProcessId -eq (Get-Process lsass).Id -and @(Get-Content "$env:TEMP\simtest-T1106-ps-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.ProcessId }) | Where-Object { $_.ProcessId -in $l.OwningProcess })) }
+        if (-not $ok) { exit 1 }
+        exit 0
+    success_criteria: A SYSTEM bind shell listens on 127.0.0.1:4444.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ParentProcessId -eq (Get-Process lsass).Id -and @(Get-Content "$env:TEMP\simtest-T1106-ps-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.ProcessId }) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1106-ps-before.txt")) { exit 0 }
+        if (@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ParentProcessId -eq (Get-Process lsass).Id -and @(Get-Content "$env:TEMP\simtest-T1106-ps-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.ProcessId }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1106-ps-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Processes created through native APIs in unusual ways: parent process ID spoofing (a child whose parent
+        is lsass.exe or another process that never starts programs), CreateProcessWithTokenW after named pipe impersonation,
+        temporary services that write to a named pipe (\\.\pipe\HighPriv), shellcode run through direct syscalls,
+        and programs compiled with csc.exe in TEMP that start other programs. A listener on 4444 owned by powershell.exe.'
+      false_positives: Rare; few legitimate programs start children with lsass.exe as their parent or impersonate
+        pipe clients to get SYSTEM.
+    references:
+      - https://attack.mitre.org/techniques/T1106/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1106/T1106.yaml
+
+  - id: 3263886b-08a9-48a4-9018-4933247b39de
+    name: SYSTEM PowerShell started through named pipe impersonation
+    description: Runs NamedPipeSystem.ps1, which creates the pipe \\.\pipe\HighPriv, creates and starts a temporary
+      service (svcHighPriv) that writes to it, impersonates the service's SYSTEM token and starts powershell.exe with
+      it through CreateProcessWithTokenW. This is how Meterpreter's and Cobalt Strike's getsystem work.
+    source:
+      type: art
+      art_guid: e1f93a06-1649-4f07-89a8-f57279a7d60e
+      art_name: WinPwn - Get SYSTEM shell - Pop System Shell using NamedPipe Impersonation technique
+      changes: The script comes from the hash-pinned manifest at a fixed commit (ART downloads master at run time)
+        and I read it before pinning; its console output is captured; it needs an elevated administrator; the script
+        deletes svcHighPriv itself, and cleanup checks it is gone; success checks a new powershell.exe running as
+        SYSTEM appeared; cleanup stops only that process.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: getsystem-namedpipe
+      - check: |
+          sc.exe query svcHighPriv >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: No service named svcHighPriv exists
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'powershell' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1106-ps-before.txt"
+        $sw = New-Object System.IO.StringWriter
+        $old = [Console]::Out
+        [Console]::SetOut($sw)
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:getsystem-namedpipe}")
+        [Console]::SetOut($old)
+        $out = $sw.ToString()
+        Write-Output $out
+        $n = 0
+        for ($i = 0; $i -lt 10 -and $n -eq 0; $i++) { Start-Sleep -Seconds 1; $n = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and @(Get-Content "$env:TEMP\simtest-T1106-ps-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.ProcessId -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq 'SYSTEM' }).Count }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: PowerShell runs as SYSTEM through the impersonated token.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and @(Get-Content "$env:TEMP\simtest-T1106-ps-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.ProcessId -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq 'SYSTEM' }) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        sc.exe delete svcHighPriv 2>&1 | Out-Null
+      verify: |
+        sc.exe query svcHighPriv *> $null
+        if ($LASTEXITCODE -eq 0) { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1106-ps-before.txt")) { exit 0 }
+        if (@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and @(Get-Content "$env:TEMP\simtest-T1106-ps-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.ProcessId -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq 'SYSTEM' }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1106-ps-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Processes created through native APIs in unusual ways: parent process ID spoofing (a child whose parent
+        is lsass.exe or another process that never starts programs), CreateProcessWithTokenW after named pipe impersonation,
+        temporary services that write to a named pipe (\\.\pipe\HighPriv), shellcode run through direct syscalls,
+        and programs compiled with csc.exe in TEMP that start other programs. Service svcHighPriv with a binary path
+        that echoes into \\.\pipe\HighPriv.'
+      false_positives: Rare; few legitimate programs start children with lsass.exe as their parent or impersonate
+        pipe clients to get SYSTEM.
+    references:
+      - https://attack.mitre.org/techniques/T1106/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1106/T1106.yaml
+
+  - id: 65884415-b915-48e6-813d-e9fa61ffe6b0
+    name: Shellcode run through direct syscalls from a Go program
+    description: Runs ART's Syscall.exe (from Ne0nd0g's go-shellcode), which copies shellcode into memory allocated
+      with VirtualAlloc, makes it executable and runs it through syscall; the shellcode starts Calculator.
+    source:
+      type: art
+      art_guid: ae56083f-28d0-417d-84da-df4242da1f7c
+      art_name: Run Shellcode via Syscall in Go
+      changes: Syscall.exe comes from the hash-pinned manifest; I read its source to confirm the shellcode only runs
+        calc; success checks Calculator started; cleanup stops only the Calculator the test started (ART stops every
+        CalculatorApp).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1106-syscall
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1106-calc-before.txt"
+        & "#{tool:art-t1106-syscall}" -debug
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1106-calc-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: Calculator starts from the shellcode.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1106-calc-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1106-calc-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1106-calc-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1106-calc-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Processes created through native APIs in unusual ways: parent process ID spoofing (a child whose parent
+        is lsass.exe or another process that never starts programs), CreateProcessWithTokenW after named pipe impersonation,
+        temporary services that write to a named pipe (\\.\pipe\HighPriv), shellcode run through direct syscalls,
+        and programs compiled with csc.exe in TEMP that start other programs. Unsigned Go binaries allocating RW memory,
+        switching it to RX and running it.'
+      false_positives: Rare; few legitimate programs start children with lsass.exe as their parent or impersonate
+        pipe clients to get SYSTEM.
+    references:
+      - https://attack.mitre.org/techniques/T1106/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1106/T1106.yaml

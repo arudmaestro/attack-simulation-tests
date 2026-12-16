@@ -1,0 +1,252 @@
+attack_technique: T1059.007
+display_name: 'Command and Scripting Interpreter: JavaScript'
+tactics:
+  - execution
+description: |
+  Adversaries run JavaScript and JScript through Windows Script Host (wscript.exe, cscript.exe), and on other systems through Node or JXA, to collect information, stage payloads and run commands. Turla's KopiLuwak used JScript for recon, RC4-encrypted stagers and payloads stored in the registry.
+defenses:
+  - Blocking or alerting on wscript and cscript for users who do not need them.
+  - Script block and command-line logging.
+tests:
+  - id: 1868e8ff-0b34-4f46-b2d2-36f51b5a0b6b
+    name: System information gathered by JScript under cscript
+    description: Runs ART's sys_info.js with cscript, which queries WMI for the domain, computer name, manufacturer
+      and model.
+    source:
+      type: art
+      art_guid: 01d75adf-ca1b-4dd1-ac96-7c9550ad1035
+      art_name: JScript execution to gather local computer information via cscript
+      changes: sys_info.js comes from the hash-pinned manifest; success checks the script printed the computer name;
+        cleanup removes the output file and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1059-007-sysinfo
+    execute:
+      shell: cmd
+      command: |
+        cscript //nologo "#{tool:art-t1059-007-sysinfo}" > "%TEMP%\simtest-T1059.007.out.txt" || exit /b 1
+        type "%TEMP%\simtest-T1059.007.out.txt"
+        findstr /c:"Computer Name:" "%TEMP%\simtest-T1059.007.out.txt" >nul || exit /b 1
+    success_criteria: The script prints the system information.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-T1059.007.out.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1059.007.out.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: cscript.exe and wscript.exe running .js files (Sysmon 1, 4688), especially with /b, from user folders
+        or started by Office or browsers; JScript making WMI queries, spawning cmd.exe, reading code from the registry
+        (StdRegProv GetBinaryValue) or decrypting and eval-ing payloads (Turla KopiLuwak).
+      false_positives: Some login and management scripts are JScript; .js files run from Downloads, TEMP or registry-stored
+        code are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1059/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.007/T1059.007.yaml
+
+  - id: 8e0e17f0-2244-4be4-b57a-cd641a3cc98e
+    name: System information gathered by JScript under wscript
+    description: Runs ART's sys_info.js with wscript.
+    source:
+      type: art
+      art_guid: 0709945e-4fec-4c49-9faf-c3c292a74484
+      art_name: JScript execution to gather local computer information via wscript
+      changes: Runs wscript in batch mode (//B) so WScript.Echo shows no dialog boxes (ART's plain wscript opens four
+        message boxes that wait for a click); success checks wscript finished without error.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1059-007-sysinfo
+    execute:
+      shell: powershell
+      command: |
+        $a = "//B `"#{tool:art-t1059-007-sysinfo}`" "
+        $p = Start-Process -FilePath wscript.exe -ArgumentList $a.Trim() -PassThru
+        if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; Write-Error "wscript did not finish (a dialog may be waiting)"; exit 1 }
+        if ($p.ExitCode -ne 0) { exit 1 }
+        exit 0
+    success_criteria: wscript runs the script.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: cscript.exe and wscript.exe running .js files (Sysmon 1, 4688), especially with /b, from user folders
+        or started by Office or browsers; JScript making WMI queries, spawning cmd.exe, reading code from the registry
+        (StdRegProv GetBinaryValue) or decrypting and eval-ing payloads (Turla KopiLuwak).
+      false_positives: Some login and management scripts are JScript; .js files run from Downloads, TEMP or registry-stored
+        code are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1059/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.007/T1059.007.yaml
+
+  - id: d881479f-3ccd-437e-94ef-5ebf5e76b27c
+    name: Turla KopiLuwak-style recon with JScript
+    description: Runs ART's xpexplore.js, which, like Turla's KopiLuwak, runs about twenty recon commands (net, ipconfig,
+      netstat, tasklist, systeminfo, whoami /all, wmic and others) through cmd.exe and appends the output to c:\windows\temp\result2.dat.
+    source:
+      type: art
+      art_guid: e65e6772-bfd3-4f25-934b-861d5caa34db
+      art_name: Turla Kopiluwak Windows Enumeration
+      changes: xpexplore.js comes from the hash-pinned manifest; result2.dat must not exist beforehand; the script
+        takes a minute or two (it includes a tracert); success checks the results file was written; cleanup removes
+        it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - tool: art-t1059-007-xpexplore
+      - check: if (Test-Path "c:\windows\temp\result2.dat") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: c:\windows\temp\result2.dat does not exist
+    execute:
+      shell: powershell
+      command: |
+        $a = "//B `"#{tool:art-t1059-007-xpexplore}`" "
+        $p = Start-Process -FilePath wscript.exe -ArgumentList $a.Trim() -PassThru
+        if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; Write-Error "wscript did not finish (a dialog may be waiting)"; exit 1 }
+        if (-not (Test-Path "c:\windows\temp\result2.dat") -or (Get-Item "c:\windows\temp\result2.dat").Length -eq 0) { exit 1 }
+        exit 0
+      timeout_seconds: 900
+    success_criteria: The results file is written.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "c:\windows\temp\result2.dat" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "c:\windows\temp\result2.dat")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: cscript.exe and wscript.exe running .js files (Sysmon 1, 4688), especially with /b, from user folders
+        or started by Office or browsers; JScript making WMI queries, spawning cmd.exe, reading code from the registry
+        (StdRegProv GetBinaryValue) or decrypting and eval-ing payloads (Turla KopiLuwak). A burst of recon commands
+        whose parent is wscript.exe.
+      false_positives: None.
+    references:
+      - https://attack.mitre.org/techniques/T1059/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.007/T1059.007.yaml
+
+  - id: 2380f2e7-a840-48c6-a5b7-fc8c12bddce5
+    name: Turla KopiLuwak-style RC4 decryption and eval in JScript
+    description: Runs ART's Chkdsk.js with the key on its command line; the script RC4-decrypts an embedded payload
+      and runs it with eval, as KopiLuwak's stager does. The decrypted payload only prints a random number.
+    source:
+      type: art
+      art_guid: 02428cbe-c230-4353-b31d-61c9d328b153
+      art_name: Turla KopiLuwak RC4 Decryption Stager
+      changes: Chkdsk.js comes from the hash-pinned manifest; I decrypted the payload to confirm what it runs; success
+        checks the script ran with the right key (it exits 1 without one).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1059-007-chkdsk
+    execute:
+      shell: powershell
+      command: |
+        $a = "//B `"#{tool:art-t1059-007-chkdsk}`" -scan Kdw6gG7cpOSZsBeH"
+        $p = Start-Process -FilePath wscript.exe -ArgumentList $a.Trim() -PassThru
+        if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; Write-Error "wscript did not finish (a dialog may be waiting)"; exit 1 }
+        if ($p.ExitCode -ne 0) { exit 1 }
+        exit 0
+    success_criteria: The stager decrypts and runs its payload.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: cscript.exe and wscript.exe running .js files (Sysmon 1, 4688), especially with /b, from user folders
+        or started by Office or browsers; JScript making WMI queries, spawning cmd.exe, reading code from the registry
+        (StdRegProv GetBinaryValue) or decrypting and eval-ing payloads (Turla KopiLuwak).
+      false_positives: None.
+    references:
+      - https://attack.mitre.org/techniques/T1059/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.007/T1059.007.yaml
+
+  - id: b9354076-e246-40b4-b19e-d40cae2db609
+    name: JScript payload read from the registry and run (Turla KopiLuwak)
+    description: Stores JScript in HKCU\...\Maintenance\MOfficeMaintenance as binary data and runs ART's registry_payload.js,
+      which reads it through WMI's StdRegProv and runs it with eval.
+    source:
+      type: art
+      art_guid: 9be739ec-b1ba-4950-94d0-e62444b23645
+      art_name: Turla KopiLuwak Registry JavaScript Payload Execution
+      changes: The runner saves and restores MOfficeMaintenance exactly (ART exports and re-imports the whole key);
+        the payload is written by the test (ART does it in a prerequisite); the default payload runs cmd.exe to write
+        a marker file instead of whoami, so success can check the registry code really ran; cleanup removes the marker
+        and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      payload:
+        description: JScript to store in the registry and run.
+        type: string
+        default: var shell = new ActiveXObject('WScript.Shell');shell.Exec('cmd.exe /c echo SimTest> %TEMP%\\simtest-T1059.007.txt');
+    dependencies:
+      - tool: art-t1059-007-registry
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Maintenance
+        value: MOfficeMaintenance
+    execute:
+      shell: powershell
+      command: |
+        $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Maintenance"
+        if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+        Set-ItemProperty -Path $regPath -Name MOfficeMaintenance -Value ([System.Text.Encoding]::ASCII.GetBytes("#{payload}")) -Type Binary
+        $a = "//B `"#{tool:art-t1059-007-registry}`" "
+        $p = Start-Process -FilePath wscript.exe -ArgumentList $a.Trim() -PassThru
+        if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; Write-Error "wscript did not finish (a dialog may be waiting)"; exit 1 }
+        for ($i = 0; $i -lt 10 -and -not (Test-Path "$env:TEMP\simtest-T1059.007.txt"); $i++) { Start-Sleep -Seconds 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1059.007.txt")) { exit 1 }
+        exit 0
+    success_criteria: The payload stored in the registry runs.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1059.007.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1059.007.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: cscript.exe and wscript.exe running .js files (Sysmon 1, 4688), especially with /b, from user folders
+        or started by Office or browsers; JScript making WMI queries, spawning cmd.exe, reading code from the registry
+        (StdRegProv GetBinaryValue) or decrypting and eval-ing payloads (Turla KopiLuwak). Binary registry values
+        containing script text.
+      false_positives: None.
+    references:
+      - https://attack.mitre.org/techniques/T1059/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.007/T1059.007.yaml

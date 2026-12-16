@@ -1,0 +1,230 @@
+attack_technique: T1016.001
+display_name: 'System Network Configuration Discovery: Internet Connection Discovery'
+tactics:
+  - discovery
+description: |
+  Adversaries check whether a compromised host can reach the internet, and over which protocols, before choosing how to talk to their servers or move data out: ping, Test-NetConnection, curl and DNS lookups to well-known addresses.
+defenses:
+  - Egress filtering, so the answer is 'no' for hosts that should not reach the internet.
+tests:
+  - id: 46df5b40-3dca-49cf-9f94-b4dbc0922515
+    name: Internet reachability checked with ping (Windows)
+    description: Pings a public address four times to see whether the host can reach the internet.
+    source:
+      type: art
+      art_guid: e184b6bd-fb28-48aa-9a59-13012e33d7dc
+      art_name: Check internet connection using ping Windows
+      changes: Whether the target answers is reported, not required (many networks block ICMP or outbound SMB, and
+        that is a valid answer); success checks the check ran against the target.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      ping_target:
+        description: Address to ping.
+        type: string
+        default: 8.8.8.8
+    execute:
+      shell: cmd
+      command: |
+        ping -n 4 #{ping_target} > "%TEMP%\simtest-T1016.001.txt"
+        type "%TEMP%\simtest-T1016.001.txt"
+        findstr /c:"#{ping_target}" "%TEMP%\simtest-T1016.001.txt" >nul || (del "%TEMP%\simtest-T1016.001.txt" & exit /b 1)
+        del "%TEMP%\simtest-T1016.001.txt"
+        exit /b 0
+    success_criteria: ping runs against the target.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: ping, Test-NetConnection, curl or nslookup to well-known public addresses (8.8.8.8, www.google.com)
+        shortly after compromise, especially from servers or unusual parents.
+      false_positives: Very common from users and monitoring; useful only in combination with other discovery from
+        the same process tree.
+    references:
+      - https://attack.mitre.org/techniques/T1016/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016.001/T1016.001.yaml
+
+  - id: 2098fe73-6089-4d21-a284-7e0663dc8198
+    name: Internet reachability checked with ping (Linux, macOS)
+    description: Pings a public address four times to see whether the host can reach the internet.
+    source:
+      type: art
+      art_guid: be8f4019-d8b6-434c-a814-53123cdcc11e
+      art_name: Check internet connection using ping freebsd, linux or macos
+      changes: Whether the target answers is reported, not required (many networks block ICMP or outbound SMB, and
+        that is a valid answer); success checks the check ran against the target.
+    platforms:
+      - macos
+      - linux
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      ping_target:
+        description: Address to ping.
+        type: string
+        default: 8.8.8.8
+    execute:
+      shell: bash
+      command: |
+        out=$(ping -c 4 #{ping_target} 2>&1); echo "$out"
+        echo "$out" | grep -q "#{ping_target}" || exit 1
+    success_criteria: ping runs against the target.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: ping, Test-NetConnection, curl or nslookup to well-known public addresses (8.8.8.8, www.google.com)
+        shortly after compromise, especially from servers or unusual parents.
+      false_positives: Very common from users and monitoring; useful only in combination with other discovery from
+        the same process tree.
+    references:
+      - https://attack.mitre.org/techniques/T1016/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016.001/T1016.001.yaml
+
+  - id: b3bba293-fbe5-45fa-8991-ac8454801572
+    name: Internet reachability checked with Test-NetConnection (ICMP)
+    description: Checks whether a public address answers ICMP with Test-NetConnection.
+    source:
+      type: art
+      art_guid: f8160cde-4e16-4c8b-8450-6042d5363eb0
+      art_name: Check internet connection using Test-NetConnection in PowerShell (ICMP-Ping)
+      changes: Whether the target answers is reported, not required (many networks block ICMP or outbound SMB, and
+        that is a valid answer); success checks the check ran against the target.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      target:
+        description: Address to test.
+        type: string
+        default: 8.8.8.8
+    execute:
+      shell: powershell
+      command: |
+        $r = Test-NetConnection -ComputerName #{target} -WarningAction SilentlyContinue
+        $r | Format-List ComputerName, RemoteAddress, PingSucceeded
+        if (-not $r) { exit 1 }
+        exit 0
+    success_criteria: Test-NetConnection reports the result.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: ping, Test-NetConnection, curl or nslookup to well-known public addresses (8.8.8.8, www.google.com)
+        shortly after compromise, especially from servers or unusual parents.
+      false_positives: Very common from users and monitoring; useful only in combination with other discovery from
+        the same process tree.
+    references:
+      - https://attack.mitre.org/techniques/T1016/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016.001/T1016.001.yaml
+
+  - id: 9d3616c1-b82b-4571-9f95-201cd1268c4c
+    name: Internet reachability checked with Test-NetConnection (TCP 80)
+    description: Checks whether a public web server accepts a TCP connection on port 80 with Test-NetConnection.
+    source:
+      type: art
+      art_guid: 7c35779d-42ec-42ab-a283-6255b28e9d68
+      art_name: Check internet connection using Test-NetConnection in PowerShell (TCP-HTTP)
+      changes: Whether the target answers is reported, not required (many networks block ICMP or outbound SMB, and
+        that is a valid answer); success checks the check ran against the target.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      target:
+        description: Host to test.
+        type: string
+        default: www.google.com
+    execute:
+      shell: powershell
+      command: |
+        $r = Test-NetConnection -CommonTCPPort HTTP -ComputerName #{target} -WarningAction SilentlyContinue
+        $r | Format-List ComputerName, RemoteAddress, RemotePort, TcpTestSucceeded
+        if (-not $r) { exit 1 }
+        exit 0
+    success_criteria: Test-NetConnection reports the result.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: ping, Test-NetConnection, curl or nslookup to well-known public addresses (8.8.8.8, www.google.com)
+        shortly after compromise, especially from servers or unusual parents.
+      false_positives: Very common from users and monitoring; useful only in combination with other discovery from
+        the same process tree.
+    references:
+      - https://attack.mitre.org/techniques/T1016/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016.001/T1016.001.yaml
+
+  - id: c8522dbc-e070-4780-9ec9-afb6e7a2ee38
+    name: Outbound SMB checked with Test-NetConnection (TCP 445)
+    description: Checks whether outbound SMB (TCP 445) to a public address is allowed, which attackers test before
+      exfiltrating or relaying over SMB.
+    source:
+      type: art
+      art_guid: d9c32b3b-7916-45ad-aca5-6c902da80319
+      art_name: Check internet connection using Test-NetConnection in PowerShell (TCP-SMB)
+      changes: Whether the target answers is reported, not required (many networks block ICMP or outbound SMB, and
+        that is a valid answer); success checks the check ran against the target.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      target:
+        description: Address to test.
+        type: string
+        default: 8.8.8.8
+    execute:
+      shell: powershell
+      command: |
+        $r = Test-NetConnection -CommonTCPPort SMB -ComputerName #{target} -WarningAction SilentlyContinue
+        $r | Format-List ComputerName, RemoteAddress, RemotePort, TcpTestSucceeded
+        if (-not $r) { exit 1 }
+        exit 0
+    success_criteria: Test-NetConnection reports the result.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: ping, Test-NetConnection, curl or nslookup to well-known public addresses (8.8.8.8, www.google.com)
+        shortly after compromise, especially from servers or unusual parents. Outbound TCP 445 attempts to the internet
+        should be blocked and alerted on.
+      false_positives: Very common from users and monitoring; useful only in combination with other discovery from
+        the same process tree.
+    references:
+      - https://attack.mitre.org/techniques/T1016/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016.001/T1016.001.yaml

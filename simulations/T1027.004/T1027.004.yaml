@@ -1,0 +1,261 @@
+attack_technique: T1027.004
+display_name: 'Obfuscated Files or Information: Compile After Delivery'
+tactics:
+  - stealth
+description: |
+  Adversaries deliver source code instead of binaries and compile it on the victim, so the file that arrives is text that file scanners and allow-lists treat differently: csc.exe and in-memory C# compilation on Windows, gcc, clang and go on Linux and macOS.
+defenses:
+  - Alerting on compilers run outside development and build hosts.
+  - Application control that blocks freshly compiled binaries.
+tests:
+  - id: b997f93d-b02a-4fd9-95ec-21588af13ec7
+    name: C# source compiled with csc.exe
+    description: Compiles ART's calc.cs, which starts Calculator, into an executable with the .NET Framework's csc.exe.
+      The program is not run.
+    source:
+      type: art
+      art_guid: ffcdbd6a-b0e8-487d-927a-09127fe9a206
+      art_name: Compile After Delivery using csc.exe
+      changes: calc.cs comes from the hash-pinned manifest; skipped where csc.exe is missing; success checks the executable
+        was written; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      output_file:
+        description: Executable to write.
+        type: string
+        default: C:\Windows\Temp\simtest-T1027.004.exe
+    dependencies:
+      - tool: art-t1027-004-calc
+      - check: |
+          if exist "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" exit /b 0
+          exit /b 1
+        shell: cmd
+        description: The .NET Framework 4 C# compiler (csc.exe) exists
+    execute:
+      shell: cmd
+      command: |
+        "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /out:"#{output_file}" "#{tool:art-t1027-004-calc}" || exit /b 1
+        if not exist "#{output_file}" exit /b 1
+        exit /b 0
+    success_criteria: csc.exe writes the executable.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "#{output_file}" >nul 2>&1
+      verify: |
+        if exist "#{output_file}" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'Compilers run outside development machines: csc.exe or vbc.exe started by scripts or Office, CSharpCodeProvider/CompileAssemblyFromSource
+        (csc.exe and cvtres.exe children with temporary .cmdline files), gcc, clang or go build/run on servers, and
+        freshly compiled binaries run from temporary folders.'
+      false_positives: Developers and build servers compile constantly; compilers on ordinary workstations and servers,
+        or started by unusual parents, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.004/T1027.004.yaml
+
+  - id: 6acb7383-6066-4e7d-8f05-660961426611
+    name: C# compiled and run in memory with CompileAssemblyFromSource
+    description: Runs ART's program, which compiles C# source at run time with CSharpCodeProvider and calls the result;
+      the compiled code prints a message.
+    source:
+      type: art
+      art_guid: 453614d8-3ba6-4147-acc0-7ec4b3e1faef
+      art_name: Dynamic C# Compile
+      changes: The program comes from the hash-pinned manifest and is run directly (ART passes the path to Invoke-Expression);
+        its output is captured; success checks the dynamically compiled code ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1027-004-dynamic
+    execute:
+      shell: powershell
+      command: |
+        $out = & "#{tool:art-t1027-004-dynamic}" 2>&1 | Out-String
+        Write-Output $out
+        if ($out -notmatch "T1027.004 Dynamic Compile") { exit 1 }
+        exit 0
+    success_criteria: The compiled code prints its message.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Compilers run outside development machines: csc.exe or vbc.exe started by scripts or Office, CSharpCodeProvider/CompileAssemblyFromSource
+        (csc.exe and cvtres.exe children with temporary .cmdline files), gcc, clang or go build/run on servers, and
+        freshly compiled binaries run from temporary folders. csc.exe and cvtres.exe started by a program that is
+        not a developer tool.'
+      false_positives: Developers and build servers compile constantly; compilers on ordinary workstations and servers,
+        or started by unusual parents, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.004/T1027.004.yaml
+
+  - id: a96f5454-1888-49dd-96f3-51b7b6d2f3e6
+    name: C source compiled and run with gcc and clang
+    description: Compiles a small C program with gcc and clang and runs it.
+    source:
+      type: art
+      art_guid: d0377aa6-850a-42b2-95f0-de558d80be57
+      art_name: C compile
+      changes: ART's source comes from the hash-pinned manifest; it is compiled and run in a private temporary folder,
+        deleted afterwards (ART builds a.out in whatever folder the test runs in and leaves it); each compiler present
+        is used; success checks a compiled program ran.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1027-004-c
+      - check: command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1
+        shell: sh
+        description: gcc or clang is installed
+    execute:
+      shell: sh
+      command: |
+        d=$(mktemp -d) || exit 1
+        cp "#{tool:art-t1027-004-c}" "$d/src.c" || exit 1
+        cd "$d" || exit 1
+        n=0
+        if command -v gcc >/dev/null 2>&1; then gcc "src.c" -o "gcc.out" && "./gcc.out" | tee -a run.txt && n=$((n+1)); fi
+        if command -v clang >/dev/null 2>&1; then clang "src.c" -o "clang.out" && "./clang.out" | tee -a run.txt && n=$((n+1)); fi
+        grep -q "has compiled and executed" run.txt 2>/dev/null; r=$?
+        cd /; rm -rf "$d"
+        [ $n -gt 0 ] && [ $r -eq 0 ] || exit 1
+    success_criteria: The program compiles and runs.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Compilers run outside development machines: csc.exe or vbc.exe started by scripts or Office, CSharpCodeProvider/CompileAssemblyFromSource
+        (csc.exe and cvtres.exe children with temporary .cmdline files), gcc, clang or go build/run on servers, and
+        freshly compiled binaries run from temporary folders.'
+      false_positives: Developers and build servers compile constantly; compilers on ordinary workstations and servers,
+        or started by unusual parents, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.004/T1027.004.yaml
+
+  - id: 4eeee75c-8477-4445-a2bc-034061c6e5da
+    name: C++ source compiled and run with g++ and clang++
+    description: Compiles a small C++ program with g++ and clang++ and runs it.
+    source:
+      type: art
+      art_guid: da97bb11-d6d0-4fc1-b445-e443d1346efe
+      art_name: CC compile
+      changes: ART's source comes from the hash-pinned manifest; it is compiled and run in a private temporary folder,
+        deleted afterwards (ART builds a.out in whatever folder the test runs in and leaves it); each compiler present
+        is used; success checks a compiled program ran.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1027-004-cc
+      - check: command -v g++ >/dev/null 2>&1 || command -v clang++ >/dev/null 2>&1
+        shell: sh
+        description: g++ or clang++ is installed
+    execute:
+      shell: sh
+      command: |
+        d=$(mktemp -d) || exit 1
+        cp "#{tool:art-t1027-004-cc}" "$d/src.cc" || exit 1
+        cd "$d" || exit 1
+        n=0
+        if command -v g++ >/dev/null 2>&1; then g++ "src.cc" -o "g++.out" && "./g++.out" | tee -a run.txt && n=$((n+1)); fi
+        if command -v clang++ >/dev/null 2>&1; then clang++ "src.cc" -o "clang++.out" && "./clang++.out" | tee -a run.txt && n=$((n+1)); fi
+        grep -q "has compiled and executed" run.txt 2>/dev/null; r=$?
+        cd /; rm -rf "$d"
+        [ $n -gt 0 ] && [ $r -eq 0 ] || exit 1
+    success_criteria: The program compiles and runs.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Compilers run outside development machines: csc.exe or vbc.exe started by scripts or Office, CSharpCodeProvider/CompileAssemblyFromSource
+        (csc.exe and cvtres.exe children with temporary .cmdline files), gcc, clang or go build/run on servers, and
+        freshly compiled binaries run from temporary folders.'
+      false_positives: Developers and build servers compile constantly; compilers on ordinary workstations and servers,
+        or started by unusual parents, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.004/T1027.004.yaml
+
+  - id: fc8871f5-821f-4654-8b2a-9161fc94d8f6
+    name: Go source compiled and run with go run
+    description: Compiles and runs a small Go program with go run.
+    source:
+      type: art
+      art_guid: 78bd3fa7-773c-449e-a978-dc1f1500bc52
+      art_name: Go compile
+      changes: ART's source comes from the hash-pinned manifest; Go must already be installed (ART installs it with
+        the package manager); the build cache is a private temporary folder, deleted afterwards; success checks the
+        program ran.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1027-004-go
+      - check: command -v go >/dev/null 2>&1
+        shell: sh
+        description: Go is installed
+    execute:
+      shell: sh
+      command: |
+        d=$(mktemp -d) || exit 1
+        cp "#{tool:art-t1027-004-go}" "$d/main.go" || exit 1
+        out=$(cd "$d" && GOCACHE="$d/cache" GOPATH="$d/gopath" GOFLAGS=-modcacherw go run main.go 2>&1); echo "$out"
+        rm -rf "$d"
+        echo "$out" | grep -q "compiled and executed" || exit 1
+    success_criteria: go run compiles and runs the program.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Compilers run outside development machines: csc.exe or vbc.exe started by scripts or Office, CSharpCodeProvider/CompileAssemblyFromSource
+        (csc.exe and cvtres.exe children with temporary .cmdline files), gcc, clang or go build/run on servers, and
+        freshly compiled binaries run from temporary folders.'
+      false_positives: Developers and build servers compile constantly; compilers on ordinary workstations and servers,
+        or started by unusual parents, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.004/T1027.004.yaml

@@ -1,0 +1,280 @@
+attack_technique: T1070.005
+display_name: 'Indicator Removal: Network Share Connection Removal'
+tactics:
+  - stealth
+description: |
+  Adversaries remove network shares and share connections they used, to clean up after lateral movement, and delete administrative shares to slow down responders. net share, net use and the SMB PowerShell cmdlets are the usual tools.
+defenses:
+  - Logging process command lines and SMB share changes, and alerting on removal of administrative shares.
+tests:
+  - id: ed97b12a-ca7b-463d-b9ac-50c8be015ea4
+    name: Share created with net share and connected with net use
+    description: Creates a local folder, shares it with net share and connects to it with net use, setting up the
+      share and connection that the removal tests delete.
+    source:
+      type: art
+      art_guid: 14c38f32-6509-46d8-ab43-d53e32d2b131
+      art_name: Add Network Share
+      changes: 'ART maps the share to C: (which is always in use) and shares a UNC path (net share needs a local folder),
+        so neither command could work; this test shares its own folder as SimTestShare and connects to it without
+        a drive letter; success checks the share and the connection exist; cleanup removes both and the folder, and
+        is verified.'
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: |
+          net share SimTestShare >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: No share named SimTestShare exists
+    execute:
+      shell: cmd
+      command: |
+        mkdir "%PUBLIC%\SimTestShare" 2>nul
+        net share SimTestShare="%PUBLIC%\SimTestShare" /REMARK:"SimTest share" /CACHE:No || exit /b 1
+        net use \\localhost\SimTestShare || exit /b 1
+        net use | findstr /i /c:"\\localhost\SimTestShare" >nul || exit /b 1
+    success_criteria: The share and the connection exist.
+    cleanup:
+      shell: cmd
+      command: |
+        net use \\localhost\SimTestShare /delete /y >nul 2>&1
+        net share SimTestShare /delete /y >nul 2>&1
+        rmdir /s /q "%PUBLIC%\SimTestShare" >nul 2>&1
+        exit /b 0
+      verify: |
+        net share SimTestShare >nul 2>&1 && exit /b 1
+        net use | findstr /i /c:"\\localhost\SimTestShare" >nul && exit /b 1
+        if exist "%PUBLIC%\SimTestShare" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: net share /delete, net use /delete, Remove-SmbShare and Remove-FileShare in process and script logs;
+        System 7036 when the Server service restarts; registry changes to AutoShareServer and AutoShareWks; removal
+        of C$, ADMIN$ and IPC$ (ransomware does this to slow down responders).
+      false_positives: Administrators add and remove shares; removal of administrative shares and AutoShare changes
+        are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1070/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.005/T1070.005.yaml
+
+  - id: 13189c62-0b71-46a2-90ac-78f698ec429a
+    name: Share removed with net share /delete
+    description: Creates a share and removes it with net share /delete.
+    source:
+      type: art
+      art_guid: 09210ad5-1ef2-4077-9ad3-7351e13e9222
+      art_name: Remove Network Share
+      changes: ART deletes a share named \\test\share, which does not exist, so the command always failed; this test
+        creates SimTestShare first and deletes it; success checks it is gone; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |
+          net share SimTestShare >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: No share named SimTestShare exists
+    execute:
+      shell: cmd
+      command: |
+        mkdir "%PUBLIC%\SimTestShare" 2>nul
+        net share SimTestShare="%PUBLIC%\SimTestShare" /REMARK:"SimTest share" /CACHE:No || exit /b 1
+        net share SimTestShare /delete /y || exit /b 1
+        net share SimTestShare >nul 2>&1 && exit /b 1
+        exit /b 0
+    success_criteria: The share is removed.
+    cleanup:
+      shell: cmd
+      command: |
+        net use \\localhost\SimTestShare /delete /y >nul 2>&1
+        net share SimTestShare /delete /y >nul 2>&1
+        rmdir /s /q "%PUBLIC%\SimTestShare" >nul 2>&1
+        exit /b 0
+      verify: |
+        net share SimTestShare >nul 2>&1 && exit /b 1
+        net use | findstr /i /c:"\\localhost\SimTestShare" >nul && exit /b 1
+        if exist "%PUBLIC%\SimTestShare" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: net share /delete, net use /delete, Remove-SmbShare and Remove-FileShare in process and script logs;
+        System 7036 when the Server service restarts; registry changes to AutoShareServer and AutoShareWks; removal
+        of C$, ADMIN$ and IPC$ (ransomware does this to slow down responders).
+      false_positives: Administrators add and remove shares; removal of administrative shares and AutoShare changes
+        are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1070/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.005/T1070.005.yaml
+
+  - id: 6f1aa103-13cd-40ac-b72a-a6566a668084
+    name: Share removed with Remove-SmbShare and Remove-FileShare
+    description: Creates a share and removes it with Remove-SmbShare, then calls Remove-FileShare as ART does.
+    source:
+      type: art
+      art_guid: 0512d214-9512-4d22-bde7-f37e058259b3
+      art_name: Remove Network Share PowerShell
+      changes: ART removes a share that does not exist; this test creates SimTestShare first; Remove-FileShare is
+        expected to report the share is already gone; success checks the share is removed; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |
+          net share SimTestShare >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: No share named SimTestShare exists
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:PUBLIC\SimTestShare"
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+        New-SmbShare -Name SimTestShare -Path $d -Description "SimTest share" -ErrorAction Stop | Out-Null
+        Remove-SmbShare -Name SimTestShare -Force
+        Remove-FileShare -Name SimTestShare -Confirm:$false -ErrorAction SilentlyContinue
+        if (Get-SmbShare -Name SimTestShare -ErrorAction SilentlyContinue) { exit 1 }
+        exit 0
+    success_criteria: The share is removed.
+    cleanup:
+      shell: cmd
+      command: |
+        net use \\localhost\SimTestShare /delete /y >nul 2>&1
+        net share SimTestShare /delete /y >nul 2>&1
+        rmdir /s /q "%PUBLIC%\SimTestShare" >nul 2>&1
+        exit /b 0
+      verify: |
+        net share SimTestShare >nul 2>&1 && exit /b 1
+        net use | findstr /i /c:"\\localhost\SimTestShare" >nul && exit /b 1
+        if exist "%PUBLIC%\SimTestShare" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: net share /delete, net use /delete, Remove-SmbShare and Remove-FileShare in process and script logs;
+        System 7036 when the Server service restarts; registry changes to AutoShareServer and AutoShareWks; removal
+        of C$, ADMIN$ and IPC$ (ransomware does this to slow down responders).
+      false_positives: Administrators add and remove shares; removal of administrative shares and AutoShare changes
+        are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1070/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.005/T1070.005.yaml
+
+  - id: bcfca2fd-8e7f-4eeb-9fba-e2f8d8fc17c0
+    name: Automatic administrative shares turned off (AutoShareServer and AutoShareWks = 0)
+    description: Sets AutoShareServer and AutoShareWks to 0, so Windows stops recreating C$ and ADMIN$ when the Server
+      service starts.
+    source:
+      type: art
+      art_guid: 99c657aa-ebeb-4179-a665-69288fdd12b8
+      art_name: Disable Administrative Share Creation at Startup
+      changes: The runner saves and restores both values exactly (ART deletes them, which is wrong if they were set
+        before); the Server service is not restarted, so the shares stay until the next restart; success checks both
+        values are 0.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters
+        value: AutoShareServer
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters
+        value: AutoShareWks
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters" /v AutoShareServer /t REG_DWORD /d 0 /f || exit /b 1
+        reg add "HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters" /v AutoShareWks /t REG_DWORD /d 0 /f || exit /b 1
+        reg query "HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters" /v AutoShareWks | findstr /c:"0x0" >nul || exit /b 1
+    success_criteria: Both AutoShare values are 0.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: net share /delete, net use /delete, Remove-SmbShare and Remove-FileShare in process and script logs;
+        System 7036 when the Server service restarts; registry changes to AutoShareServer and AutoShareWks; removal
+        of C$, ADMIN$ and IPC$ (ransomware does this to slow down responders).
+      false_positives: Administrators add and remove shares; removal of administrative shares and AutoShare changes
+        are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1070/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.005/T1070.005.yaml
+
+  - id: a9c0c9b6-638f-4b4f-8905-874b76fd3de1
+    name: Administrative shares C$, ADMIN$ and IPC$ removed with net share /delete
+    description: Deletes the C$, ADMIN$ and IPC$ shares with net share /delete, as ransomware does to hinder remote
+      response.
+    source:
+      type: art
+      art_guid: 4299eff5-90f1-4446-b2f3-7f4f5cfd5d62
+      art_name: Remove Administrative Shares
+      changes: ART's loop uses %i, which only works typed at a prompt, not in a script; its cleanup cannot recreate
+        ADMIN$ (net share ADMIN$ needs a path) or IPC$; here cleanup restarts the Server service, which recreates
+        all three, and checks they are back; restarting it drops open SMB sessions to this host for a moment; runs
+        only if automatic administrative shares are on.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: |-
+          $p = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters"
+          if ($p.AutoShareServer -eq 0 -or $p.AutoShareWks -eq 0) { exit 1 }
+          if ((Get-SmbShare -Special $true -ErrorAction SilentlyContinue | Where-Object Name -in "C$", "ADMIN$").Count -eq 2) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Automatic administrative shares are on and C$ and ADMIN$ exist
+    execute:
+      shell: cmd
+      command: |
+        for %%i in (C$ IPC$ ADMIN$) do net share %%i /delete /y
+        net share ADMIN$ >nul 2>&1 && exit /b 1
+        net share C$ >nul 2>&1 && exit /b 1
+        exit /b 0
+    success_criteria: C$ and ADMIN$ are removed.
+    cleanup:
+      shell: powershell
+      command: |
+        Restart-Service -Name LanmanServer -Force
+        Start-Sleep -Seconds 5
+      verify: if ((Get-SmbShare -Special $true -ErrorAction SilentlyContinue | Where-Object Name -in "C$", "ADMIN$",
+        "IPC$").Count -eq 3) { exit 0 } else { exit 1 }
+    analyst_notes:
+      triage: net share /delete, net use /delete, Remove-SmbShare and Remove-FileShare in process and script logs;
+        System 7036 when the Server service restarts; registry changes to AutoShareServer and AutoShareWks; removal
+        of C$, ADMIN$ and IPC$ (ransomware does this to slow down responders).
+      false_positives: Administrators add and remove shares; removal of administrative shares and AutoShare changes
+        are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1070/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.005/T1070.005.yaml

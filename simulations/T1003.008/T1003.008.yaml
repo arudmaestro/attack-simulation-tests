@@ -1,0 +1,214 @@
+attack_technique: T1003.008
+display_name: 'OS Credential Dumping: /etc/passwd and /etc/shadow'
+tactics:
+  - credential-access
+description: |
+  Adversaries read /etc/passwd for accounts and /etc/shadow for password hashes to crack offline, with cat, editors, shell builtins or any other reader. Shadow contents a test reads are written only to a private folder, never stored in reports, and deleted afterwards.
+defenses:
+  - Auditing reads of /etc/shadow (auditd -w /etc/shadow -p r).
+  - Strong password hashing (yescrypt, SHA-512) and long passwords.
+tests:
+  - id: 4c8b3dc2-8fd1-476b-89cf-649173e3f1c9
+    name: /etc/shadow copied with cat
+    description: Copies /etc/shadow, which holds the password hashes, to a file with cat. Output is not stored in
+      reports.
+    source:
+      type: art
+      art_guid: 3723ab77-c546-403c-8fb4-bb577033b235
+      art_name: Access /etc/shadow (Local)
+      changes: The output goes to a folder only the user can read instead of world-readable /tmp, is never stored
+        in reports, and is removed in cleanup, which is verified; success checks password entries were copied.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      output_dir:
+        description: Private folder for the output (created and removed by the test).
+        type: string
+        default: /var/tmp/simtest-T1003.008
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+    sensitive_output: true
+    execute:
+      shell: bash
+      command: |
+        mkdir -p "#{output_dir}" && chmod 700 "#{output_dir}" || exit 1
+        cat /etc/shadow > "#{output_dir}/T1003.008.txt" || exit 1
+        grep -q "^root:" "#{output_dir}/T1003.008.txt" || exit 1
+    success_criteria: The shadow file is copied.
+    cleanup:
+      shell: sh
+      command: rm -rf "#{output_dir}"
+      verify: '[ ! -e "#{output_dir}" ]'
+    analyst_notes:
+      triage: Reads of /etc/shadow by anything other than authentication components (auditd -w /etc/shadow -p r),
+        shadow contents written to new files, unusual readers such as ed or shell loops, and copies of /etc/passwd
+        into temporary folders.
+      false_positives: PAM, sshd, login, passwd and configuration management read these files; interactive cat, ed
+        or redirections of /etc/shadow are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1003/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1003.008/T1003.008.yaml
+
+  - id: 40796f9e-fe4a-49be-bc23-fee00e2505b6
+    name: /etc/passwd copied with cat
+    description: Copies /etc/passwd, the list of accounts, to a file with cat.
+    source:
+      type: art
+      art_guid: 60e860b6-8ae6-49db-ad07-5e73edd88f5d
+      art_name: Access /etc/passwd (Local)
+      changes: The output goes to a private folder, removed in cleanup, which is verified; success checks accounts
+        were copied.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      output_dir:
+        description: Private folder for the output (created and removed by the test).
+        type: string
+        default: /tmp/simtest-T1003.008-passwd
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "#{output_dir}" && chmod 700 "#{output_dir}" || exit 1
+        cat /etc/passwd > "#{output_dir}/T1003.008.txt" || exit 1
+        grep -q "^root:" "#{output_dir}/T1003.008.txt" || exit 1
+    success_criteria: The account list is copied.
+    cleanup:
+      shell: sh
+      command: rm -rf "#{output_dir}"
+      verify: '[ ! -e "#{output_dir}" ]'
+    analyst_notes:
+      triage: Reads of /etc/shadow by anything other than authentication components (auditd -w /etc/shadow -p r),
+        shadow contents written to new files, unusual readers such as ed or shell loops, and copies of /etc/passwd
+        into temporary folders.
+      false_positives: PAM, sshd, login, passwd and configuration management read these files; interactive cat, ed
+        or redirections of /etc/shadow are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1003/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1003.008/T1003.008.yaml
+
+  - id: 41caa667-2267-46e9-a015-42cc4a959fb3
+    name: /etc/passwd and /etc/shadow read with ed
+    description: Reads /etc/passwd and /etc/shadow with the ed line editor instead of cat, to dodge rules that watch
+      for cat. Output is not stored in reports.
+    source:
+      type: art
+      art_guid: df1a55ae-019d-4120-bc35-94f4bc5c4b0a
+      art_name: Access /etc/{shadow,passwd,master.passwd} with a standard bin that's not cat
+      changes: The output goes to a folder only the user can read instead of world-readable /tmp, is never stored
+        in reports, and is removed in cleanup, which is verified; ART's echo -e prints a literal -e under dash, Debian's
+        sh, so its ed script failed there; this test uses printf; ed must be installed; success checks both files
+        were read.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      output_dir:
+        description: Private folder for the output (created and removed by the test).
+        type: string
+        default: /var/tmp/simtest-T1003.008
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: command -v ed >/dev/null 2>&1
+        shell: sh
+        description: ed is installed
+    sensitive_output: true
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "#{output_dir}" && chmod 700 "#{output_dir}" || exit 1
+        printf 'e /etc/passwd\n,p\ne /etc/shadow\n,p\nq\n' | ed -s > "#{output_dir}/T1003.008.txt"
+        [ "$(grep -c "^root:" "#{output_dir}/T1003.008.txt")" -ge 2 ] || exit 1
+    success_criteria: ed prints both files.
+    cleanup:
+      shell: sh
+      command: rm -rf "#{output_dir}"
+      verify: '[ ! -e "#{output_dir}" ]'
+    analyst_notes:
+      triage: Reads of /etc/shadow by anything other than authentication components (auditd -w /etc/shadow -p r),
+        shadow contents written to new files, unusual readers such as ed or shell loops, and copies of /etc/passwd
+        into temporary folders. ed reading /etc/shadow is very unusual.
+      false_positives: PAM, sshd, login, passwd and configuration management read these files; interactive cat, ed
+        or redirections of /etc/shadow are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1003/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1003.008/T1003.008.yaml
+
+  - id: a2162533-a24e-48df-b8bb-8cf84c13949f
+    name: /etc/passwd and /etc/shadow read with a shell read loop
+    description: Reads /etc/passwd and /etc/shadow line by line with the shell's own read builtin, so no file-reading
+      program runs at all. Output is not stored in reports.
+    source:
+      type: art
+      art_guid: f5aa6543-6cb2-4fae-b9c2-b96e14721713
+      art_name: Access /etc/{shadow,passwd,master.passwd} with shell builtins
+      changes: The output goes to a folder only the user can read instead of world-readable /tmp, is never stored
+        in reports, and is removed in cleanup, which is verified; success checks both files were read.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      output_dir:
+        description: Private folder for the output (created and removed by the test).
+        type: string
+        default: /var/tmp/simtest-T1003.008
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+    sensitive_output: true
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "#{output_dir}" && chmod 700 "#{output_dir}" || exit 1
+        testcat(){ (while read line; do echo "$line" >> "#{output_dir}/T1003.008.txt"; done < "$1") }
+        testcat /etc/passwd
+        testcat /etc/shadow
+        [ "$(grep -c "^root:" "#{output_dir}/T1003.008.txt")" -ge 2 ] || exit 1
+    success_criteria: The shell copies both files.
+    cleanup:
+      shell: sh
+      command: rm -rf "#{output_dir}"
+      verify: '[ ! -e "#{output_dir}" ]'
+    analyst_notes:
+      triage: Reads of /etc/shadow by anything other than authentication components (auditd -w /etc/shadow -p r),
+        shadow contents written to new files, unusual readers such as ed or shell loops, and copies of /etc/passwd
+        into temporary folders. Only file-access auditing sees this; there is no reader process.
+      false_positives: PAM, sshd, login, passwd and configuration management read these files; interactive cat, ed
+        or redirections of /etc/shadow are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1003/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1003.008/T1003.008.yaml

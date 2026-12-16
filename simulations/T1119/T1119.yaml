@@ -1,0 +1,273 @@
+attack_technique: T1119
+display_name: Automated Collection
+tactics:
+  - collection
+description: |
+  Adversaries use scripts to gather data automatically once inside: searching drives for document types, copying matches into a staging folder, saving recon output to files and exporting directory data, ready to archive and send out.
+defenses:
+  - Alerting on bulk document copies into TEMP or Public folders and on directory exports from workstations.
+tests:
+  - id: 65cab3bb-0dbd-4e5b-84b6-1bf2d4c62df2
+    name: Word documents found and copied with dir /s and for /R
+    description: Lists every .docx under a folder and copies each into a collection folder in TEMP, as data-theft
+      scripts do before archiving.
+    source:
+      type: art
+      art_guid: cb379146-53f1-43e0-b884-7ce2c635ff5b
+      art_name: Automated Collection Command Prompt
+      changes: 'Searches the user''s profile by default instead of the whole C: drive; ART''s loop variable and unquoted
+        file names only work at a prompt and for names without spaces, so the loop is fixed; the copies are deleted
+        in cleanup, which is verified; success checks the search and collection ran and reports how many files were
+        copied.'
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      search_root:
+        description: Folder to search.
+        type: string
+        default: '%USERPROFILE%'
+    execute:
+      shell: cmd
+      command: |
+        mkdir "%TEMP%\simtest-T1119-cmd-collection" >nul 2>&1
+        if not exist "%TEMP%\simtest-T1119-cmd-collection" exit /b 1
+        dir "#{search_root}\*.docx" /b /s 2>nul
+        for /R "#{search_root}" %%f in (*.docx) do copy /Y "%%f" "%TEMP%\simtest-T1119-cmd-collection" >nul
+        for /f %%n in ('dir /b "%TEMP%\simtest-T1119-cmd-collection" 2^>nul ^| find /c /v ""') do echo %%n files collected
+        exit /b 0
+      timeout_seconds: 1200
+    success_criteria: The documents are found and copied.
+    cleanup:
+      shell: cmd
+      command: |
+        rmdir /s /q "%TEMP%\simtest-T1119-cmd-collection" >nul 2>&1
+        exit /b 0
+      verify: |
+        if exist "%TEMP%\simtest-T1119-cmd-collection" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Bulk searches and copies of documents (dir /s, for /R, Get-ChildItem -Recurse -Include *.doc*) into
+        staging folders, recon output written to files in TEMP or Public folders, and directory exports such as csvde
+        to unusual paths (Public\Libraries\staging).
+      false_positives: Backup and indexing tools touch many documents; copies into TEMP or Public folders by shells
+        and scripts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1119/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1119/T1119.yaml
+
+  - id: 045a3f6c-7f55-4f68-808d-33875f4f3fd0
+    name: Word documents found and copied with Get-ChildItem -Recurse
+    description: Finds every .doc file under a folder with Get-ChildItem -Recurse and copies each into a collection
+      folder in TEMP.
+    source:
+      type: art
+      art_guid: 634bd9b9-dc83-4229-b19f-7f83ba9ad313
+      art_name: Automated Collection PowerShell
+      changes: ART searches whatever folder the test happens to run in; this test searches the user's profile by default;
+        the copies are deleted in cleanup, which is verified; success checks the collection ran and reports how many
+        files were copied.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      search_root:
+        description: Folder to search.
+        type: string
+        default: $env:USERPROFILE
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "$env:TEMP\simtest-T1119-ps-collection" -ItemType Directory -Force | Out-Null
+        Get-ChildItem -Path "#{search_root}" -Recurse -Include *.doc -File -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName -Destination "$env:TEMP\simtest-T1119-ps-collection" -ErrorAction SilentlyContinue }
+        Write-Output "$(@(Get-ChildItem "$env:TEMP\simtest-T1119-ps-collection").Count) files collected"
+        if (-not (Test-Path "$env:TEMP\simtest-T1119-ps-collection")) { exit 1 }
+        exit 0
+      timeout_seconds: 1200
+    success_criteria: The documents are found and copied.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1119-ps-collection" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1119-ps-collection")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Bulk searches and copies of documents (dir /s, for /R, Get-ChildItem -Recurse -Include *.doc*) into
+        staging folders, recon output written to files in TEMP or Public folders, and directory exports such as csvde
+        to unusual paths (Public\Libraries\staging).
+      false_positives: Backup and indexing tools touch many documents; copies into TEMP or Public folders by shells
+        and scripts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1119/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1119/T1119.yaml
+
+  - id: a5b370e8-c77a-4b48-ab31-999d4a2dc719
+    name: Services, environment and processes saved to files with PowerShell
+    description: Saves the list of services, environment variables and processes to files in TEMP, ready to be sent
+      out.
+    source:
+      type: art
+      art_guid: c3f6d794-50dd-482f-b640-0384fbb7db26
+      art_name: Recon information for export with PowerShell
+      changes: Success checks the three files were written; cleanup removes them and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Get-Service > "$env:TEMP\simtest-T1119_1.txt"
+        Get-ChildItem Env: > "$env:TEMP\simtest-T1119_2.txt"
+        Get-Process > "$env:TEMP\simtest-T1119_3.txt"
+        if (@(1..3 | Where-Object { (Get-Item "$env:TEMP\simtest-T1119_$_.txt" -ErrorAction SilentlyContinue).Length -gt 0 }).Count -ne 3) { exit 1 }
+        exit 0
+    success_criteria: The recon files are written.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1119_1.txt" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1119_2.txt" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1119_3.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1119_1.txt") -or (Test-Path "$env:TEMP\simtest-T1119_2.txt") -or
+        (Test-Path "$env:TEMP\simtest-T1119_3.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Bulk searches and copies of documents (dir /s, for /R, Get-ChildItem -Recurse -Include *.doc*) into
+        staging folders, recon output written to files in TEMP or Public folders, and directory exports such as csvde
+        to unusual paths (Public\Libraries\staging).
+      false_positives: Backup and indexing tools touch many documents; copies into TEMP or Public folders by shells
+        and scripts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1119/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1119/T1119.yaml
+
+  - id: e08beed8-7338-4c49-bb34-2f6de40e3605
+    name: Services, history, processes and a folder tree saved to files with cmd
+    description: Saves the services, the command history, the process list and a folder tree to files in TEMP.
+    source:
+      type: art
+      art_guid: aa1180e2-f329-4e1e-8625-2472ec0bfaf3
+      art_name: Recon information for export with Command Prompt
+      changes: ART's tree runs on C:\AtomicRedTeam\atomics, which usually does not exist; this test lists the user's
+        Documents by default; wmic is skipped where Windows no longer ships it; success checks the service list was
+        written; cleanup removes the files and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      tree_path:
+        description: Folder to list with tree.
+        type: string
+        default: '%USERPROFILE%\Documents'
+    execute:
+      shell: cmd
+      command: |
+        sc query type= service > "%TEMP%\simtest-T1119_1.txt"
+        doskey /history > "%TEMP%\simtest-T1119_2.txt"
+        if exist %SystemRoot%\System32\wbem\wmic.exe (wmic process list > "%TEMP%\simtest-T1119_3.txt") else (tasklist > "%TEMP%\simtest-T1119_3.txt")
+        tree "#{tree_path}" > "%TEMP%\simtest-T1119_4.txt"
+        findstr /c:"SERVICE_NAME" "%TEMP%\simtest-T1119_1.txt" >nul || exit /b 1
+        exit /b 0
+    success_criteria: The recon files are written.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-T1119_1.txt" >nul 2>&1
+        del /q "%TEMP%\simtest-T1119_2.txt" >nul 2>&1
+        del /q "%TEMP%\simtest-T1119_3.txt" >nul 2>&1
+        del /q "%TEMP%\simtest-T1119_4.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1119_1.txt" exit /b 1
+        if exist "%TEMP%\simtest-T1119_2.txt" exit /b 1
+        if exist "%TEMP%\simtest-T1119_3.txt" exit /b 1
+        if exist "%TEMP%\simtest-T1119_4.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Bulk searches and copies of documents (dir /s, for /R, Get-ChildItem -Recurse -Include *.doc*) into
+        staging folders, recon output written to files in TEMP or Public folders, and directory exports such as csvde
+        to unusual paths (Public\Libraries\staging).
+      false_positives: Backup and indexing tools touch many documents; copies into TEMP or Public folders by shells
+        and scripts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1119/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1119/T1119.yaml
+
+  - id: 62d3224a-f05d-48e5-8536-807487347d30
+    name: Active Directory users exported with csvde to a Public staging folder
+    description: Exports every user in Active Directory (DN, account name, UPN, mail, display name, description, groups)
+      to a CSV in C:\Users\Public\Libraries\staging with csvde.
+    source:
+      type: art
+      art_guid: 15e9da28-5d0f-4c57-9f73-7c1b961343e0
+      art_name: Enumerate Active Directory Users via PowerShell with csvde
+      changes: Skipped unless domain-joined with csvde (RSAT) present; the export goes to ART's staging folder, as
+        the location is part of the behaviour, and is deleted in cleanup together with the folder if the test created
+        it; success checks the CSV was written.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: if (Get-Command csvde.exe -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: csvde.exe (RSAT) is installed
+    execute:
+      shell: powershell
+      command: |
+        $StageDir = "C:\Users\Public\Libraries\staging"
+        if (-not (Test-Path $StageDir)) { New-Item -ItemType Directory -Path $StageDir | Out-Null; New-Item -ItemType File -Path "$StageDir\.simtest-created" | Out-Null }
+        $OutputFile = Join-Path $StageDir ("ad_export_" + (Get-Date -Format "yyyyMMdd_HHmmss") + ".csv")
+        & csvde.exe -f $OutputFile -r "(&(objectClass=user)(objectCategory=person))" -l "DN,sAMAccountName,userPrincipalName,mail,displayName,description,memberOf"
+        if (-not (Test-Path $OutputFile)) { exit 1 }
+        exit 0
+    success_criteria: The users are exported to the CSV.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item -Path "C:\Users\Public\Libraries\staging\ad_export_*.csv" -Force -ErrorAction SilentlyContinue
+        if (Test-Path "C:\Users\Public\Libraries\staging\.simtest-created") { Remove-Item "C:\Users\Public\Libraries\staging" -Recurse -Force }
+      verify: if ((Test-Path "C:\Users\Public\Libraries\staging\.simtest-created") -or (Get-ChildItem "C:\Users\Public\Libraries\staging\ad_export_*.csv"
+        -ErrorAction SilentlyContinue)) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Bulk searches and copies of documents (dir /s, for /R, Get-ChildItem -Recurse -Include *.doc*) into
+        staging folders, recon output written to files in TEMP or Public folders, and directory exports such as csvde
+        to unusual paths (Public\Libraries\staging). csvde.exe on a workstation is rare.
+      false_positives: Directory administrators export users occasionally.
+    references:
+      - https://attack.mitre.org/techniques/T1119/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1119/T1119.yaml
