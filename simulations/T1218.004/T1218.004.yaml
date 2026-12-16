@@ -1,0 +1,579 @@
+attack_technique: T1218.004
+display_name: 'System Binary Proxy Execution: InstallUtil'
+tactics:
+  - stealth
+description: |
+  Adversaries run code through InstallUtil.exe, the signed .NET installer tool, which loads an assembly and calls its installer methods (Install, Uninstall, constructors, help text), so the code runs inside a Microsoft binary that application control often allows.
+defenses:
+  - Blocking InstallUtil.exe with application control where it is not needed.
+  - Alerting on InstallUtil running assemblies from user folders, and on renamed copies of it.
+tests:
+  - id: 5e99a0b9-2118-44b9-a3e9-e4d6c75acf6d
+    name: InstallUtil CheckIfInstallable run through a test assembly
+    description: Builds ART's minimal installer assembly and has InstallUtil run it (CheckIfInstallable method call),
+      so code runs inside the signed InstallUtil.exe.
+    source:
+      type: art
+      art_guid: ffd9c807-d402-47d2-879d-f915cf2a3a94
+      art_name: CheckIfInstallable method call
+      changes: ART's test harness comes from the hash-pinned manifest; the assembly is built in the test's own folder
+        (ART uses TEMP directly); ART's check of the harness output is used as is; cleanup removes the folder and
+        is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-004-harness
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory "$env:TEMP\simtest-T1218.004" -Force | Out-Null
+        # Import the required test harness function, Invoke-BuildAndInvokeInstallUtilAssembly
+        . "#{tool:art-t1218-004-harness}"
+
+        $InstallerAssemblyDir = "$env:TEMP\simtest-T1218.004\"
+        $InstallerAssemblyFileName = "T1218.004.dll"
+        $InstallerAssemblyFullPath = Join-Path -Path $InstallerAssemblyDir -ChildPath $InstallerAssemblyFileName
+
+        $ExpectedOutput = 'Constructor_'
+
+        $TestArgs = @{
+            OutputAssemblyDirectory = $InstallerAssemblyDir
+            OutputAssemblyFileName = $InstallerAssemblyFileName
+            InvocationMethod = 'CheckIfInstallable'
+        }
+
+        $ActualOutput = Invoke-BuildAndInvokeInstallUtilAssembly @TestArgs -MinimumViableAssembly
+
+        if ($ActualOutput -ne $ExpectedOutput) {
+            throw @"
+        CheckIfInstallable method execution test failure. Installer assembly execution output did not match the expected output.
+        Expected: $ExpectedOutput
+        Actual: $ActualOutput
+        "@
+        }
+        exit 0
+    success_criteria: InstallUtil runs the assembly and the harness sees the expected output.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.004" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1218.004")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: InstallUtil.exe running assemblies from user folders, renamed copies of InstallUtil (original file name
+        InstallUtil.exe), .NET installer assemblies loaded through System.Configuration.Install, and csc.exe compiling
+        short-lived DLLs in TEMP (AtomicTestHarnesses builds its test assembly that way).
+      false_positives: InstallUtil is used when installing .NET services; runs outside software installation, or from
+        user folders, are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.004/T1218.004.yaml
+
+  - id: cd30eb7f-acd6-414e-a89a-eb674fcdc721
+    name: InstallUtil InstallHelper run through a test assembly
+    description: Builds ART's minimal installer assembly and has InstallUtil run it (InstallHelper method call), so
+      code runs inside the signed InstallUtil.exe.
+    source:
+      type: art
+      art_guid: d43a5bde-ae28-4c55-a850-3f4c80573503
+      art_name: InstallHelper method call
+      changes: ART's test harness comes from the hash-pinned manifest; the assembly is built in the test's own folder
+        (ART uses TEMP directly); ART's check of the harness output is used as is; cleanup removes the folder and
+        is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-004-harness
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory "$env:TEMP\simtest-T1218.004" -Force | Out-Null
+        # Import the required test harness function, Invoke-BuildAndInvokeInstallUtilAssembly
+        . "#{tool:art-t1218-004-harness}"
+
+        $InstallerAssemblyDir = "$env:TEMP\simtest-T1218.004\"
+        $InstallerAssemblyFileName = "T1218.004.dll"
+        $InstallerAssemblyFullPath = Join-Path -Path $InstallerAssemblyDir -ChildPath $InstallerAssemblyFileName
+
+        $CommandLine = "/logfile= /logtoconsole=false `"$InstallerAssemblyFullPath`""
+        $ExpectedOutput = 'Constructor_'
+
+        $TestArgs = @{
+            OutputAssemblyDirectory = $InstallerAssemblyDir
+            OutputAssemblyFileName = $InstallerAssemblyFileName
+            InvocationMethod = 'InstallHelper'
+            CommandLine = $CommandLine
+        }
+
+        $ActualOutput = Invoke-BuildAndInvokeInstallUtilAssembly @TestArgs -MinimumViableAssembly
+
+        if ($ActualOutput -ne $ExpectedOutput) {
+            throw @"
+        InstallHelper method execution test failure. Installer assembly execution output did not match the expected output.
+        Expected: $ExpectedOutput
+        Actual: $ActualOutput
+        "@
+        }
+        exit 0
+    success_criteria: InstallUtil runs the assembly and the harness sees the expected output.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.004" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1218.004")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: InstallUtil.exe running assemblies from user folders, renamed copies of InstallUtil (original file name
+        InstallUtil.exe), .NET installer assemblies loaded through System.Configuration.Install, and csc.exe compiling
+        short-lived DLLs in TEMP (AtomicTestHarnesses builds its test assembly that way).
+      false_positives: InstallUtil is used when installing .NET services; runs outside software installation, or from
+        user folders, are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.004/T1218.004.yaml
+
+  - id: 75bf5a2d-5193-4478-81ba-1f3f76e1cfeb
+    name: InstallUtil class constructor run through a test assembly
+    description: Builds ART's minimal installer assembly and has InstallUtil run it (InstallUtil class constructor
+      method call), so code runs inside the signed InstallUtil.exe.
+    source:
+      type: art
+      art_guid: 9b7a7cfc-dd2e-43f5-a885-c0a3c270dd93
+      art_name: InstallUtil class constructor method call
+      changes: ART's test harness comes from the hash-pinned manifest; the assembly is built in the test's own folder
+        (ART uses TEMP directly); ART's check of the harness output is used as is; cleanup removes the folder and
+        is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-004-harness
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory "$env:TEMP\simtest-T1218.004" -Force | Out-Null
+        # Import the required test harness function, Invoke-BuildAndInvokeInstallUtilAssembly
+        . "#{tool:art-t1218-004-harness}"
+
+        $InstallerAssemblyDir = "$env:TEMP\simtest-T1218.004\"
+        $InstallerAssemblyFileName = "T1218.004.dll"
+        $InstallerAssemblyFullPath = Join-Path -Path $InstallerAssemblyDir -ChildPath $InstallerAssemblyFileName
+
+        $CommandLine = "/logfile= /logtoconsole=false `"$InstallerAssemblyFullPath`""
+        $ExpectedOutput = 'Constructor_'
+
+        $TestArgs = @{
+            OutputAssemblyDirectory = $InstallerAssemblyDir
+            OutputAssemblyFileName = $InstallerAssemblyFileName
+            InvocationMethod = 'Executable'
+            CommandLine = $CommandLine
+        }
+
+        $ActualOutput = Invoke-BuildAndInvokeInstallUtilAssembly @TestArgs -MinimumViableAssembly
+
+        if ($ActualOutput -ne $ExpectedOutput) {
+            throw @"
+        InstallUtil class constructor execution test failure. Installer assembly execution output did not match the expected output.
+        Expected: $ExpectedOutput
+        Actual: $ActualOutput
+        "@
+        }
+        exit 0
+    success_criteria: InstallUtil runs the assembly and the harness sees the expected output.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.004" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1218.004")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: InstallUtil.exe running assemblies from user folders, renamed copies of InstallUtil (original file name
+        InstallUtil.exe), .NET installer assemblies loaded through System.Configuration.Install, and csc.exe compiling
+        short-lived DLLs in TEMP (AtomicTestHarnesses builds its test assembly that way).
+      false_positives: InstallUtil is used when installing .NET services; runs outside software installation, or from
+        user folders, are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.004/T1218.004.yaml
+
+  - id: bf6c508e-baca-4016-838d-86eb6d65aa30
+    name: InstallUtil Install run through a test assembly
+    description: Builds ART's minimal installer assembly and has InstallUtil run it (InstallUtil Install method call),
+      so code runs inside the signed InstallUtil.exe.
+    source:
+      type: art
+      art_guid: 9f9968a6-601a-46ca-b7b7-6d4fe0f98f0b
+      art_name: InstallUtil Install method call
+      changes: ART's test harness comes from the hash-pinned manifest; the assembly is built in the test's own folder
+        (ART uses TEMP directly); ART's check of the harness output is used as is; cleanup removes the folder and
+        is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-004-harness
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory "$env:TEMP\simtest-T1218.004" -Force | Out-Null
+        # Import the required test harness function, Invoke-BuildAndInvokeInstallUtilAssembly
+        . "#{tool:art-t1218-004-harness}"
+
+        $InstallerAssemblyDir = "$env:TEMP\simtest-T1218.004\"
+        $InstallerAssemblyFileName = "T1218.004.dll"
+        $InstallerAssemblyFullPath = Join-Path -Path $InstallerAssemblyDir -ChildPath $InstallerAssemblyFileName
+
+        $CommandLine = "/logfile= /logtoconsole=false /installtype=notransaction /action=install `"$InstallerAssemblyFullPath`""
+        $ExpectedOutput = 'Constructor_Install_'
+
+        $TestArgs = @{
+            OutputAssemblyDirectory = $InstallerAssemblyDir
+            OutputAssemblyFileName = $InstallerAssemblyFileName
+            InvocationMethod = 'Executable'
+            CommandLine = $CommandLine
+        }
+
+        $ActualOutput = Invoke-BuildAndInvokeInstallUtilAssembly @TestArgs
+
+        if ($ActualOutput -ne $ExpectedOutput) {
+            throw @"
+        InstallUtil Install method execution test failure. Installer assembly execution output did not match the expected output.
+        Expected: $ExpectedOutput
+        Actual: $ActualOutput
+        "@
+        }
+        exit 0
+    success_criteria: InstallUtil runs the assembly and the harness sees the expected output.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.004" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1218.004")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: InstallUtil.exe running assemblies from user folders, renamed copies of InstallUtil (original file name
+        InstallUtil.exe), .NET installer assemblies loaded through System.Configuration.Install, and csc.exe compiling
+        short-lived DLLs in TEMP (AtomicTestHarnesses builds its test assembly that way).
+      false_positives: InstallUtil is used when installing .NET services; runs outside software installation, or from
+        user folders, are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.004/T1218.004.yaml
+
+  - id: eb8f6ef7-7dba-4297-8980-a2c533fad731
+    name: InstallUtil Uninstall - /U variant run through a test assembly
+    description: Builds ART's minimal installer assembly and has InstallUtil run it (InstallUtil Uninstall method
+      call - /U variant), so code runs inside the signed InstallUtil.exe.
+    source:
+      type: art
+      art_guid: 34428cfa-8e38-41e5-aff4-9e1f8f3a7b4b
+      art_name: InstallUtil Uninstall method call - /U variant
+      changes: ART's test harness comes from the hash-pinned manifest; the assembly is built in the test's own folder
+        (ART uses TEMP directly); ART's check of the harness output is used as is; cleanup removes the folder and
+        is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-004-harness
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory "$env:TEMP\simtest-T1218.004" -Force | Out-Null
+        # Import the required test harness function, Invoke-BuildAndInvokeInstallUtilAssembly
+        . "#{tool:art-t1218-004-harness}"
+
+        $InstallerAssemblyDir = "$env:TEMP\simtest-T1218.004\"
+        $InstallerAssemblyFileName = "T1218.004.dll"
+        $InstallerAssemblyFullPath = Join-Path -Path $InstallerAssemblyDir -ChildPath $InstallerAssemblyFileName
+
+        $CommandLine = "/logfile= /logtoconsole=false /U `"$InstallerAssemblyFullPath`""
+        $ExpectedOutput = 'Constructor_Uninstall_'
+
+        $TestArgs = @{
+            OutputAssemblyDirectory = $InstallerAssemblyDir
+            OutputAssemblyFileName = $InstallerAssemblyFileName
+            InvocationMethod = 'Executable'
+            CommandLine = $CommandLine
+        }
+
+        $ActualOutput = Invoke-BuildAndInvokeInstallUtilAssembly @TestArgs
+
+        if ($ActualOutput -ne $ExpectedOutput) {
+            throw @"
+        InstallUtil Uninstall method execution test failure. Installer assembly execution output did not match the expected output.
+        Expected: $ExpectedOutput
+        Actual: $ActualOutput
+        "@
+        }
+        exit 0
+    success_criteria: InstallUtil runs the assembly and the harness sees the expected output.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.004" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1218.004")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: InstallUtil.exe running assemblies from user folders, renamed copies of InstallUtil (original file name
+        InstallUtil.exe), .NET installer assemblies loaded through System.Configuration.Install, and csc.exe compiling
+        short-lived DLLs in TEMP (AtomicTestHarnesses builds its test assembly that way).
+      false_positives: InstallUtil is used when installing .NET services; runs outside software installation, or from
+        user folders, are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.004/T1218.004.yaml
+
+  - id: 904fe2fe-103f-43e1-ae1a-149689febfdd
+    name: InstallUtil Uninstall - '/installtype=notransaction /action=uninstall' variant run through a test assembly
+    description: Builds ART's minimal installer assembly and has InstallUtil run it (InstallUtil Uninstall method
+      call - '/installtype=notransaction /action=uninstall' variant), so code runs inside the signed InstallUtil.exe.
+    source:
+      type: art
+      art_guid: 06d9deba-f732-48a8-af8e-bdd6e4d98c1d
+      art_name: InstallUtil Uninstall method call - '/installtype=notransaction /action=uninstall' variant
+      changes: ART's test harness comes from the hash-pinned manifest; the assembly is built in the test's own folder
+        (ART uses TEMP directly); ART's check of the harness output is used as is; cleanup removes the folder and
+        is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-004-harness
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory "$env:TEMP\simtest-T1218.004" -Force | Out-Null
+        # Import the required test harness function, Invoke-BuildAndInvokeInstallUtilAssembly
+        . "#{tool:art-t1218-004-harness}"
+
+        $InstallerAssemblyDir = "$env:TEMP\simtest-T1218.004\"
+        $InstallerAssemblyFileName = "T1218.004.dll"
+        $InstallerAssemblyFullPath = Join-Path -Path $InstallerAssemblyDir -ChildPath $InstallerAssemblyFileName
+
+        $CommandLine = "/logfile= /logtoconsole=false /installtype=notransaction /action=uninstall `"$InstallerAssemblyFullPath`""
+        $ExpectedOutput = 'Constructor_Uninstall_'
+
+        $TestArgs = @{
+            OutputAssemblyDirectory = $InstallerAssemblyDir
+            OutputAssemblyFileName = $InstallerAssemblyFileName
+            InvocationMethod = 'Executable'
+            CommandLine = $CommandLine
+        }
+
+        $ActualOutput = Invoke-BuildAndInvokeInstallUtilAssembly @TestArgs
+
+        if ($ActualOutput -ne $ExpectedOutput) {
+            throw @"
+        InstallUtil Uninstall method execution test failure. Installer assembly execution output did not match the expected output.
+        Expected: $ExpectedOutput
+        Actual: $ActualOutput
+        "@
+        }
+        exit 0
+    success_criteria: InstallUtil runs the assembly and the harness sees the expected output.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.004" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1218.004")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: InstallUtil.exe running assemblies from user folders, renamed copies of InstallUtil (original file name
+        InstallUtil.exe), .NET installer assemblies loaded through System.Configuration.Install, and csc.exe compiling
+        short-lived DLLs in TEMP (AtomicTestHarnesses builds its test assembly that way).
+      false_positives: InstallUtil is used when installing .NET services; runs outside software installation, or from
+        user folders, are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.004/T1218.004.yaml
+
+  - id: 0743e88e-4597-42b2-b403-d4d0c2db4923
+    name: InstallUtil HelpText run through a test assembly
+    description: Builds ART's minimal installer assembly and has InstallUtil run it (InstallUtil HelpText method call),
+      so code runs inside the signed InstallUtil.exe.
+    source:
+      type: art
+      art_guid: 5a683850-1145-4326-a0e5-e91ced3c6022
+      art_name: InstallUtil HelpText method call
+      changes: ART's test harness comes from the hash-pinned manifest; the assembly is built in the test's own folder
+        (ART uses TEMP directly); ART's check of the harness output is used as is; cleanup removes the folder and
+        is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-004-harness
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory "$env:TEMP\simtest-T1218.004" -Force | Out-Null
+        # Import the required test harness function, Invoke-BuildAndInvokeInstallUtilAssembly
+        . "#{tool:art-t1218-004-harness}"
+
+        $InstallerAssemblyDir = "$env:TEMP\simtest-T1218.004\"
+        $InstallerAssemblyFileName = "T1218.004.dll"
+        $InstallerAssemblyFullPath = Join-Path -Path $InstallerAssemblyDir -ChildPath $InstallerAssemblyFileName
+
+        $CommandLine = "/? `"$InstallerAssemblyFullPath`""
+        $ExpectedOutput = 'Constructor_HelpText_'
+
+        $TestArgs = @{
+            OutputAssemblyDirectory = $InstallerAssemblyDir
+            OutputAssemblyFileName = $InstallerAssemblyFileName
+            InvocationMethod = 'Executable'
+            CommandLine = $CommandLine
+        }
+
+        $ActualOutput = Invoke-BuildAndInvokeInstallUtilAssembly @TestArgs
+
+        if ($ActualOutput -ne $ExpectedOutput) {
+            throw @"
+        InstallUtil HelpText property execution test failure. Installer assembly execution output did not match the expected output.
+        Expected: $ExpectedOutput
+        Actual: $ActualOutput
+        "@
+        }
+        exit 0
+    success_criteria: InstallUtil runs the assembly and the harness sees the expected output.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.004" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1218.004")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: InstallUtil.exe running assemblies from user folders, renamed copies of InstallUtil (original file name
+        InstallUtil.exe), .NET installer assemblies loaded through System.Configuration.Install, and csc.exe compiling
+        short-lived DLLs in TEMP (AtomicTestHarnesses builds its test assembly that way).
+      false_positives: InstallUtil is used when installing .NET services; runs outside software installation, or from
+        user folders, are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.004/T1218.004.yaml
+
+  - id: e6df1f5e-d667-4fe6-b83f-7423294dd7d7
+    name: Renamed InstallUtil run from System32\Tasks on a .txt assembly
+    description: Copies InstallUtil.exe to C:\Windows\System32\Tasks as notepad.exe and runs it on an installer assembly
+      named readme.txt, evading detections that look for InstallUtil.exe and .dll files.
+    source:
+      type: art
+      art_guid: 559e6d06-bb42-4307-bff7-3b95a8254bad
+      art_name: InstallUtil evasive invocation
+      changes: ART's harness comes from the hash-pinned manifest; skipped if notepad.exe or readme.txt already exist
+        in that folder, so cleanup never removes someone else's files; cleanup removes the copies and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-004-harness
+      - check: if ((Test-Path "$Env:windir\System32\Tasks\notepad.exe") -or (Test-Path "$Env:windir\System32\Tasks\readme.txt"))
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: notepad.exe and readme.txt do not exist in System32\Tasks
+    execute:
+      shell: powershell
+      command: |
+        # Import the required test harness function, Invoke-BuildAndInvokeInstallUtilAssembly
+        . "#{tool:art-t1218-004-harness}"
+
+        $InstallerAssemblyDir = "$Env:windir\System32\Tasks"
+        $InstallerAssemblyFileName = 'readme.txt'
+        $InstallerAssemblyFullPath = Join-Path -Path $InstallerAssemblyDir -ChildPath $InstallerAssemblyFileName
+
+        $CommandLine = "readme.txt"
+        $ExpectedOutput = 'Constructor_'
+
+        # Explicitly set the directory so that a relative path to readme.txt can be supplied.
+        Set-Location "$Env:windir\System32\Tasks"
+
+        Copy-Item -Path "$([System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory())InstallUtil.exe" -Destination "$Env:windir\System32\Tasks\notepad.exe"
+
+        $TestArgs = @{
+            OutputAssemblyDirectory = $InstallerAssemblyDir
+            OutputAssemblyFileName = $InstallerAssemblyFileName
+            InvocationMethod = 'Executable'
+            CommandLine = $CommandLine
+            InstallUtilPath = "$Env:windir\System32\Tasks\notepad.exe"
+        }
+
+        $ActualOutput = Invoke-BuildAndInvokeInstallUtilAssembly @TestArgs -MinimumViableAssembly
+
+        if ($ActualOutput -ne $ExpectedOutput) {
+            throw @"
+        Evasive Installutil invocation test failure. Installer assembly execution output did not match the expected output.
+        Expected: $ExpectedOutput
+        Actual: $ActualOutput
+        "@
+        }
+        exit 0
+    success_criteria: The renamed InstallUtil runs the .txt assembly.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$Env:windir\System32\Tasks\readme.txt" -Force -ErrorAction SilentlyContinue
+        Remove-Item "$Env:windir\System32\Tasks\readme.InstallLog" -Force -ErrorAction SilentlyContinue
+        Remove-Item "$Env:windir\System32\Tasks\readme.InstallState" -Force -ErrorAction SilentlyContinue
+        Remove-Item "$Env:windir\System32\Tasks\notepad.exe" -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$Env:windir\System32\Tasks\notepad.exe") -or (Test-Path "$Env:windir\System32\Tasks\readme.txt"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: InstallUtil.exe running assemblies from user folders, renamed copies of InstallUtil (original file name
+        InstallUtil.exe), .NET installer assemblies loaded through System.Configuration.Install, and csc.exe compiling
+        short-lived DLLs in TEMP (AtomicTestHarnesses builds its test assembly that way). Executables in C:\Windows\System32\Tasks.
+      false_positives: InstallUtil is used when installing .NET services; runs outside software installation, or from
+        user folders, are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.004/T1218.004.yaml

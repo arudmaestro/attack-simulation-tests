@@ -28,6 +28,8 @@ def repo(repo_root, tmp_path):
     root = tmp_path / "repo"
     for folder in ("schema", "deps", "simulations"):
         shutil.copytree(repo_root / folder, root / folder)
+    # These tests import and promote T1003.002 from the mini ART checkout, so start without the real port of it.
+    shutil.rmtree(root / "simulations" / "T1003.002", ignore_errors=True)
     sync_attack(root, FX / "stix_mini.json")
     # The mini catalog covers only a few techniques; take the entries for every other technique the
     # library uses from the real snapshot, so the fixture keeps up as batches are curated.

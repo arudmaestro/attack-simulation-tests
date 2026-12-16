@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 69 |
+| Curated | 79 |
 | In progress | 2 |
 | Drafted | 0 |
-| Not started | 282 |
+| Not started | 272 |
 | No ART coverage | 353 |
-| ART tests ported or excluded | 1121 / 1950 |
+| ART tests ported or excluded | 1202 / 1950 |
 | Original tests (beyond ART) | 1 |
-| Tests lab validated | 0 / 1110 |
+| Tests lab validated | 0 / 1190 |
 
 ## By tactic
 
@@ -27,14 +27,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | execution | 66 | 5 | 107 |
 | persistence | 113 | 9 | 165 |
 | privilege-escalation | 96 | 8 | 163 |
-| stealth | 151 | 17 | 202 |
+| stealth | 151 | 20 | 178 |
 | defense-impairment | 57 | 11 | 45 |
-| credential-access | 68 | 8 | 114 |
-| discovery | 49 | 16 | 96 |
+| credential-access | 68 | 11 | 90 |
+| discovery | 49 | 18 | 80 |
 | lateral-movement | 23 | 0 | 28 |
-| collection | 41 | 2 | 46 |
-| command-and-control | 45 | 3 | 42 |
-| exfiltration | 20 | 0 | 29 |
+| collection | 41 | 3 | 38 |
+| command-and-control | 45 | 4 | 33 |
+| exfiltration | 20 | 1 | 21 |
 | impact | 33 | 4 | 19 |
 
 ## Techniques
@@ -47,7 +47,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1001.003 | Data Obfuscation: Protocol or Service Impersonation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1003 | OS Credential Dumping | Not started | 7 | 0 | 0 | 0 | 0 | - |
 | [T1003.001](simulations/T1003.001/T1003.001.md) | OS Credential Dumping: LSASS Memory | Curated | 14 | 14 | 0 | 0 | 0 | 0/14 |
-| T1003.002 | OS Credential Dumping: Security Account Manager | Not started | 8 | 0 | 0 | 0 | 0 | - |
+| [T1003.002](simulations/T1003.002/T1003.002.md) | OS Credential Dumping: Security Account Manager | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | [T1003.003](simulations/T1003.003/T1003.003.md) | OS Credential Dumping: NTDS | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | T1003.004 | OS Credential Dumping: LSA Secrets | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1003.005 | OS Credential Dumping: Cached Domain Credentials | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -56,7 +56,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1003.008 | OS Credential Dumping: /etc/passwd and /etc/shadow | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1005 | Data from Local System | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1006 | Direct Volume Access | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1007 | System Service Discovery | Not started | 8 | 0 | 0 | 0 | 0 | - |
+| [T1007](simulations/T1007/T1007.md) | System Service Discovery | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1008 | Fallback Channels | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1010 | Application Window Discovery | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1011 | Exfiltration Over Other Network Medium | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -100,11 +100,11 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1027.018 | Obfuscated Files or Information: Invisible Unicode | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1029 | Scheduled Transfer | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1030 | Data Transfer Size Limits | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1033 | System Owner/User Discovery | Not started | 8 | 0 | 0 | 0 | 0 | - |
+| [T1033](simulations/T1033/T1033.md) | System Owner/User Discovery | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1036 | Masquerading | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1036.001 | Masquerading: Invalid Code Signature | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1036.002 | Masquerading: Right-to-Left Override | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1036.003 | Masquerading: Rename Legitimate Utilities | Not started | 8 | 0 | 0 | 0 | 0 | - |
+| [T1036.003](simulations/T1036.003/T1036.003.md) | Masquerading: Rename Legitimate Utilities | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1036.004 | Masquerading: Masquerade Task or Service | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1036.005 | Masquerading: Match Legitimate Resource Name or Location | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1036.006 | Masquerading: Space after Filename | Not started | 2 | 0 | 0 | 0 | 0 | - |
@@ -128,7 +128,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1048 | Exfiltration Over Alternative Protocol | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1048.001 | Exfiltration Over Alternative Protocol: Exfiltration Over Symmetric Encrypted Non-C2 Protocol | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1048.002 | Exfiltration Over Alternative Protocol: Exfiltration Over Asymmetric Encrypted Non-C2 Protocol | Not started | 4 | 0 | 0 | 0 | 0 | - |
-| T1048.003 | Exfiltration Over Alternative Protocol: Exfiltration Over Unencrypted Non-C2 Protocol | Not started | 8 | 0 | 0 | 0 | 0 | - |
+| [T1048.003](simulations/T1048.003/T1048.003.md) | Exfiltration Over Alternative Protocol: Exfiltration Over Unencrypted Non-C2 Protocol | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1049 | System Network Connections Discovery | Not started | 7 | 0 | 0 | 0 | 0 | - |
 | T1052 | Exfiltration Over Physical Medium | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1052.001 | Exfiltration Over Physical Medium: Exfiltration over USB | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -152,7 +152,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1055.014 | Process Injection: VDSO Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1055.015 | Process Injection: ListPlanting | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1056 | Input Capture | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1056.001 | Input Capture: Keylogging | Not started | 8 | 0 | 0 | 0 | 0 | - |
+| [T1056.001](simulations/T1056.001/T1056.001.md) | Input Capture: Keylogging | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1056.002 | Input Capture: GUI Input Capture | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1056.003 | Input Capture: Web Portal Capture | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1056.004 | Input Capture: Credential API Hooking | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -232,7 +232,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1105](simulations/T1105/T1105.md) | Ingress Tool Transfer | Curated | 39 | 39 | 0 | 0 | 0 | 0/39 |
 | T1106 | Native API | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1110 | Brute Force | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1110.001 | Brute Force: Password Guessing | Not started | 8 | 0 | 0 | 0 | 0 | - |
+| [T1110.001](simulations/T1110.001/T1110.001.md) | Brute Force: Password Guessing | Curated | 8 | 7 | 1 | 0 | 0 | 0/7 |
 | T1110.002 | Brute Force: Password Cracking | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1110.003](simulations/T1110.003/T1110.003.md) | Brute Force: Password Spraying | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
 | T1110.004 | Brute Force: Credential Stuffing | Not started | 4 | 0 | 0 | 0 | 0 | - |
@@ -319,10 +319,10 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1216.002 | System Script Proxy Execution: SyncAppvPublishingServer | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1217](simulations/T1217/T1217.md) | Browser Information Discovery | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | [T1218](simulations/T1218/T1218.md) | System Binary Proxy Execution | Curated | 16 | 16 | 0 | 0 | 0 | 0/16 |
-| T1218.001 | System Binary Proxy Execution: Compiled HTML File | Not started | 8 | 0 | 0 | 0 | 0 | - |
+| [T1218.001](simulations/T1218.001/T1218.001.md) | System Binary Proxy Execution: Compiled HTML File | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1218.002 | System Binary Proxy Execution: Control Panel | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1218.003 | System Binary Proxy Execution: CMSTP | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1218.004 | System Binary Proxy Execution: InstallUtil | Not started | 8 | 0 | 0 | 0 | 0 | - |
+| [T1218.004](simulations/T1218.004/T1218.004.md) | System Binary Proxy Execution: InstallUtil | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | [T1218.005](simulations/T1218.005/T1218.005.md) | System Binary Proxy Execution: Mshta | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | [T1218.007](simulations/T1218.007/T1218.007.md) | System Binary Proxy Execution: Msiexec | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | T1218.008 | System Binary Proxy Execution: Odbcconf | Not started | 2 | 0 | 0 | 0 | 0 | - |
@@ -552,7 +552,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1569.003 | System Services: Systemctl | Not started | 8 | 0 | 0 | 0 | 0 | - |
 | T1570 | Lateral Tool Transfer | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1571 | Non-Standard Port | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1572 | Protocol Tunneling | Not started | 9 | 0 | 0 | 0 | 0 | - |
+| [T1572](simulations/T1572/T1572.md) | Protocol Tunneling | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
 | T1573 | Encrypted Channel | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1573.001 | Encrypted Channel: Symmetric Cryptography | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1573.002 | Encrypted Channel: Asymmetric Cryptography | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |

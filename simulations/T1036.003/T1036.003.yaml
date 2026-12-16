@@ -1,0 +1,400 @@
+attack_technique: T1036.003
+display_name: 'Masquerading: Rename Legitimate Utilities'
+tactics:
+  - stealth
+description: |
+  Adversaries copy legitimate tools such as cmd.exe, powershell.exe, cscript.exe and wscript.exe under the names of trusted system processes (lsass.exe, svchost.exe, notepad.exe, taskhostw.exe, lsm.exe, crond), so detections that rely on process names miss them.
+defenses:
+  - Detections based on the original file name and signature rather than the image name.
+  - Alerting on system process names running from user-writable folders.
+tests:
+  - id: 2862c1e4-bd60-4cac-85b1-3baa4cfdcee3
+    name: cmd.exe copied and run as lsass.exe from Windows\Temp
+    description: Copies cmd.exe to C:\Windows\Temp\lsass.exe and runs it.
+    source:
+      type: art
+      art_guid: 5ba5a3d1-cf3c-4499-968a-a93155d1f717
+      art_name: Masquerading as Windows LSASS process
+      changes: The copy is removed in cleanup, which is verified; skipped if a file already exists at that path, so
+        cleanup never deletes someone else's file; the copy runs ver and exits (ART starts it with /B, which leaves
+        an interactive shell waiting); success checks the renamed copy ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if exist "%SystemRoot%\Temp\lsass.exe" (exit /b 1) else (exit /b 0)
+        shell: cmd
+        description: Nothing exists at the copy's path yet
+    execute:
+      shell: cmd
+      command: |
+        copy "%SystemRoot%\System32\cmd.exe" "%SystemRoot%\Temp\lsass.exe" || exit /b 1
+        "%SystemRoot%\Temp\lsass.exe" /c ver > "%TEMP%\simtest-T1036.003.out"
+        findstr /c:"Windows" "%TEMP%\simtest-T1036.003.out" >nul || exit /b 1
+    success_criteria: The renamed cmd.exe runs.
+    cleanup:
+      shell: cmd
+      command: |
+        del /Q /F "%SystemRoot%\Temp\lsass.exe" >nul 2>&1
+        del /Q /F "%TEMP%\simtest-T1036.003.out" >nul 2>&1
+      verify: |
+        if exist "%SystemRoot%\Temp\lsass.exe" exit /b 1
+        if exist "%TEMP%\simtest-T1036.003.out" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'A process whose image name does not match its original file name (Sysmon 1 OriginalFileName, PE metadata):
+        cmd.exe, powershell.exe, cscript.exe or wscript.exe running as lsass.exe, svchost.exe, notepad.exe, taskhostw.exe
+        or lsm.exe, and system process names running from Temp, AppData or the root of C:.'
+      false_positives: Very rare; some software renames copies of system tools, but not to system process names in
+        user folders.
+    references:
+      - https://attack.mitre.org/techniques/T1036/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.003/T1036.003.yaml
+
+  - id: 08739047-3ea3-419f-aac1-885c063d36b5
+    name: sh copied and run as crond from /tmp
+    description: Copies /bin/sh to /tmp/crond and runs a command with it, so a shell shows up as crond.
+    source:
+      type: art
+      art_guid: a315bfff-7a98-403b-b442-2ea1b255e556
+      art_name: Masquerading as FreeBSD or Linux crond process.
+      changes: Skipped if /tmp/crond already exists, so cleanup never deletes someone else's file; success checks
+        the renamed shell ran; cleanup is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ ! -e /tmp/crond ]'
+        shell: sh
+        description: /tmp/crond does not exist yet
+    execute:
+      shell: sh
+      command: |
+        cp /bin/sh /tmp/crond || exit 1
+        echo 'sleep 2; echo simtest-crond' | /tmp/crond | grep -q simtest-crond || exit 1
+    success_criteria: The renamed shell runs the command.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/crond"
+      verify: '[ ! -e "/tmp/crond" ]'
+    analyst_notes:
+      triage: 'A process whose image name does not match its original file name (Sysmon 1 OriginalFileName, PE metadata):
+        cmd.exe, powershell.exe, cscript.exe or wscript.exe running as lsass.exe, svchost.exe, notepad.exe, taskhostw.exe
+        or lsm.exe, and system process names running from Temp, AppData or the root of C:. crond running from /tmp,
+        or a crond process whose binary is a shell.'
+      false_positives: Very rare; some software renames copies of system tools, but not to system process names in
+        user folders.
+    references:
+      - https://attack.mitre.org/techniques/T1036/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.003/T1036.003.yaml
+
+  - id: c0268904-c06d-4ad6-87f1-1d2c57755d6a
+    name: cscript.exe copied and run as notepad.exe from AppData
+    description: Copies cscript.exe to %APPDATA%\notepad.exe and runs it.
+    source:
+      type: art
+      art_guid: 3a2a578b-0a01-46e4-92e3-62e2859b42f0
+      art_name: Masquerading - cscript.exe running as notepad.exe
+      changes: The copy is removed in cleanup, which is verified; skipped if a file already exists at that path, so
+        cleanup never deletes someone else's file; success checks the renamed copy ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if exist "%APPDATA%\notepad.exe" (exit /b 1) else (exit /b 0)
+        shell: cmd
+        description: Nothing exists at the copy's path yet
+    execute:
+      shell: cmd
+      command: |
+        copy /Y "%SystemRoot%\System32\cscript.exe" "%APPDATA%\notepad.exe" || exit /b 1
+        "%APPDATA%\notepad.exe" /B //nologo > "%TEMP%\simtest-T1036.003.out" 2>&1
+        findstr /i "script" "%TEMP%\simtest-T1036.003.out" >nul || exit /b 1
+    success_criteria: The renamed cscript.exe runs and prints its usage.
+    cleanup:
+      shell: cmd
+      command: |
+        del /Q /F "%APPDATA%\notepad.exe" >nul 2>&1
+        del /Q /F "%TEMP%\simtest-T1036.003.out" >nul 2>&1
+      verify: |
+        if exist "%APPDATA%\notepad.exe" exit /b 1
+        if exist "%TEMP%\simtest-T1036.003.out" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'A process whose image name does not match its original file name (Sysmon 1 OriginalFileName, PE metadata):
+        cmd.exe, powershell.exe, cscript.exe or wscript.exe running as lsass.exe, svchost.exe, notepad.exe, taskhostw.exe
+        or lsm.exe, and system process names running from Temp, AppData or the root of C:.'
+      false_positives: Very rare; some software renames copies of system tools, but not to system process names in
+        user folders.
+    references:
+      - https://attack.mitre.org/techniques/T1036/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.003/T1036.003.yaml
+
+  - id: 22aaccc4-da8a-48b8-8ceb-0bc9d0346e65
+    name: wscript.exe copied and run as svchost.exe from AppData
+    description: Copies wscript.exe to %APPDATA%\svchost.exe and runs a VBScript with it.
+    source:
+      type: art
+      art_guid: 24136435-c91a-4ede-9da1-8b284a1c1a23
+      art_name: Masquerading - wscript.exe running as svchost.exe
+      changes: The copy is removed in cleanup, which is verified; skipped if a file already exists at that path, so
+        cleanup never deletes someone else's file; the VBScript comes from the hash-pinned manifest; success checks
+        the renamed copy ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1036-003-vbs
+      - check: if exist "%APPDATA%\svchost.exe" (exit /b 1) else (exit /b 0)
+        shell: cmd
+        description: Nothing exists at the copy's path yet
+    execute:
+      shell: cmd
+      command: |
+        copy /Y "%SystemRoot%\System32\wscript.exe" "%APPDATA%\svchost.exe" || exit /b 1
+        "%APPDATA%\svchost.exe" "#{tool:art-t1036-003-vbs}" || exit /b 1
+    success_criteria: The renamed wscript.exe runs the script.
+    cleanup:
+      shell: cmd
+      command: |
+        del /Q /F "%APPDATA%\svchost.exe" >nul 2>&1
+      verify: |
+        if exist "%APPDATA%\svchost.exe" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'A process whose image name does not match its original file name (Sysmon 1 OriginalFileName, PE metadata):
+        cmd.exe, powershell.exe, cscript.exe or wscript.exe running as lsass.exe, svchost.exe, notepad.exe, taskhostw.exe
+        or lsm.exe, and system process names running from Temp, AppData or the root of C:.'
+      false_positives: Very rare; some software renames copies of system tools, but not to system process names in
+        user folders.
+    references:
+      - https://attack.mitre.org/techniques/T1036/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.003/T1036.003.yaml
+
+  - id: 9ace6951-f2ac-43ba-8dca-9fb23d891d2e
+    name: powershell.exe copied and run as taskhostw.exe from AppData
+    description: Copies powershell.exe to %APPDATA%\taskhostw.exe and runs a command with it.
+    source:
+      type: art
+      art_guid: ac9d0fc3-8aa8-4ab5-b11f-682cd63b40aa
+      art_name: Masquerading - powershell.exe running as taskhostw.exe
+      changes: The copy is removed in cleanup, which is verified; skipped if a file already exists at that path, so
+        cleanup never deletes someone else's file; the copy runs one command and exits (ART opens it with cmd /K,
+        which leaves an interactive window waiting); success checks the renamed copy ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if exist "%APPDATA%\taskhostw.exe" (exit /b 1) else (exit /b 0)
+        shell: cmd
+        description: Nothing exists at the copy's path yet
+    execute:
+      shell: cmd
+      command: |
+        copy /Y "%windir%\System32\windowspowershell\v1.0\powershell.exe" "%APPDATA%\taskhostw.exe" || exit /b 1
+        "%APPDATA%\taskhostw.exe" -NoProfile -Command "Write-Output simtest-taskhostw" > "%TEMP%\simtest-T1036.003.out"
+        findstr /c:"simtest-taskhostw" "%TEMP%\simtest-T1036.003.out" >nul || exit /b 1
+    success_criteria: The renamed powershell.exe runs the command.
+    cleanup:
+      shell: cmd
+      command: |
+        del /Q /F "%APPDATA%\taskhostw.exe" >nul 2>&1
+        del /Q /F "%TEMP%\simtest-T1036.003.out" >nul 2>&1
+      verify: |
+        if exist "%APPDATA%\taskhostw.exe" exit /b 1
+        if exist "%TEMP%\simtest-T1036.003.out" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'A process whose image name does not match its original file name (Sysmon 1 OriginalFileName, PE metadata):
+        cmd.exe, powershell.exe, cscript.exe or wscript.exe running as lsass.exe, svchost.exe, notepad.exe, taskhostw.exe
+        or lsm.exe, and system process names running from Temp, AppData or the root of C:.'
+      false_positives: Very rare; some software renames copies of system tools, but not to system process names in
+        user folders.
+    references:
+      - https://attack.mitre.org/techniques/T1036/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.003/T1036.003.yaml
+
+  - id: beb5fdd2-a25c-4ba9-994a-8c16eb648984
+    name: Non-Windows program copied and run as svchost.exe from TEMP
+    description: Copies ART's test program to TEMP\svchost.exe and starts it.
+    source:
+      type: art
+      art_guid: bc15c13f-d121-4b1f-8c7d-28d95854d086
+      art_name: Masquerading - non-windows exe running as windows exe
+      changes: The copy is removed in cleanup, which is verified; skipped if a file already exists at that path, so
+        cleanup never deletes someone else's file; the program comes from the hash-pinned manifest; only the process
+        the test started is stopped; success checks the copy started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1036-003-exe
+      - check: if (Test-Path "$env:TEMP\svchost.exe") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Nothing exists at TEMP\svchost.exe yet
+    execute:
+      shell: powershell
+      command: |
+        Copy-Item "#{tool:art-t1036-003-exe}" "$env:TEMP\svchost.exe" -ErrorAction Stop
+        $p = Start-Process -PassThru -FilePath "$env:TEMP\svchost.exe" -WindowStyle Hidden
+        Start-Sleep -Seconds 2
+        if (-not $p.Id) { exit 1 }
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        exit 0
+    success_criteria: The renamed program starts as svchost.exe.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\svchost.exe" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\svchost.exe") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'A process whose image name does not match its original file name (Sysmon 1 OriginalFileName, PE metadata):
+        cmd.exe, powershell.exe, cscript.exe or wscript.exe running as lsass.exe, svchost.exe, notepad.exe, taskhostw.exe
+        or lsm.exe, and system process names running from Temp, AppData or the root of C:.'
+      false_positives: Very rare; some software renames copies of system tools, but not to system process names in
+        user folders.
+    references:
+      - https://attack.mitre.org/techniques/T1036/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.003/T1036.003.yaml
+
+  - id: f31e8579-d7c0-4116-a73e-ae7d2ff1eaca
+    name: cmd.exe copied and run as svchost.exe from TEMP
+    description: Copies cmd.exe to TEMP\svchost.exe and starts it.
+    source:
+      type: art
+      art_guid: c3d24a39-2bfe-4c6a-b064-90cd73896cb0
+      art_name: Masquerading - windows exe running as different windows exe
+      changes: The copy is removed in cleanup, which is verified; skipped if a file already exists at that path, so
+        cleanup never deletes someone else's file; only the process the test started is stopped; success checks the
+        copy started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:TEMP\svchost.exe") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Nothing exists at TEMP\svchost.exe yet
+    execute:
+      shell: powershell
+      command: |
+        Copy-Item "$env:ComSpec" "$env:TEMP\svchost.exe" -ErrorAction Stop
+        $p = Start-Process -PassThru -FilePath "$env:TEMP\svchost.exe" -WindowStyle Hidden
+        Start-Sleep -Seconds 2
+        if (-not $p.Id) { exit 1 }
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        exit 0
+    success_criteria: The renamed program starts as svchost.exe.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\svchost.exe" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\svchost.exe") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'A process whose image name does not match its original file name (Sysmon 1 OriginalFileName, PE metadata):
+        cmd.exe, powershell.exe, cscript.exe or wscript.exe running as lsass.exe, svchost.exe, notepad.exe, taskhostw.exe
+        or lsm.exe, and system process names running from Temp, AppData or the root of C:.'
+      false_positives: Very rare; some software renames copies of system tools, but not to system process names in
+        user folders.
+    references:
+      - https://attack.mitre.org/techniques/T1036/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.003/T1036.003.yaml
+
+  - id: d00d59fa-1754-41c8-bc9a-54411b2c587a
+    name: 'cmd.exe copied and run as lsm.exe from the root of C:'
+    description: Copies cmd.exe to C:\lsm.exe and runs a command with it that writes a file.
+    source:
+      type: art
+      art_guid: 83810c46-f45e-4485-9ab6-8ed0e9e6ed7f
+      art_name: Malicious process Masquerading as LSM.exe
+      changes: The copy is removed in cleanup, which is verified; skipped if a file already exists at that path, so
+        cleanup never deletes someone else's file; success checks the renamed copy ran.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if exist "C:\lsm.exe" (exit /b 1) else (exit /b 0)
+        shell: cmd
+        description: Nothing exists at the copy's path yet
+    execute:
+      shell: cmd
+      command: |
+        copy C:\Windows\System32\cmd.exe C:\lsm.exe || exit /b 1
+        C:\lsm.exe /c echo T1036.003 > C:\simtest-T1036.003.txt
+        if not exist C:\simtest-T1036.003.txt exit /b 1
+    success_criteria: The renamed cmd.exe runs and writes its file.
+    cleanup:
+      shell: cmd
+      command: |
+        del /Q /F "C:\lsm.exe" >nul 2>&1
+        del /Q /F "C:\simtest-T1036.003.txt" >nul 2>&1
+      verify: |
+        if exist "C:\lsm.exe" exit /b 1
+        if exist "C:\simtest-T1036.003.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'A process whose image name does not match its original file name (Sysmon 1 OriginalFileName, PE metadata):
+        cmd.exe, powershell.exe, cscript.exe or wscript.exe running as lsass.exe, svchost.exe, notepad.exe, taskhostw.exe
+        or lsm.exe, and system process names running from Temp, AppData or the root of C:.'
+      false_positives: Very rare; some software renames copies of system tools, but not to system process names in
+        user folders.
+    references:
+      - https://attack.mitre.org/techniques/T1036/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.003/T1036.003.yaml

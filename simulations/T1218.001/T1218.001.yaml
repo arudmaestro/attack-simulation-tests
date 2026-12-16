@@ -1,0 +1,470 @@
+attack_technique: T1218.001
+display_name: 'System Binary Proxy Execution: Compiled HTML File'
+tactics:
+  - stealth
+description: |
+  Adversaries put script or commands inside Compiled HTML Help (.chm) files and open them with the signed hh.exe, which runs them through Internet Explorer's engine. CHM files are still used as phishing attachments.
+defenses:
+  - Blocking hh.exe or .chm attachments where help files are not needed.
+  - Alerting on hh.exe starting other programs.
+tests:
+  - id: 59fd2c4a-a305-467b-890d-a73055e3e9c5
+    name: Local .chm file opened with hh.exe runs a command
+    description: Opens ART's .chm, whose HTML Help ShortCut object runs cmd.exe /c calc.exe when the help page loads.
+    source:
+      type: art
+      art_guid: 5cb87818-0d7c-4469-b7ef-9224107aebe8
+      art_name: Compiled HTML Help Local Payload
+      changes: The .chm comes from the hash-pinned manifest; Calculator and hh processes running before are recorded
+        and only new ones are closed; success checks a new Calculator appeared.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-001-chm
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','hh' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1218.001-before.txt"
+        Start-Process hh.exe -ArgumentList "`"#{tool:art-t1218-001-chm}`""
+        Start-Sleep -Seconds 6
+        if ($before = @(Get-Content "$env:TEMP\simtest-T1218.001-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
+        exit 0
+    success_criteria: The help file runs its command and Calculator opens.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1218.001-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','hh' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.001-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1218.001-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','hh' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1218.001-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'hh.exe opening .chm files from user folders or URLs, hh.exe starting cmd, powershell or calc (the HTML
+        Help ActiveX ''ShortCut'' command), hh.exe -decompile, and its: / mk:@MSITStore protocol handlers.'
+      false_positives: Legacy applications open their own .chm help files; hh.exe starting other programs is almost
+        never legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1218/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.001/T1218.001.yaml
+
+  - id: 0cf9c57a-40c3-45e3-b922-0ec311553f8a
+    name: Remote .chm file opened with hh.exe from a URL
+    description: Opens ART's .chm straight from a URL with hh.exe.
+    source:
+      type: art
+      art_guid: 0f8af516-9818-4172-922b-42986ef1e81d
+      art_name: Compiled HTML Help Remote Payload
+      changes: The URL is pinned to ART commit a0e3f9b (ART uses master); remote .chm files are usually blocked by
+        the Internet Explorer security zone, so a new Calculator is a success and hh.exe starting is the minimum;
+        only processes the test started are closed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      remote_chm_file:
+        description: Remote .chm.
+        type: string
+        default: https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218.001/src/T1218.001.chm
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','hh' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1218.001-before.txt"
+        Start-Process hh.exe -ArgumentList "#{remote_chm_file}"
+        Start-Sleep -Seconds 8
+        $before = @(Get-Content "$env:TEMP\simtest-T1218.001-before.txt")
+        $hh = @(Get-Process -Name hh -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id })
+        if ($hh.Count -eq 0) { exit 1 }
+        exit 0
+    success_criteria: hh.exe opens the remote help file.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1218.001-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','hh' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.001-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1218.001-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','hh' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1218.001-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'hh.exe opening .chm files from user folders or URLs, hh.exe starting cmd, powershell or calc (the HTML
+        Help ActiveX ''ShortCut'' command), hh.exe -decompile, and its: / mk:@MSITStore protocol handlers. hh.exe
+        with an http(s) argument.'
+      false_positives: Legacy applications open their own .chm help files; hh.exe starting other programs is almost
+        never legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1218/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.001/T1218.001.yaml
+
+  - id: 11ef8448-8c7b-4857-ba7a-37d5e4b068bc
+    name: Help file ShortCut command run (AtomicTestHarnesses)
+    description: Builds and opens a .chm whose ShortCut object runs a command.
+    source:
+      type: art
+      art_guid: 29d6f0d7-be63-4482-8827-ea77126c1ef7
+      art_name: Invoke CHM with default Shortcut Command Execution
+      changes: Errors are caught and turned into a failed result; the harness cleans up after itself; success checks
+        the harness's TestSuccess result.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      chm_file_path:
+        description: Default path of CHM
+        type: string
+        default: Test.chm
+      hh_file_path:
+        description: path of modified HH.exe
+        type: string
+        default: $env:windir\hh.exe
+    dependencies:
+      - check: |
+          $m = Get-Module -Name AtomicTestHarnesses -ListAvailable
+          if (-not $m -or -not $m.ExportedCommands['Invoke-ATHCompiledHelp']) { exit 1 } else { exit 0 }
+        install: Install-Module -Name AtomicTestHarnesses -Scope CurrentUser -Force
+        shell: powershell
+        description: The AtomicTestHarnesses module is installed (install step uses the PowerShell Gallery)
+    execute:
+      shell: powershell
+      command: |
+        try { $result = Invoke-ATHCompiledHelp -HHFilePath #{hh_file_path} -CHMFilePath #{chm_file_path} -ErrorAction Stop }
+        catch { Write-Error $_; exit 1 }
+        $result | Format-List | Out-String | Write-Output
+        if (-not $result.TestSuccess) { Write-Error "the help file did not run its test code"; exit 1 }
+        exit 0
+    success_criteria: The harness runs the help file and reports TestSuccess.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'hh.exe opening .chm files from user folders or URLs, hh.exe starting cmd, powershell or calc (the HTML
+        Help ActiveX ''ShortCut'' command), hh.exe -decompile, and its: / mk:@MSITStore protocol handlers.'
+      false_positives: Legacy applications open their own .chm help files; hh.exe starting other programs is almost
+        never legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1218/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.001/T1218.001.yaml
+      - https://github.com/redcanaryco/AtomicTestHarnesses
+
+  - id: 6f4dcef5-efb0-4463-9ba4-7c1c58cf7fbe
+    name: 'Help file opened through the its: protocol handler (AtomicTestHarnesses)'
+    description: Opens a .chm through the InfoTech Storage (its:) protocol handler.
+    source:
+      type: art
+      art_guid: b4094750-5fc7-4e8e-af12-b4e36bf5e7f6
+      art_name: Invoke CHM with InfoTech Storage Protocol Handler
+      changes: Errors are caught and turned into a failed result; the harness cleans up after itself; success checks
+        the harness's TestSuccess result.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      hh_file_path:
+        description: path of modified HH.exe
+        type: string
+        default: $env:windir\hh.exe
+      infotech_storage_handler:
+        description: Default InfoTech Storage Protocol Handler
+        type: string
+        default: its
+      chm_file_path:
+        description: Default path of CHM
+        type: string
+        default: Test.chm
+    dependencies:
+      - check: |
+          $m = Get-Module -Name AtomicTestHarnesses -ListAvailable
+          if (-not $m -or -not $m.ExportedCommands['Invoke-ATHCompiledHelp']) { exit 1 } else { exit 0 }
+        install: Install-Module -Name AtomicTestHarnesses -Scope CurrentUser -Force
+        shell: powershell
+        description: The AtomicTestHarnesses module is installed (install step uses the PowerShell Gallery)
+    execute:
+      shell: powershell
+      command: |
+        try { $result = Invoke-ATHCompiledHelp -InfoTechStorageHandler #{infotech_storage_handler} -HHFilePath #{hh_file_path} -CHMFilePath #{chm_file_path} -ErrorAction Stop }
+        catch { Write-Error $_; exit 1 }
+        $result | Format-List | Out-String | Write-Output
+        if (-not $result.TestSuccess) { Write-Error "the help file did not run its test code"; exit 1 }
+        exit 0
+    success_criteria: The harness runs the help file and reports TestSuccess.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'hh.exe opening .chm files from user folders or URLs, hh.exe starting cmd, powershell or calc (the HTML
+        Help ActiveX ''ShortCut'' command), hh.exe -decompile, and its: / mk:@MSITStore protocol handlers.'
+      false_positives: Legacy applications open their own .chm help files; hh.exe starting other programs is almost
+        never legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1218/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.001/T1218.001.yaml
+      - https://github.com/redcanaryco/AtomicTestHarnesses
+
+  - id: 9d26731f-4fd0-422f-90b3-e697fb0bf761
+    name: Help file opened as if double-clicked (AtomicTestHarnesses)
+    description: Opens a .chm the way a user's double-click does.
+    source:
+      type: art
+      art_guid: 5decef42-92b8-4a93-9eb2-877ddcb9401a
+      art_name: Invoke CHM Simulate Double click
+      changes: Errors are caught and turned into a failed result; the harness cleans up after itself; success checks
+        the harness's TestSuccess result.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      chm_file_path:
+        description: Default path of CHM
+        type: string
+        default: Test.chm
+    dependencies:
+      - check: |
+          $m = Get-Module -Name AtomicTestHarnesses -ListAvailable
+          if (-not $m -or -not $m.ExportedCommands['Invoke-ATHCompiledHelp']) { exit 1 } else { exit 0 }
+        install: Install-Module -Name AtomicTestHarnesses -Scope CurrentUser -Force
+        shell: powershell
+        description: The AtomicTestHarnesses module is installed (install step uses the PowerShell Gallery)
+    execute:
+      shell: powershell
+      command: |
+        try { $result = Invoke-ATHCompiledHelp -SimulateUserDoubleClick -CHMFilePath #{chm_file_path} -ErrorAction Stop }
+        catch { Write-Error $_; exit 1 }
+        $result | Format-List | Out-String | Write-Output
+        if (-not $result.TestSuccess) { Write-Error "the help file did not run its test code"; exit 1 }
+        exit 0
+    success_criteria: The harness runs the help file and reports TestSuccess.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'hh.exe opening .chm files from user folders or URLs, hh.exe starting cmd, powershell or calc (the HTML
+        Help ActiveX ''ShortCut'' command), hh.exe -decompile, and its: / mk:@MSITStore protocol handlers.'
+      false_positives: Legacy applications open their own .chm help files; hh.exe starting other programs is almost
+        never legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1218/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.001/T1218.001.yaml
+      - https://github.com/redcanaryco/AtomicTestHarnesses
+
+  - id: 815fcac0-4bb0-4110-81bf-d930d8608706
+    name: Help topic script run through a script engine (AtomicTestHarnesses)
+    description: Opens a help topic inside a .chm that runs JScript.
+    source:
+      type: art
+      art_guid: 4f83adda-f5ec-406d-b318-9773c9ca92e5
+      art_name: Invoke CHM with Script Engine and Help Topic
+      changes: Errors are caught and turned into a failed result; the harness cleans up after itself; success checks
+        the harness's TestSuccess result.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      topic_extension:
+        description: Default Help Topic
+        type: string
+        default: html
+      hh_file_path:
+        description: path of modified HH.exe
+        type: string
+        default: $env:windir\hh.exe
+      infotech_storage_handler:
+        description: Default InfoTech Storage Protocol Handler
+        type: string
+        default: its
+      script_engine:
+        description: Default Script Engine
+        type: string
+        default: JScript
+      chm_file_path:
+        description: Default path of CHM
+        type: string
+        default: Test.chm
+    dependencies:
+      - check: |
+          $m = Get-Module -Name AtomicTestHarnesses -ListAvailable
+          if (-not $m -or -not $m.ExportedCommands['Invoke-ATHCompiledHelp']) { exit 1 } else { exit 0 }
+        install: Install-Module -Name AtomicTestHarnesses -Scope CurrentUser -Force
+        shell: powershell
+        description: The AtomicTestHarnesses module is installed (install step uses the PowerShell Gallery)
+    execute:
+      shell: powershell
+      command: |
+        try { $result = Invoke-ATHCompiledHelp -ScriptEngine #{script_engine} -InfoTechStorageHandler #{infotech_storage_handler} -TopicExtension #{topic_extension} -HHFilePath #{hh_file_path} -CHMFilePath #{chm_file_path} -ErrorAction Stop }
+        catch { Write-Error $_; exit 1 }
+        $result | Format-List | Out-String | Write-Output
+        if (-not $result.TestSuccess) { Write-Error "the help file did not run its test code"; exit 1 }
+        exit 0
+    success_criteria: The harness runs the help file and reports TestSuccess.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'hh.exe opening .chm files from user folders or URLs, hh.exe starting cmd, powershell or calc (the HTML
+        Help ActiveX ''ShortCut'' command), hh.exe -decompile, and its: / mk:@MSITStore protocol handlers.'
+      false_positives: Legacy applications open their own .chm help files; hh.exe starting other programs is almost
+        never legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1218/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.001/T1218.001.yaml
+      - https://github.com/redcanaryco/AtomicTestHarnesses
+
+  - id: 39cd90d6-9fc9-469a-adcf-243e8bf74bcc
+    name: 'Help topic ShortCut command run through its: (AtomicTestHarnesses)'
+    description: 'Opens a help topic through its: whose ShortCut object runs a command.'
+    source:
+      type: art
+      art_guid: 15756147-7470-4a83-87fb-bb5662526247
+      art_name: Invoke CHM Shortcut Command with ITS and Help Topic
+      changes: Errors are caught and turned into a failed result; the harness cleans up after itself; success checks
+        the harness's TestSuccess result.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      topic_extension:
+        description: Default Help Topic
+        type: string
+        default: html
+      hh_file_path:
+        description: path of modified HH.exe
+        type: string
+        default: $env:windir\hh.exe
+      infotech_storage_handler:
+        description: Default InfoTech Storage Protocol Handler
+        type: string
+        default: its
+      chm_file_path:
+        description: Default path of CHM
+        type: string
+        default: Test.chm
+    dependencies:
+      - check: |
+          $m = Get-Module -Name AtomicTestHarnesses -ListAvailable
+          if (-not $m -or -not $m.ExportedCommands['Invoke-ATHCompiledHelp']) { exit 1 } else { exit 0 }
+        install: Install-Module -Name AtomicTestHarnesses -Scope CurrentUser -Force
+        shell: powershell
+        description: The AtomicTestHarnesses module is installed (install step uses the PowerShell Gallery)
+    execute:
+      shell: powershell
+      command: |
+        try { $result = Invoke-ATHCompiledHelp -ExecuteShortcutCommand -InfoTechStorageHandler #{infotech_storage_handler} -TopicExtension #{topic_extension} -HHFilePath #{hh_file_path} -CHMFilePath #{chm_file_path} -ErrorAction Stop }
+        catch { Write-Error $_; exit 1 }
+        $result | Format-List | Out-String | Write-Output
+        if (-not $result.TestSuccess) { Write-Error "the help file did not run its test code"; exit 1 }
+        exit 0
+    success_criteria: The harness runs the help file and reports TestSuccess.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'hh.exe opening .chm files from user folders or URLs, hh.exe starting cmd, powershell or calc (the HTML
+        Help ActiveX ''ShortCut'' command), hh.exe -decompile, and its: / mk:@MSITStore protocol handlers.'
+      false_positives: Legacy applications open their own .chm help files; hh.exe starting other programs is almost
+        never legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1218/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.001/T1218.001.yaml
+      - https://github.com/redcanaryco/AtomicTestHarnesses
+
+  - id: e7c27245-656d-4695-a951-665663442430
+    name: Help file decompiled with hh.exe -decompile
+    description: Unpacks the HTML and scripts inside a .chm with hh.exe -decompile, which attackers use to stage the
+      contents of a help file.
+    source:
+      type: art
+      art_guid: 20cb05e0-1fa5-406d-92c1-84da4ba01813
+      art_name: Decompile Local CHM File
+      changes: The .chm comes from the hash-pinned manifest and is decompiled into the test's own folder; success
+        checks the HTML came out; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-001-chm
+    execute:
+      shell: cmd
+      command: |
+        mkdir "%TEMP%\simtest-T1218.001-decompile" 2>nul
+        hh.exe -decompile "%TEMP%\simtest-T1218.001-decompile" "#{tool:art-t1218-001-chm}"
+        ping -n 3 127.0.0.1 >nul
+        if not exist "%TEMP%\simtest-T1218.001-decompile\T1218.001.html" exit /b 1
+    success_criteria: The help file's HTML is unpacked.
+    cleanup:
+      shell: cmd
+      command: |
+        rmdir /s /q "%TEMP%\simtest-T1218.001-decompile" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1218.001-decompile" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'hh.exe opening .chm files from user folders or URLs, hh.exe starting cmd, powershell or calc (the HTML
+        Help ActiveX ''ShortCut'' command), hh.exe -decompile, and its: / mk:@MSITStore protocol handlers.'
+      false_positives: Legacy applications open their own .chm help files; hh.exe starting other programs is almost
+        never legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1218/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.001/T1218.001.yaml

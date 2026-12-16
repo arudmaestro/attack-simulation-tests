@@ -1,0 +1,320 @@
+attack_technique: T1007
+display_name: System Service Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries list services and scheduled tasks to find security tools, backup and database services to stop, and services they can abuse for persistence or privilege escalation.
+defenses:
+  - Alerting on service enumeration combined with other discovery from the same process.
+tests:
+  - id: dd3dabf5-fd40-4cfa-883a-6cb8d4d284f9
+    name: Services listed with tasklist /svc and sc query
+    description: Lists services and the processes hosting them with tasklist /svc, sc query and sc query state= all.
+    source:
+      type: art
+      art_guid: 89676ba1-b1f8-47ee-b940-2e1a113ebc71
+      art_name: System Service Discovery
+      changes: Does not need admin rights (ART asks for them); success checks sc answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        tasklist.exe /svc || exit /b 1
+        sc query || exit /b 1
+        sc query state= all > nul || exit /b 1
+    success_criteria: The commands list the services.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Service enumeration (sc query, tasklist /svc, net start, Get-Service, systemctl, launchctl list, schtasks
+        /query, reads of the Services registry key) in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list services constantly; enumeration early in an intrusion,
+        alongside other discovery, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1007/T1007.yaml
+
+  - id: 7068f0d0-0b01-445f-8a3a-6f9c67ead1d6
+    name: Running services listed with net start
+    description: Lists running services with net start into a file.
+    source:
+      type: art
+      art_guid: 5f864a3f-8ce9-45c0-812c-bdf7d8aeacc3
+      art_name: System Service Discovery - net.exe
+      changes: The list goes to TEMP under a simtest name and is removed in cleanup, which is verified; success checks
+        it was written.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        net.exe start >> "%TEMP%\simtest-service-list.txt" || exit /b 1
+    success_criteria: net start lists the running services.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-service-list.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-service-list.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Service enumeration (sc query, tasklist /svc, net start, Get-Service, systemctl, launchctl list, schtasks
+        /query, reads of the Services registry key) in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list services constantly; enumeration early in an intrusion,
+        alongside other discovery, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1007/T1007.yaml
+
+  - id: 9fc73f23-cf9f-4198-a64c-b5ecf86424e3
+    name: Services listed with systemctl
+    description: Lists systemd services with systemctl --type=service.
+    source:
+      type: art
+      art_guid: f4b26bce-4c2c-46c0-bcc5-fce062d38bef
+      art_name: System Service Discovery - systemctl/service
+      changes: The FreeBSD branch is dropped; skipped where systemd is not in use; success checks systemctl answered.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
+        shell: sh
+        description: systemd is in use
+    execute:
+      shell: bash
+      command: |
+        systemctl --type=service --no-pager || exit 1
+    success_criteria: systemctl lists the services.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Service enumeration (sc query, tasklist /svc, net start, Get-Service, systemctl, launchctl list, schtasks
+        /query, reads of the Services registry key) in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list services constantly; enumeration early in an intrusion,
+        alongside other discovery, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1007/T1007.yaml
+
+  - id: 1433ba04-e2f8-451b-bce5-a40f4c80e2be
+    name: Services listed with Get-Service
+    description: Lists services with powershell.exe Get-Service from a command prompt.
+    source:
+      type: art
+      art_guid: 51f17016-d8fa-4360-888a-df4bf92c4a04
+      art_name: Get-Service Execution
+      changes: Success checks Get-Service answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        powershell.exe -NoProfile Get-Service || exit /b 1
+    success_criteria: Get-Service lists the services.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Service enumeration (sc query, tasklist /svc, net start, Get-Service, systemctl, launchctl list, schtasks
+        /query, reads of the Services registry key) in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list services constantly; enumeration early in an intrusion,
+        alongside other discovery, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1007/T1007.yaml
+
+  - id: c4c19b0e-60b4-449a-ba0d-82a98fab4993
+    name: Launch agents and daemons listed with launchctl
+    description: Lists the launchd jobs of the current user with launchctl list.
+    source:
+      type: art
+      art_guid: 9b378962-a75e-4856-b117-2503d6dcebba
+      art_name: System Service Discovery - macOS launchctl
+      changes: Success checks launchctl answered.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        launchctl list | head -40
+        launchctl list > /dev/null || exit 1
+    success_criteria: launchctl lists the jobs.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Service enumeration (sc query, tasklist /svc, net start, Get-Service, systemctl, launchctl list, schtasks
+        /query, reads of the Services registry key) in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list services constantly; enumeration early in an intrusion,
+        alongside other discovery, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1007/T1007.yaml
+
+  - id: 131b5071-0594-4946-ba0d-3e2895a77411
+    name: Scheduled tasks listed with schtasks /query
+    description: Lists every scheduled task in detail with schtasks /query /fo LIST /v.
+    source:
+      type: art
+      art_guid: 7cd7eaa3-9ccc-460d-96d2-c6fb13e6d58a
+      art_name: System Service Discovery - Windows Scheduled Tasks (schtasks)
+      changes: Success checks schtasks answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        schtasks /query /fo LIST /v > nul || exit /b 1
+        schtasks /query /fo LIST | more +0
+        exit /b 0
+    success_criteria: schtasks lists the tasks.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Service enumeration (sc query, tasklist /svc, net start, Get-Service, systemctl, launchctl list, schtasks
+        /query, reads of the Services registry key) in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list services constantly; enumeration early in an intrusion,
+        alongside other discovery, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1007/T1007.yaml
+
+  - id: e255c343-9ce0-48f7-855b-edf277823664
+    name: Services listed from the Services registry key
+    description: Lists every service with its image path and start type by reading HKLM\SYSTEM\CurrentControlSet\Services
+      directly.
+    source:
+      type: art
+      art_guid: d70d82bd-bb00-4837-b146-b40d025551b2
+      art_name: System Service Discovery - Services Registry Enumeration
+      changes: ART's command is used as is; success checks services were read.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $s = @(Get-ChildItem -Path 'HKLM:\SYSTEM\CurrentControlSet\Services' |
+          ForEach-Object {
+            $p = Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue
+            [PSCustomObject]@{
+              Name        = $_.PSChildName
+              DisplayName = $p.DisplayName
+              ImagePath   = $p.ImagePath
+              StartType   = $p.Start
+            }
+          })
+        $s | Select-Object -First 25 | Format-Table -AutoSize
+        if ($s.Count -eq 0) { exit 1 }
+        exit 0
+    success_criteria: The services are read from the registry.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Service enumeration (sc query, tasklist /svc, net start, Get-Service, systemctl, launchctl list, schtasks
+        /query, reads of the Services registry key) in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list services constantly; enumeration early in an intrusion,
+        alongside other discovery, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1007/T1007.yaml
+
+  - id: 2bfff8e3-5d5d-4626-a3e9-d5605c2c6fd9
+    name: SysV init scripts listed
+    description: Lists /etc/init.d and the runlevel directories.
+    source:
+      type: art
+      art_guid: 8f2a5d2b-4018-46d4-8f3f-0fea53754690
+      art_name: System Service Discovery - Linux init scripts
+      changes: Success checks the listing ran (a host without SysV scripts reports that, which is a valid result).
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        echo "[*] Listing SysV init scripts (/etc/init.d):"
+        if [ -d /etc/init.d ]; then ls -l /etc/init.d; else echo "/etc/init.d not present on this system"; fi
+        echo
+        echo "[*] Listing runlevel directories (/etc/rc*.d):"
+        ls -ld /etc/rc*.d 2>/dev/null || echo "No /etc/rc*.d directories found"
+        [ -d /etc ] || exit 1
+    success_criteria: The init scripts are listed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Service enumeration (sc query, tasklist /svc, net start, Get-Service, systemctl, launchctl list, schtasks
+        /query, reads of the Services registry key) in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list services constantly; enumeration early in an intrusion,
+        alongside other discovery, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1007/T1007.yaml

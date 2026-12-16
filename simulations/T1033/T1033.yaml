@@ -1,0 +1,380 @@
+attack_technique: T1033
+display_name: System Owner/User Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries find out who they are running as, who else is logged on, and where privileged users have sessions, to decide what to steal and where to move next.
+defenses:
+  - Alerting on whoami and session enumeration from Office, script hosts, web servers and service accounts.
+tests:
+  - id: 833f9632-87bb-45f6-9f74-abfcf926d319
+    name: Current and logged-on users listed with whoami, quser, qwinsta and wmic
+    description: Runs the user discovery commands attackers chain together, then parses qwinsta output for active
+      sessions.
+    source:
+      type: art
+      art_guid: 4c4959bf-addf-4b4a-be86-8d09cc1857aa
+      art_name: System Owner/User Discovery
+      changes: The helper files ART writes to the current folder go to the test's own folder; the % variables are
+        doubled for a batch file; quser and qwinsta report 'No User exists' on hosts without sessions, which is a
+        valid result; success checks whoami answered; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      computer_name:
+        description: Computer to query.
+        type: string
+        default: localhost
+    execute:
+      shell: cmd
+      command: |
+        set "D=%TEMP%\simtest-T1033"
+        mkdir "%D%" 2>nul
+        cmd.exe /C whoami || exit /b 1
+        wmic useraccount get /ALL > nul 2>&1
+        quser /SERVER:"#{computer_name}"
+        quser
+        qwinsta.exe /server:#{computer_name}
+        qwinsta.exe
+        for /F "tokens=1,2" %%i in ('qwinsta /server:#{computer_name} ^| findstr "Active Disc"') do @echo %%i | find /v "#" | find /v "console" || echo %%j > "%D%\computers.txt"
+        if exist "%D%\computers.txt" @FOR /F %%n in (%D%\computers.txt) DO @FOR /F "tokens=1,2" %%i in ('qwinsta /server:%%n ^| findstr "Active Disc"') do @echo %%i | find /v "#" | find /v "console" || echo %%j > "%D%\usernames.txt"
+        exit /b 0
+    success_criteria: whoami, quser and qwinsta report the users and sessions.
+    cleanup:
+      shell: cmd
+      command: |
+        rmdir /s /q "%TEMP%\simtest-T1033" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1033" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: whoami (especially /all and /priv), quser, qwinsta, query user, wmic useraccount, users, w and who in
+        process telemetry, often in a burst right after initial access; PowerView Invoke-UserHunter querying many
+        hosts for sessions.
+      false_positives: whoami is run by administrators and scripts; whoami /all from Office, script hosts or web servers
+        is a strong signal.
+    references:
+      - https://attack.mitre.org/techniques/T1033/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1033/T1033.yaml
+
+  - id: 6b742e4f-ab9c-4da8-9b50-3c4afcfb38b9
+    name: Logged-on users listed with users, w and who
+    description: Lists logged-on users with users, w and who.
+    source:
+      type: art
+      art_guid: 2a9b677d-a230-44f4-ad86-782df1ef108c
+      art_name: System Owner/User Discovery
+      changes: Success checks who answered (a host with nobody logged on prints nothing, which is a valid result).
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        users
+        w
+        who
+        command -v who >/dev/null || exit 1
+    success_criteria: users, w and who report the sessions.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: whoami (especially /all and /priv), quser, qwinsta, query user, wmic useraccount, users, w and who in
+        process telemetry, often in a burst right after initial access; PowerView Invoke-UserHunter querying many
+        hosts for sessions.
+      false_positives: whoami is run by administrators and scripts; whoami /all from Office, script hosts or web servers
+        is a strong signal.
+    references:
+      - https://attack.mitre.org/techniques/T1033/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1033/T1033.yaml
+
+  - id: 7a638f97-42bb-4e23-b9c1-8073f2c5582c
+    name: Computers where users are logged on found with PowerView Invoke-UserHunter -Stealth
+    description: Loads PowerView and runs Invoke-UserHunter -Stealth, which asks file servers and domain controllers
+      for sessions to find where users, typically admins, are logged on.
+    source:
+      type: art
+      art_guid: 29857f27-a36f-4f7e-8084-4557cd6207ca
+      art_name: Find computers where user has session - Stealth mode (PowerView)
+      changes: PowerView comes from the hash-pinned manifest at the commit ART uses, where Invoke-UserHunter is an
+        alias of Find-DomainUserLocation; skipped unless domain-joined; success checks the function loaded and ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: powerview-f94a5d2
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview-f94a5d2}")
+        if (-not (Get-Command Invoke-UserHunter -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Invoke-UserHunter -Stealth -Verbose -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+        exit 0
+    success_criteria: Invoke-UserHunter runs and lists user locations.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: whoami (especially /all and /priv), quser, qwinsta, query user, wmic useraccount, users, w and who in
+        process telemetry, often in a burst right after initial access; PowerView Invoke-UserHunter querying many
+        hosts for sessions. NetSessionEnum calls to file servers and DCs from a workstation.
+      false_positives: whoami is run by administrators and scripts; whoami /all from Office, script hosts or web servers
+        is a strong signal.
+    references:
+      - https://attack.mitre.org/techniques/T1033/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1033/T1033.yaml
+
+  - id: 76bd21c2-9990-4a04-a6f0-a9d53b246c9b
+    name: Current user read from environment variables
+    description: Writes the current user name, read from .NET and the USERNAME variable, to a file.
+    source:
+      type: art
+      art_guid: dcb6cdee-1fb0-4087-8bf8-88cfd136ba51
+      art_name: User Discovery With Env Vars PowerShell Script
+      changes: The file goes to TEMP rather than the current folder; success checks it holds the user name; cleanup
+        is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-CurrentactiveUser.txt"
+        [System.Environment]::UserName | Out-File -FilePath $f
+        $env:UserName | Out-File -FilePath $f -Append
+        if (-not (Select-String -Path $f -Pattern $env:UserName -SimpleMatch -Quiet)) { exit 1 }
+        exit 0
+    success_criteria: The file holds the user name.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-CurrentactiveUser.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-CurrentactiveUser.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: whoami (especially /all and /priv), quser, qwinsta, query user, wmic useraccount, users, w and who in
+        process telemetry, often in a burst right after initial access; PowerView Invoke-UserHunter querying many
+        hosts for sessions.
+      false_positives: whoami is run by administrators and scripts; whoami /all from Office, script hosts or web servers
+        is a strong signal.
+    references:
+      - https://attack.mitre.org/techniques/T1033/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1033/T1033.yaml
+
+  - id: 4f91906c-9428-4cb5-b1c4-027bfd7d1b09
+    name: Current Windows identity read with WindowsIdentity.GetCurrent
+    description: Writes the full current Windows identity (user, groups, token details) to a file.
+    source:
+      type: art
+      art_guid: 1392bd0f-5d5a-429e-81d9-eb9d4d4d5b3b
+      art_name: GetCurrent User with PowerShell Script
+      changes: The file goes to TEMP rather than the current folder; success checks it was written; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-CurrentUserObject.txt"
+        [System.Security.Principal.WindowsIdentity]::GetCurrent() | Out-File -FilePath $f
+        if (-not (Test-Path $f)) { exit 1 }
+        exit 0
+    success_criteria: The identity is written to the file.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-CurrentUserObject.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-CurrentUserObject.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: whoami (especially /all and /priv), quser, qwinsta, query user, wmic useraccount, users, w and who in
+        process telemetry, often in a burst right after initial access; PowerView Invoke-UserHunter querying many
+        hosts for sessions.
+      false_positives: whoami is run by administrators and scripts; whoami /all from Office, script hosts or web servers
+        is a strong signal.
+    references:
+      - https://attack.mitre.org/techniques/T1033/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1033/T1033.yaml
+
+  - id: 5354ea62-b87e-4102-ac7a-47b2ef017278
+    name: whoami /all written to a random rad*.tmp file (SocGholish)
+    description: Runs whoami /all into a randomly named radXXXXX.tmp file in TEMP, as the SocGholish JavaScript loader
+      does.
+    source:
+      type: art
+      art_guid: 3d257a03-eb80-41c5-b744-bb37ac7f65c7
+      art_name: System Discovery - SocGholish whoami
+      changes: The random file's name is recorded so cleanup deletes only that file (ART deletes every rad*.tmp in
+        the folder); success checks the file holds the whoami output; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $TokenSet = @{
+          U = [Char[]]'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+          N = [Char[]]'0123456789'
+        }
+        $Upper = Get-Random -Count 5 -InputObject $TokenSet.U
+        $Number = Get-Random -Count 5 -InputObject $TokenSet.N
+        $StringSet = $Upper + $Number
+        $rad = (Get-Random -Count 5 -InputObject $StringSet) -join ''
+        $file = "rad" + $rad + ".tmp"
+
+        whoami.exe /all >> $env:TEMP\$file
+        Set-Content "$env:TEMP\simtest-T1033-socgholish.txt" "$env:TEMP\$file"
+        if (-not (Select-String -Path "$env:TEMP\$file" -Pattern "USER INFORMATION" -Quiet)) { exit 1 }
+        exit 0
+    success_criteria: The rad*.tmp file holds whoami /all output.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1033-socgholish.txt") { Remove-Item (Get-Content "$env:TEMP\simtest-T1033-socgholish.txt") -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1033-socgholish.txt")) { exit 0 }
+        if (Test-Path (Get-Content "$env:TEMP\simtest-T1033-socgholish.txt")) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1033-socgholish.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: whoami (especially /all and /priv), quser, qwinsta, query user, wmic useraccount, users, w and who in
+        process telemetry, often in a burst right after initial access; PowerView Invoke-UserHunter querying many
+        hosts for sessions. whoami /all redirected to rad*.tmp by wscript-launched PowerShell.
+      false_positives: whoami is run by administrators and scripts; whoami /all from Office, script hosts or web servers
+        is a strong signal.
+    references:
+      - https://attack.mitre.org/techniques/T1033/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1033/T1033.yaml
+
+  - id: 58c29de5-da3d-4df1-a44f-ca3200cff766
+    name: User, domain, accounts and sessions written to a file from a command prompt
+    description: Writes the user name, domain, local accounts and sessions to a file with echo, net users and query
+      user.
+    source:
+      type: art
+      art_guid: ba38e193-37a6-4c41-b214-61b33277fe36
+      art_name: System Owner/User Discovery Using Command Prompt
+      changes: The file has a fixed simtest name so cleanup removes only it (ART deletes every user_info_*.tmp); success
+        checks it holds the user name; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        echo Username: %USERNAME% > "%TEMP%\simtest-T1033-userinfo.txt"
+        echo User Domain: %USERDOMAIN% >> "%TEMP%\simtest-T1033-userinfo.txt"
+        net users >> "%TEMP%\simtest-T1033-userinfo.txt"
+        query user >> "%TEMP%\simtest-T1033-userinfo.txt" 2>&1
+        findstr /c:"%USERNAME%" "%TEMP%\simtest-T1033-userinfo.txt" >nul || exit /b 1
+    success_criteria: The file holds the user information.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-T1033-userinfo.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1033-userinfo.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: whoami (especially /all and /priv), quser, qwinsta, query user, wmic useraccount, users, w and who in
+        process telemetry, often in a burst right after initial access; PowerView Invoke-UserHunter querying many
+        hosts for sessions.
+      false_positives: whoami is run by administrators and scripts; whoami /all from Office, script hosts or web servers
+        is a strong signal.
+    references:
+      - https://attack.mitre.org/techniques/T1033/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1033/T1033.yaml
+
+  - id: 62aa19bf-e262-4a19-9fa5-2a8a499df75d
+    name: Identity, groups and privileges listed with whoami /all
+    description: Lists the current user, groups and privileges with whoami /all.
+    source:
+      type: art
+      art_guid: aab580c7-cc30-4a7c-b5a9-46a29066b022
+      art_name: User Discovery - whoami
+      changes: Success checks whoami answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      whoami_args:
+        description: whoami switches.
+        type: string
+        default: /all
+    execute:
+      shell: cmd
+      command: |
+        whoami #{whoami_args} || exit /b 1
+    success_criteria: whoami prints the identity.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: whoami (especially /all and /priv), quser, qwinsta, query user, wmic useraccount, users, w and who in
+        process telemetry, often in a burst right after initial access; PowerView Invoke-UserHunter querying many
+        hosts for sessions.
+      false_positives: whoami is run by administrators and scripts; whoami /all from Office, script hosts or web servers
+        is a strong signal.
+    references:
+      - https://attack.mitre.org/techniques/T1033/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1033/T1033.yaml

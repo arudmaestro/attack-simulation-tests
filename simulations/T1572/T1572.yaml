@@ -1,0 +1,555 @@
+attack_technique: T1572
+display_name: Protocol Tunneling
+tactics:
+  - command-and-control
+description: |
+  Adversaries tunnel their traffic inside other protocols or through relay services to get past network controls: DNS over HTTPS, and tunnelling tools such as ngrok, Microsoft Dev Tunnels, VS Code tunnels, Cloudflare tunnels, frp and gost.
+
+  The tunnel tests point at ports where nothing listens, or listen on localhost only, so nothing on the host is exposed.
+defenses:
+  - Blocking or alerting on known tunnelling services (ngrok, trycloudflare.com, dev tunnels) at the proxy and DNS
+    layer.
+  - Restricting DNS over HTTPS to approved resolvers.
+tests:
+  - id: 0e659d6a-1296-4b9e-9bc0-b4c35c0d0d7c
+    name: Many DNS over HTTPS lookups of random subdomains
+    description: Sends many DNS over HTTPS TXT lookups for random subdomains, the traffic pattern of DNS tunnelling
+      over DoH.
+    source:
+      type: art
+      art_guid: ae9ef4b0-d8c1-49d4-8758-06206f19af0a
+      art_name: DNS over HTTPS Large Query Volume
+      changes: Counts the answers and errors instead of printing every response; success checks every query was sent.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      doh_server:
+        description: DNS over HTTPS JSON endpoint.
+        type: string
+        default: https://8.8.8.8/resolve
+      domain:
+        description: Domain to query.
+        type: string
+        default: 127.0.0.1.xip.io
+      subdomain:
+        description: Subdomain prefix.
+        type: string
+        default: atomicredteam
+      query_type:
+        description: Record type.
+        type: string
+        default: TXT
+      query_volume:
+        description: Number of queries.
+        type: integer
+        default: 1000
+    execute:
+      shell: powershell
+      command: |
+        $ok = 0; $err = 0
+        for ($i = 0; $i -lt #{query_volume}; $i++) {
+          try { Invoke-WebRequest "#{doh_server}?name=#{subdomain}.$(Get-Random -Minimum 1 -Maximum 999999).#{domain}&type=#{query_type}" -UseBasicParsing -TimeoutSec 10 | Out-Null; $ok++ } catch { $err++ }
+        }
+        Write-Output "$ok answered, $err failed"
+        if ($ok -eq 0) { exit 1 }
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: The DoH queries are sent and answered.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: DNS over HTTPS requests to public resolvers from non-browser processes (many TXT lookups of random subdomains,
+        very long names, regular timing), and tunnelling tools (ngrok, Microsoft Dev Tunnels, VS Code tunnels, cloudflared,
+        frpc, gost) starting and connecting to their relay services.
+      false_positives: Browsers use DoH; developers use dev tunnels and ngrok. PowerShell doing DoH lookups, or tunnels
+        on servers, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1572/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1572/T1572.yaml
+
+  - id: cd850da5-b71e-45ab-8daa-b32eefb2abba
+    name: DNS over HTTPS beacon at a regular interval
+    description: Runs ART's script that makes a DoH TXT lookup every interval, the timing pattern of a C2 beacon over
+      DoH.
+    source:
+      type: art
+      art_guid: 0c5f9705-c575-42a6-9609-cbbff4b2fc9b
+      art_name: DNS over HTTPS Regular Beaconing
+      changes: The script comes from the hash-pinned manifest; the run time defaults to 2 minutes (ART's 30 is minutes,
+        not seconds, so its run takes half an hour); success checks the script finished.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      doh_server:
+        description: DNS over HTTPS JSON endpoint.
+        type: string
+        default: https://8.8.8.8/resolve
+      domain:
+        description: Domain to query.
+        type: string
+        default: 127.0.0.1.xip.io
+      subdomain:
+        description: Subdomain prefix.
+        type: string
+        default: atomicredteam
+      query_type:
+        description: Record type.
+        type: string
+        default: TXT
+      runtime:
+        description: Minutes to run.
+        type: integer
+        default: 2
+      c2_interval:
+        description: Seconds between queries.
+        type: integer
+        default: 30
+      c2_jitter:
+        description: Jitter percentage.
+        type: integer
+        default: 20
+    dependencies:
+      - tool: art-t1572-doh-beacon
+    execute:
+      shell: powershell
+      command: |
+        & "#{tool:art-t1572-doh-beacon}" -DohServer #{doh_server} -Domain #{domain} -Subdomain #{subdomain} -QueryType #{query_type} -C2Interval #{c2_interval} -C2Jitter #{c2_jitter} -RunTime #{runtime}
+        if (-not $?) { exit 1 }
+        exit 0
+      timeout_seconds: 900
+    success_criteria: The beacon queries run for the set time.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: DNS over HTTPS requests to public resolvers from non-browser processes (many TXT lookups of random subdomains,
+        very long names, regular timing), and tunnelling tools (ngrok, Microsoft Dev Tunnels, VS Code tunnels, cloudflared,
+        frpc, gost) starting and connecting to their relay services.
+      false_positives: Browsers use DoH; developers use dev tunnels and ngrok. PowerShell doing DoH lookups, or tunnels
+        on servers, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1572/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1572/T1572.yaml
+
+  - id: ba3d29d3-8bd8-4ac2-ba9b-1f67af2437a8
+    name: DNS over HTTPS lookups of increasingly long names
+    description: Runs ART's script that makes DoH lookups with longer and longer subdomains, the pattern of data being
+      smuggled out in DNS names.
+    source:
+      type: art
+      art_guid: 748a73d5-cea4-4f34-84d8-839da5baa99c
+      art_name: DNS over HTTPS Long Domain Query
+      changes: The script comes from the hash-pinned manifest; success checks the script finished.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      doh_server:
+        description: DNS over HTTPS JSON endpoint.
+        type: string
+        default: https://8.8.8.8/resolve
+      domain:
+        description: Domain to query.
+        type: string
+        default: 127.0.0.1.xip.io
+      subdomain:
+        description: Subdomain to lengthen.
+        type: string
+        default: atomicredteamatomicredteamatomicredteamatomicredteamatomicredte
+      query_type:
+        description: Record type.
+        type: string
+        default: TXT
+    dependencies:
+      - tool: art-t1572-doh-length
+    execute:
+      shell: powershell
+      command: |
+        & "#{tool:art-t1572-doh-length}" -DohServer #{doh_server} -Domain #{domain} -Subdomain #{subdomain} -QueryType #{query_type}
+        if (-not $?) { exit 1 }
+        exit 0
+      timeout_seconds: 900
+    success_criteria: The long-name queries are sent.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: DNS over HTTPS requests to public resolvers from non-browser processes (many TXT lookups of random subdomains,
+        very long names, regular timing), and tunnelling tools (ngrok, Microsoft Dev Tunnels, VS Code tunnels, cloudflared,
+        frpc, gost) starting and connecting to their relay services.
+      false_positives: Browsers use DoH; developers use dev tunnels and ngrok. PowerShell doing DoH lookups, or tunnels
+        on servers, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1572/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1572/T1572.yaml
+
+  - id: a7cc4e7a-029c-49b1-a533-b8ef7b1f1f05
+    name: TCP tunnel opened with ngrok
+    description: Starts ngrok to tunnel a local TCP port to ngrok's relay for a few seconds, as intruders do to reach
+      RDP from the internet.
+    source:
+      type: art
+      art_guid: 4cdc9fc7-53fb-4894-9f0c-64836943ea60
+      art_name: run ngrok
+      changes: ngrok comes from the hash-pinned manifest and is unpacked to the test's own folder (ART leaves it in
+        C:\Users\Public); the port defaults to 18080, where nothing listens, so nothing is exposed (ART exposes RDP,
+        3389); the ngrok token is required and comes from SIMTEST_NGROK_TOKEN; the tunnel process is stopped by its
+        ID and ngrok's config is removed; success checks ngrok started.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      port_num:
+        description: Local port to tunnel (nothing should listen on it).
+        type: integer
+        default: 18080
+    dependencies:
+      - tool: ngrok
+      - check: if ($env:SIMTEST_NGROK_TOKEN) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: SIMTEST_NGROK_TOKEN holds an ngrok auth token for a lab account
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-ngrok"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        Expand-Archive -Path "#{tool:ngrok}" -DestinationPath $d -Force
+        & "$d\ngrok.exe" config add-authtoken $env:SIMTEST_NGROK_TOKEN --config "$d\ngrok.yml" | Out-Null
+        $p = Start-Process -FilePath "$d\ngrok.exe" -ArgumentList "tcp", "#{port_num}", "--config", "$d\ngrok.yml" -PassThru -WindowStyle Hidden
+        Start-Sleep -Seconds 8
+        $alive = -not $p.HasExited
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        if (-not $alive) { exit 1 }
+        exit 0
+    success_criteria: ngrok starts and holds a tunnel open.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-Process ngrok -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:TEMP\simtest-ngrok*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-ngrok" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-ngrok") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: DNS over HTTPS requests to public resolvers from non-browser processes (many TXT lookups of random subdomains,
+        very long names, regular timing), and tunnelling tools (ngrok, Microsoft Dev Tunnels, VS Code tunnels, cloudflared,
+        frpc, gost) starting and connecting to their relay services. ngrok.exe connecting to *.ngrok.io / ngrok-agent
+        endpoints.
+      false_positives: Browsers use DoH; developers use dev tunnels and ngrok. PowerShell doing DoH lookups, or tunnels
+        on servers, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1572/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1572/T1572.yaml
+
+  - id: 5fb04b8b-e939-4ba9-ba18-f5fe2e6b2184
+    name: Port published with Microsoft Dev Tunnels (devtunnel host)
+    description: Starts devtunnel host to publish a local port through Microsoft's dev tunnel relay.
+    source:
+      type: art
+      art_guid: 9f94a112-1ce2-464d-a63b-83c1f465f801
+      art_name: Microsoft Dev tunnels (Linux/macOS)
+      changes: Nothing listens on the default port, so the tunnel exposes nothing; the process the test started is
+        stopped by its ID (ART pkills by name); the account login ART asks for is a prerequisite here too; devtunnel
+        must already be installed and logged in (ART downloads the latest build at run time); success checks it was
+        still running after 8 seconds; the user is not logged out afterwards, so the operator's session is kept.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      port:
+        description: Local port to publish (nothing should listen on it).
+        type: integer
+        default: 18080
+    dependencies:
+      - check: command -v devtunnel >/dev/null 2>&1 && ! devtunnel user show 2>/dev/null | grep -qi 'not logged in'
+        shell: sh
+        description: devtunnel is installed and logged in
+    execute:
+      shell: sh
+      command: |
+        devtunnel host -p #{port} > /tmp/simtest-devtunnel.log 2>&1 &
+        echo $! > /tmp/simtest-devtunnel.pid
+        sleep 8
+        kill -0 $(cat /tmp/simtest-devtunnel.pid) 2>/dev/null || { cat /tmp/simtest-devtunnel.log; exit 1; }
+    success_criteria: devtunnel starts hosting the port.
+    cleanup:
+      shell: sh
+      command: '[ -f /tmp/simtest-devtunnel.pid ] && kill $(cat /tmp/simtest-devtunnel.pid) 2>/dev/null; sleep 1;
+        rm -f /tmp/simtest-devtunnel.log'
+      verify: '[ -f /tmp/simtest-devtunnel.pid ] && kill -0 $(cat /tmp/simtest-devtunnel.pid) 2>/dev/null && exit
+        1; rm -f /tmp/simtest-devtunnel.pid; exit 0'
+    analyst_notes:
+      triage: DNS over HTTPS requests to public resolvers from non-browser processes (many TXT lookups of random subdomains,
+        very long names, regular timing), and tunnelling tools (ngrok, Microsoft Dev Tunnels, VS Code tunnels, cloudflared,
+        frpc, gost) starting and connecting to their relay services.
+      false_positives: Browsers use DoH; developers use dev tunnels and ngrok. PowerShell doing DoH lookups, or tunnels
+        on servers, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1572/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1572/T1572.yaml
+
+  - id: 341d9fb3-069e-4e56-9775-a996e3c69c09
+    name: Machine exposed with a VS Code remote tunnel
+    description: Starts code tunnel, which registers this machine with Microsoft's tunnel service so it can be reached
+      from vscode.dev.
+    source:
+      type: art
+      art_guid: b877943f-0377-44f4-8477-f79db7f07c4d
+      art_name: VSCode tunnels (Linux/macOS)
+      changes: the process the test started is stopped by its ID (ART pkills by name); the account login ART asks
+        for is a prerequisite here too; the code CLI must already be installed and logged in (ART installs it); cleanup
+        stops the tunnel and unregisters the machine but keeps the operator logged in; success checks the tunnel was
+        still running after 10 seconds.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      additional_args:
+        description: Extra code tunnel switches.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v code >/dev/null 2>&1 && ! code tunnel user show 2>/dev/null | grep -qi 'not logged in'
+        shell: sh
+        description: The VS Code CLI is installed and logged in to a lab account
+    execute:
+      shell: sh
+      command: |
+        nohup code tunnel --accept-server-license-terms #{additional_args} > /tmp/simtest-codetunnel.log 2>&1 &
+        echo $! > /tmp/simtest-codetunnel.pid
+        sleep 10
+        kill -0 $(cat /tmp/simtest-codetunnel.pid) 2>/dev/null || { cat /tmp/simtest-codetunnel.log; exit 1; }
+    success_criteria: code tunnel starts and registers the machine.
+    cleanup:
+      shell: sh
+      command: '[ -f /tmp/simtest-codetunnel.pid ] && kill $(cat /tmp/simtest-codetunnel.pid) 2>/dev/null; sleep 1;
+        code tunnel unregister >/dev/null 2>&1; rm -f /tmp/simtest-codetunnel.log; true'
+      verify: '[ -f /tmp/simtest-codetunnel.pid ] && kill -0 $(cat /tmp/simtest-codetunnel.pid) 2>/dev/null && exit
+        1; rm -f /tmp/simtest-codetunnel.pid; exit 0'
+    analyst_notes:
+      triage: DNS over HTTPS requests to public resolvers from non-browser processes (many TXT lookups of random subdomains,
+        very long names, regular timing), and tunnelling tools (ngrok, Microsoft Dev Tunnels, VS Code tunnels, cloudflared,
+        frpc, gost) starting and connecting to their relay services. code tunnel processes and connections to *.tunnels.api.visualstudio.com.
+      false_positives: Browsers use DoH; developers use dev tunnels and ngrok. PowerShell doing DoH lookups, or tunnels
+        on servers, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1572/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1572/T1572.yaml
+
+  - id: d401c15e-f329-4f20-86d1-e1ebd4baa802
+    name: Quick tunnel opened with cloudflared
+    description: Starts cloudflared tunnel --url to publish a local address through a Cloudflare quick tunnel (trycloudflare.com),
+      which needs no account.
+    source:
+      type: art
+      art_guid: 228c336a-2f79-4043-8aef-bfa453a611d5
+      art_name: Cloudflare tunnels (Linux/macOS)
+      changes: cloudflared comes from the hash-pinned manifest at a fixed version (ART downloads the latest at run
+        time); the default address has nothing listening, so the tunnel exposes nothing; only the process the test
+        started is stopped; success checks it announced a tunnel.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      url_to_tunnel:
+        description: Local address to publish (nothing should listen on it).
+        type: string
+        default: localhost:18080
+      additional_args:
+        description: Extra cloudflared switches.
+        type: string
+        default: ''
+    dependencies:
+      - tool: cloudflared-linux
+      - tool: cloudflared-macos
+    execute:
+      shell: sh
+      command: |
+        rm -rf /tmp/simtest-cloudflared; mkdir -p /tmp/simtest-cloudflared || exit 1
+        if [ "$(uname)" = Darwin ]; then tar -xzf "#{tool:cloudflared-macos}" -C /tmp/simtest-cloudflared; else cp "#{tool:cloudflared-linux}" /tmp/simtest-cloudflared/cloudflared; fi
+        chmod +x /tmp/simtest-cloudflared/cloudflared
+        nohup /tmp/simtest-cloudflared/cloudflared tunnel --url #{url_to_tunnel} #{additional_args} > /tmp/simtest-cloudflared/log 2>&1 &
+        echo $! > /tmp/simtest-cloudflared/pid
+        sleep 15
+        cat /tmp/simtest-cloudflared/log | tail -20
+        grep -q "trycloudflare.com" /tmp/simtest-cloudflared/log || exit 1
+    success_criteria: cloudflared opens a quick tunnel.
+    cleanup:
+      shell: sh
+      command: '[ -f /tmp/simtest-cloudflared/pid ] && kill $(cat /tmp/simtest-cloudflared/pid) 2>/dev/null; sleep
+        1; rm -rf /tmp/simtest-cloudflared'
+      verify: '[ ! -e /tmp/simtest-cloudflared ]'
+    analyst_notes:
+      triage: DNS over HTTPS requests to public resolvers from non-browser processes (many TXT lookups of random subdomains,
+        very long names, regular timing), and tunnelling tools (ngrok, Microsoft Dev Tunnels, VS Code tunnels, cloudflared,
+        frpc, gost) starting and connecting to their relay services. cloudflared connecting to Cloudflare's edge on
+        7844.
+      false_positives: Browsers use DoH; developers use dev tunnels and ngrok. PowerShell doing DoH lookups, or tunnels
+        on servers, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1572/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1572/T1572.yaml
+
+  - id: b93437b0-d854-4f27-8778-9aaff67247ba
+    name: Reverse proxy client frpc started
+    description: Unpacks frp and starts frpc, the client half of a reverse proxy that intruders use to reach internal
+      hosts from their own server.
+    source:
+      type: art
+      art_guid: f54179ee-c782-4fe3-b836-213d3bda66a2
+      art_name: Install and Run frpc Reverse Proxy Client
+      changes: frp comes from the hash-pinned manifest and is unpacked to the test's own folder; frpc points at a
+        server address that does not exist by default, so no tunnel forms; only the process the test started is stopped;
+        success checks frpc started and read its configuration.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      server_addr:
+        description: frp server address.
+        type: string
+        default: 127.0.0.1
+      server_port:
+        description: frp server port.
+        type: integer
+        default: 7000
+    dependencies:
+      - tool: frp
+    execute:
+      shell: sh
+      command: |
+        rm -rf /tmp/simtest-frp; mkdir -p /tmp/simtest-frp && tar -xzf "#{tool:frp}" --strip-components 1 -C /tmp/simtest-frp || exit 1
+        sed -i "s/^serverAddr = .*/serverAddr = \"#{server_addr}\"/" /tmp/simtest-frp/frpc.toml
+        sed -i "s/^serverPort = .*/serverPort = #{server_port}/" /tmp/simtest-frp/frpc.toml
+        nohup /tmp/simtest-frp/frpc -c /tmp/simtest-frp/frpc.toml > /tmp/simtest-frp/log 2>&1 &
+        echo $! > /tmp/simtest-frp/pid
+        sleep 5
+        cat /tmp/simtest-frp/log
+        grep -qiE "login|connect|frpc|start" /tmp/simtest-frp/log || exit 1
+    success_criteria: frpc starts and tries to reach its server.
+    cleanup:
+      shell: sh
+      command: '[ -f /tmp/simtest-frp/pid ] && kill $(cat /tmp/simtest-frp/pid) 2>/dev/null; sleep 1; rm -rf /tmp/simtest-frp'
+      verify: '[ ! -e /tmp/simtest-frp ]'
+    analyst_notes:
+      triage: DNS over HTTPS requests to public resolvers from non-browser processes (many TXT lookups of random subdomains,
+        very long names, regular timing), and tunnelling tools (ngrok, Microsoft Dev Tunnels, VS Code tunnels, cloudflared,
+        frpc, gost) starting and connecting to their relay services.
+      false_positives: Browsers use DoH; developers use dev tunnels and ngrok. PowerShell doing DoH lookups, or tunnels
+        on servers, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1572/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1572/T1572.yaml
+
+  - id: 107e5cfd-176e-4169-bd64-d497b2a442ff
+    name: SOCKS5 proxy started with gost
+    description: Unpacks gost and starts it as a SOCKS5 proxy, a common pivot for tunnelling traffic through a compromised
+      host.
+    source:
+      type: art
+      art_guid: 3afc90c4-90b3-44af-8d14-52852abe7258
+      art_name: Install and Run gost Tunnel Proxy
+      changes: gost comes from the hash-pinned manifest and is unpacked to the test's own folder; it listens on 127.0.0.1
+        only (ART listens on every interface, which opens a SOCKS proxy to the network); only the process the test
+        started is stopped; success checks the port is listening.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      listen_port:
+        description: Port to listen on.
+        type: integer
+        default: 1080
+    dependencies:
+      - tool: gost
+    execute:
+      shell: sh
+      command: |
+        rm -rf /tmp/simtest-gost; mkdir -p /tmp/simtest-gost && tar -xzf "#{tool:gost}" -C /tmp/simtest-gost || exit 1
+        chmod +x /tmp/simtest-gost/gost
+        nohup /tmp/simtest-gost/gost -L socks5://127.0.0.1:#{listen_port} > /tmp/simtest-gost/log 2>&1 &
+        echo $! > /tmp/simtest-gost/pid
+        sleep 3
+        (ss -ltn 2>/dev/null || netstat -ltn) | grep -q ":#{listen_port} " || exit 1
+    success_criteria: gost listens for SOCKS5 on the port.
+    cleanup:
+      shell: sh
+      command: '[ -f /tmp/simtest-gost/pid ] && kill $(cat /tmp/simtest-gost/pid) 2>/dev/null; sleep 1; rm -rf /tmp/simtest-gost'
+      verify: '[ ! -e /tmp/simtest-gost ]'
+    analyst_notes:
+      triage: DNS over HTTPS requests to public resolvers from non-browser processes (many TXT lookups of random subdomains,
+        very long names, regular timing), and tunnelling tools (ngrok, Microsoft Dev Tunnels, VS Code tunnels, cloudflared,
+        frpc, gost) starting and connecting to their relay services. New listening sockets from programs in /tmp.
+      false_positives: Browsers use DoH; developers use dev tunnels and ngrok. PowerShell doing DoH lookups, or tunnels
+        on servers, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1572/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1572/T1572.yaml

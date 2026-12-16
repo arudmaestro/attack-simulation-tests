@@ -16,8 +16,8 @@ tests:
       type: art
       art_guid: dfbd1a21-540d-4574-9731-e852bd6fe840
       art_name: Detect Virtualization Environment (Linux)
-      changes: Success checks the checks ran; whether a virtual machine is reported depends on the host; runs as root
-        rather than through sudo.
+      changes: Success checks the checks ran; whether a virtual machine is reported depends on the host; runs as
+        root rather than through sudo.
     platforms:
       - linux
     privilege: admin
@@ -49,7 +49,6 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1497/001/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
-
   - id: c674fb73-d53c-4814-9f42-e4e426faa4f5
     name: Virtual machine suspected because thermal zone data is missing
     description: Queries MSAcpi_ThermalZoneTemperature, which most virtual machines do not provide, and treats an
@@ -90,7 +89,6 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1497/001/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
-
   - id: e9455763-e7d0-4968-a655-da760afde0ce
     name: Virtual machine detected with ioreg (macOS)
     description: Searches the I/O Registry for VM vendor names with ioreg -l.
@@ -128,10 +126,10 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1497/001/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
-
   - id: 2b43354a-ec85-42ea-9e14-7aa6f49cc219
     name: Virtual machine detected from the WMI manufacturer and model
-    description: Reads Win32_ComputerSystem's manufacturer and model and compares them with Hyper-V, VMware and VirtualBox.
+    description: Reads Win32_ComputerSystem's manufacturer and model and compares them with Hyper-V, VMware and
+      VirtualBox.
     source:
       type: art
       art_guid: 4a41089a-48e0-47aa-82cb-5b81a463bc78
@@ -168,7 +166,6 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1497/001/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
-
   - id: c9357882-cb1d-48fc-9683-e7f322cd7e8f
     name: Virtual machine detected from sysctl hw.model (macOS)
     description: Reads hw.model with sysctl; anything other than a Mac model means a VM.
@@ -207,7 +204,6 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1497/001/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
-
   - id: 9376ec83-4595-412a-87cd-dc2f6e1db50e
     name: System Integrity Protection status read with csrutil (macOS)
     description: Reads System Integrity Protection's status with csrutil status; analysts' VMs often have it off.
@@ -246,7 +242,6 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1497/001/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
-
   - id: c8e06b1e-db8b-4747-ab1d-be3c706043bc
     name: Virtual machine detected with system_profiler (macOS)
     description: Reads the model identifier with system_profiler SPHardwareDataType; anything other than a Mac model
@@ -286,7 +281,6 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1497/001/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
-
   - id: 8e312c4b-1c12-42c8-ae11-78981f67f103
     name: Devices enumerated with SetupDiGetClassDevs (Turla Mosquito)
     description: Calls SetupDiGetClassDevs through P/Invoke to enumerate device classes, the check Turla's Mosquito
@@ -295,7 +289,9 @@ tests:
       type: art
       art_guid: eed8b13f-ad93-4b1e-8fa8-57cd400a0399
       art_name: Turla Mosquito Sandbox Evasion via SetupDiGetClassDevs Check
-      changes: ART's code is used; success checks the call returned a valid handle.
+      changes: ART's call is kept, but it passes every flag bit (0xFFFFFFFF), which Windows rejects with an invalid
+        handle, so it never enumerates anything; a second call with DIGCF_PRESENT and DIGCF_ALLCLASSES does what
+        the Turla check needs, and success checks that call returned a device list.
     platforms:
       - windows
     privilege: user
@@ -319,10 +315,12 @@ tests:
         "@
 
         $h = [MosquitoSandboxCheck]::SetupDiGetClassDevs([IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero, 4294967295)
-        Write-Output "handle: $h"
-        if ($h -eq [IntPtr]::Zero -or $h -eq [IntPtr]::new(-1)) { exit 1 }
+        Write-Output "handle with all flags (as ART): $h"
+        $v = [MosquitoSandboxCheck]::SetupDiGetClassDevs([IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero, 6)
+        Write-Output "handle for present devices of all classes: $v"
+        if ($v -eq [IntPtr]::Zero -or $v -eq [IntPtr]::new(-1)) { exit 1 }
         exit 0
-    success_criteria: SetupDiGetClassDevs returns a device list handle.
+    success_criteria: SetupDiGetClassDevs returns a list of present devices.
     cleanup:
       shell: powershell
       command: Write-Output "Nothing to clean up"
