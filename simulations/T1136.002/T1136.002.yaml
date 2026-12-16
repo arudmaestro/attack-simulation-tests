@@ -1,0 +1,413 @@
+attack_technique: T1136.002
+display_name: 'Create Account: Domain Account'
+tactics:
+  - persistence
+description: |
+  Adversaries with enough rights create domain accounts to keep access, often adding them straight to privileged groups, and sometimes naming them after built-in principals so they blend in. These tests change a real directory, so they run only in a lab domain with your explicit confirmation, and delete the accounts afterwards.
+defenses:
+  - Alerting on new accounts and on additions to privileged groups (4720, 4728, 4732, 4756).
+  - Tiered administration so few accounts can create users.
+tests:
+  - id: 674d01f1-eb0a-458b-b681-0a549a7b4cf6
+    name: Domain account created and added to Domain Admins with net user /domain
+    description: Creates a domain account with net user /add /domain and adds it to Domain Admins with net group,
+      the fastest way to keep administrator access to a domain.
+    source:
+      type: art
+      art_guid: fcec2963-9951-4173-9bfa-98d8b7834e62
+      art_name: Create a new Windows domain admin user
+      changes: 'Lab domains only: you must set confirm_domain_change=yes; the password is random instead of ART''s
+        fixed default; the account must not exist beforehand; success checks the account is in the group; cleanup
+        deletes the account and is verified.'
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      username:
+        description: Account to create.
+        type: string
+        default: SimTest_T1136
+      group:
+        description: Group to add it to.
+        type: string
+        default: Domain Admins
+      confirm_domain_change:
+        description: Set to yes to confirm accounts may be created in this lab domain.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: if ("#{confirm_domain_change}" -eq "yes") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: confirm_domain_change is yes
+      - check: |
+          net user "#{username}" /domain >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: 'No domain account named #{username} exists'
+    execute:
+      shell: powershell
+      command: |
+        $pw = "Sim1!" + [guid]::NewGuid().ToString("N").Substring(0, 16)
+        net user "#{username}" $pw /add /domain
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        net group "#{group}" "#{username}" /add /domain
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $in = net group "#{group}" /domain | Select-String -SimpleMatch "#{username}" -Quiet
+        if (-not $in) { exit 1 }
+        exit 0
+    success_criteria: The account exists and is a Domain Admin.
+    cleanup:
+      shell: cmd
+      command: |
+        net user "#{username}" /del /domain >nul 2>&1
+        exit /b 0
+      verify: |
+        net user "#{username}" /domain >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Domain account creation (4720 on domain controllers) and additions to privileged groups (4728 Domain
+        Admins), with net user /domain, System.DirectoryServices.AccountManagement or LDAP adds from Linux hosts;
+        names that imitate built-in principals (ANONYMOUS  LOGON with two spaces).
+      false_positives: Identity teams and provisioning systems create accounts every day; accounts created from workstations
+        or Linux hosts, and new Domain Admins, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1136/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.002/T1136.002.yaml
+
+  - id: cf23f468-5c16-4507-bf54-585ac1c5ed0c
+    name: Domain account named like ANONYMOUS LOGON (two spaces)
+    description: Creates a domain account called 'ANONYMOUS  LOGON' (with two spaces), which looks like the built-in
+      anonymous principal in logs and tools.
+    source:
+      type: art
+      art_guid: dc7726d2-8ccb-4cc6-af22-0d5afb53a548
+      art_name: Create a new account similar to ANONYMOUS LOGON
+      changes: 'Lab domains only: you must set confirm_domain_change=yes; the password is random; the account must
+        not exist beforehand; success checks it was created; cleanup deletes it and is verified.'
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      username:
+        description: Account to create.
+        type: string
+        default: ANONYMOUS  LOGON
+      confirm_domain_change:
+        description: Set to yes to confirm accounts may be created in this lab domain.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: if ("#{confirm_domain_change}" -eq "yes") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: confirm_domain_change is yes
+      - check: |
+          net user "#{username}" /domain >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: 'No domain account named #{username} exists'
+    execute:
+      shell: powershell
+      command: |
+        $pw = "Sim1!" + [guid]::NewGuid().ToString("N").Substring(0, 16)
+        net user "#{username}" $pw /add /domain
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        net user "#{username}" /domain | Out-Null
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        exit 0
+    success_criteria: The look-alike account exists.
+    cleanup:
+      shell: cmd
+      command: |
+        net user "#{username}" /del /domain >nul 2>&1
+        exit /b 0
+      verify: |
+        net user "#{username}" /domain >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Domain account creation (4720 on domain controllers) and additions to privileged groups (4728 Domain
+        Admins), with net user /domain, System.DirectoryServices.AccountManagement or LDAP adds from Linux hosts;
+        names that imitate built-in principals (ANONYMOUS  LOGON with two spaces).
+      false_positives: Identity teams and provisioning systems create accounts every day; accounts created from workstations
+        or Linux hosts, and new Domain Admins, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1136/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.002/T1136.002.yaml
+
+  - id: 8d66437d-ff47-42c4-91cf-5f6c108b4a51
+    name: Domain account created with System.DirectoryServices.AccountManagement
+    description: Creates and enables a domain account through .NET's AccountManagement classes from PowerShell, without
+      net.exe.
+    source:
+      type: art
+      art_guid: 5a3497a4-1568-4663-b12a-d4a5ed70c7d7
+      art_name: Create a new Domain Account using PowerShell
+      changes: 'Lab domains only: you must set confirm_domain_change=yes; the password is random; ART''s cleanup runs
+        net user /del without /domain, so it never deleted the domain account; here cleanup deletes it through AccountManagement
+        and is verified; success checks the account was saved.'
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      username:
+        description: Account to create.
+        type: string
+        default: SimTest_T1136_PS
+      confirm_domain_change:
+        description: Set to yes to confirm accounts may be created in this lab domain.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: if ("#{confirm_domain_change}" -eq "yes") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: confirm_domain_change is yes
+      - check: |
+          net user "#{username}" /domain >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: 'No domain account named #{username} exists'
+    execute:
+      shell: powershell
+      command: |
+        Add-Type -AssemblyName System.DirectoryServices.AccountManagement
+        $Context = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Domain)
+        $User = New-Object System.DirectoryServices.AccountManagement.UserPrincipal($Context)
+        $User.SamAccountName = "#{username}"
+        $User.SetPassword("Sim1!" + [guid]::NewGuid().ToString("N").Substring(0, 16))
+        $User.Enabled = $true
+        $User.PasswordNotRequired = $false
+        $User.DisplayName = "#{username}"
+        $User.Save()
+        if (-not [System.DirectoryServices.AccountManagement.UserPrincipal]::FindByIdentity($Context, "#{username}")) { exit 1 }
+        exit 0
+    success_criteria: The account is created and enabled.
+    cleanup:
+      shell: powershell
+      command: |
+        Add-Type -AssemblyName System.DirectoryServices.AccountManagement
+        $c = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Domain)
+        $u = [System.DirectoryServices.AccountManagement.UserPrincipal]::FindByIdentity($c, "#{username}")
+        if ($u) { $u.Delete() }
+      verify: |-
+        net user "#{username}" /domain *> $null
+        if ($LASTEXITCODE -eq 0) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Domain account creation (4720 on domain controllers) and additions to privileged groups (4728 Domain
+        Admins), with net user /domain, System.DirectoryServices.AccountManagement or LDAP adds from Linux hosts;
+        names that imitate built-in principals (ANONYMOUS  LOGON with two spaces). Account creation by powershell.exe
+        without net.exe.
+      false_positives: Identity teams and provisioning systems create accounts every day; accounts created from workstations
+        or Linux hosts, and new Domain Admins, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1136/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.002/T1136.002.yaml
+
+  - id: 458b6507-d66e-4f1a-a758-3d5c99d6a11a
+    name: Domain account created over LDAP from Linux and added to Domain Admins
+    description: Creates an Active Directory account from a Linux host with ldapadd and adds it to Domain Admins with
+      ldapmodify.
+    source:
+      type: art
+      art_guid: 562aa072-524e-459a-ba2b-91f1afccf5ab
+      art_name: Active Directory Create Admin Account
+      changes: ART's LDIF is written with echo, which does not turn \n into new lines, so ldapadd never got a valid
+        entry; this test writes it with printf. The password comes from SIMTEST_LDAP_PASSWORD through a private file
+        (ldapadd -y) instead of the command line; the account is created disabled (userAccountControl 514), because
+        AD only accepts passwords over LDAPS; it must not exist beforehand and you must set confirm_domain_change=yes;
+        AD also refuses memberOf in an add, so the account is added through the group's member attribute; ART's cleanup
+        deletes a different DN (dc=scwxscratch,dc=dev); success checks the account is in Domain Admins; cleanup deletes
+        it and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      domain_controller:
+        description: Domain controller to talk to (LDAP).
+        type: string
+        default: dc01.example.test
+      base_dn:
+        description: Domain's base DN.
+        type: string
+        default: DC=example,DC=test
+      cn:
+        description: Common name of the user to create.
+        type: string
+        default: SimTest T1136
+      sam:
+        description: sAMAccountName of the user.
+        type: string
+        default: simtest-t1136
+      confirm_domain_change:
+        description: Set to yes to confirm accounts may be created in this lab domain.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: command -v ldapadd >/dev/null 2>&1 && command -v ldapmodify >/dev/null 2>&1 && command -v ldapsearch
+          >/dev/null 2>&1
+        shell: sh
+        description: The OpenLDAP clients (ldapadd, ldapmodify, ldapsearch) are installed
+      - check: '[ -n "$SIMTEST_LDAP_BIND_DN" ] && [ -n "$SIMTEST_LDAP_PASSWORD" ]'
+        shell: sh
+        description: SIMTEST_LDAP_BIND_DN and SIMTEST_LDAP_PASSWORD hold a lab account allowed to create users
+      - check: '[ "#{confirm_domain_change}" = yes ]'
+        shell: sh
+        description: confirm_domain_change is yes
+    execute:
+      shell: sh
+      command: |
+        pw=$(mktemp) && chmod 600 "$pw" && printf %s "$SIMTEST_LDAP_PASSWORD" > "$pw" || exit 1
+        d=$(mktemp -d) || exit 1
+        printf '%s\n' 'dn: CN=#{cn},CN=Users,#{base_dn}' 'changetype: add' 'objectClass: top' 'objectClass: person' 'objectClass: organizationalPerson' 'objectClass: user' 'cn: #{cn}' 'sn: SimTest' 'sAMAccountName: #{sam}' 'userAccountControl: 514' > "$d/user.ldif"
+        ldapadd -H "ldap://#{domain_controller}" -x -D "$SIMTEST_LDAP_BIND_DN" -y "$pw" -f "$d/user.ldif" || { rm -rf "$d" "$pw"; exit 1; }
+        printf '%s\n' 'dn: CN=Domain Admins,CN=Users,#{base_dn}' 'changetype: modify' 'add: member' 'member: CN=#{cn},CN=Users,#{base_dn}' > "$d/group.ldif"
+        ldapmodify -H "ldap://#{domain_controller}" -x -D "$SIMTEST_LDAP_BIND_DN" -y "$pw" -f "$d/group.ldif"; r=$?
+        m=$(ldapsearch -H "ldap://#{domain_controller}" -x -D "$SIMTEST_LDAP_BIND_DN" -y "$pw" -b "CN=#{cn},CN=Users,#{base_dn}" -s base -LLL memberOf 2>/dev/null)
+        rm -rf "$d" "$pw"
+        [ $r -eq 0 ] && echo "$m" | grep -qi "CN=Domain Admins" || exit 1
+    success_criteria: The account exists and is a Domain Admin.
+    cleanup:
+      shell: sh
+      command: |
+        pw=$(mktemp) && chmod 600 "$pw" && printf %s "$SIMTEST_LDAP_PASSWORD" > "$pw" || exit 1
+        ldapdelete -H "ldap://#{domain_controller}" -x -D "$SIMTEST_LDAP_BIND_DN" -y "$pw" "CN=#{cn},CN=Users,#{base_dn}" >/dev/null 2>&1
+        rm -f "$pw"
+        true
+      verify: |-
+        pw=$(mktemp) && chmod 600 "$pw" && printf %s "$SIMTEST_LDAP_PASSWORD" > "$pw" || exit 1
+        n=$(ldapsearch -H "ldap://#{domain_controller}" -x -D "$SIMTEST_LDAP_BIND_DN" -y "$pw" -b "#{base_dn}" -LLL "(sAMAccountName=#{sam})" dn 2>/dev/null | grep -c "^dn:")
+        rm -f "$pw"
+        [ "$n" = 0 ]
+    analyst_notes:
+      triage: Domain account creation (4720 on domain controllers) and additions to privileged groups (4728 Domain
+        Admins), with net user /domain, System.DirectoryServices.AccountManagement or LDAP adds from Linux hosts;
+        names that imitate built-in principals (ANONYMOUS  LOGON with two spaces). LDAP adds from Linux hosts (5136/4720
+        with the client address of a non-Windows host).
+      false_positives: Identity teams and provisioning systems create accounts every day; accounts created from workstations
+        or Linux hosts, and new Domain Admins, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1136/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.002/T1136.002.yaml
+
+  - id: dc2e397e-9bf9-4b21-810a-384d1a9e6909
+    name: Domain account created over LDAP from Linux
+    description: Creates an Active Directory account from a Linux host with ldapadd, using an account that may create
+      users but is not a Domain Admin.
+    source:
+      type: art
+      art_guid: 8c992cb3-a46e-4fd5-b005-b1bab185af31
+      art_name: Active Directory Create User Account (Non-elevated)
+      changes: ART's LDIF is written with echo, which does not turn \n into new lines, so ldapadd never got a valid
+        entry; this test writes it with printf. The password comes from SIMTEST_LDAP_PASSWORD through a private file
+        (ldapadd -y) instead of the command line; the account is created disabled (userAccountControl 514), because
+        AD only accepts passwords over LDAPS; it must not exist beforehand and you must set confirm_domain_change=yes;
+        ART's cleanup deletes a different DN (dc=scwxscratch,dc=dev); success checks the account exists; cleanup deletes
+        it and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      domain_controller:
+        description: Domain controller to talk to (LDAP).
+        type: string
+        default: dc01.example.test
+      base_dn:
+        description: Domain's base DN.
+        type: string
+        default: DC=example,DC=test
+      cn:
+        description: Common name of the user to create.
+        type: string
+        default: SimTest T1136
+      sam:
+        description: sAMAccountName of the user.
+        type: string
+        default: simtest-t1136
+      confirm_domain_change:
+        description: Set to yes to confirm accounts may be created in this lab domain.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: command -v ldapadd >/dev/null 2>&1 && command -v ldapmodify >/dev/null 2>&1 && command -v ldapsearch
+          >/dev/null 2>&1
+        shell: sh
+        description: The OpenLDAP clients (ldapadd, ldapmodify, ldapsearch) are installed
+      - check: '[ -n "$SIMTEST_LDAP_BIND_DN" ] && [ -n "$SIMTEST_LDAP_PASSWORD" ]'
+        shell: sh
+        description: SIMTEST_LDAP_BIND_DN and SIMTEST_LDAP_PASSWORD hold a lab account allowed to create users
+      - check: '[ "#{confirm_domain_change}" = yes ]'
+        shell: sh
+        description: confirm_domain_change is yes
+    execute:
+      shell: sh
+      command: |
+        pw=$(mktemp) && chmod 600 "$pw" && printf %s "$SIMTEST_LDAP_PASSWORD" > "$pw" || exit 1
+        d=$(mktemp -d) || exit 1
+        printf '%s\n' 'dn: CN=#{cn},CN=Users,#{base_dn}' 'changetype: add' 'objectClass: top' 'objectClass: person' 'objectClass: organizationalPerson' 'objectClass: user' 'cn: #{cn}' 'sn: SimTest' 'sAMAccountName: #{sam}' 'userAccountControl: 514' > "$d/user.ldif"
+        ldapadd -H "ldap://#{domain_controller}" -x -D "$SIMTEST_LDAP_BIND_DN" -y "$pw" -f "$d/user.ldif"; r=$?
+        rm -rf "$d" "$pw"
+        [ $r -eq 0 ] || exit 1
+    success_criteria: The account exists.
+    cleanup:
+      shell: sh
+      command: |
+        pw=$(mktemp) && chmod 600 "$pw" && printf %s "$SIMTEST_LDAP_PASSWORD" > "$pw" || exit 1
+        ldapdelete -H "ldap://#{domain_controller}" -x -D "$SIMTEST_LDAP_BIND_DN" -y "$pw" "CN=#{cn},CN=Users,#{base_dn}" >/dev/null 2>&1
+        rm -f "$pw"
+        true
+      verify: |-
+        pw=$(mktemp) && chmod 600 "$pw" && printf %s "$SIMTEST_LDAP_PASSWORD" > "$pw" || exit 1
+        n=$(ldapsearch -H "ldap://#{domain_controller}" -x -D "$SIMTEST_LDAP_BIND_DN" -y "$pw" -b "#{base_dn}" -LLL "(sAMAccountName=#{sam})" dn 2>/dev/null | grep -c "^dn:")
+        rm -f "$pw"
+        [ "$n" = 0 ]
+    analyst_notes:
+      triage: Domain account creation (4720 on domain controllers) and additions to privileged groups (4728 Domain
+        Admins), with net user /domain, System.DirectoryServices.AccountManagement or LDAP adds from Linux hosts;
+        names that imitate built-in principals (ANONYMOUS  LOGON with two spaces).
+      false_positives: Identity teams and provisioning systems create accounts every day; accounts created from workstations
+        or Linux hosts, and new Domain Admins, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1136/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.002/T1136.002.yaml

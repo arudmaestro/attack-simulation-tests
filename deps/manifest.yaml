@@ -2540,3 +2540,255 @@ tools:
     archive: none
     entrypoint: T1115-macrocode.txt
     av_sensitive: true
+
+  jamplus:
+    description: JamPlus build tool, release 200507 (the latest; Atomic Red Team downloads whatever is latest).
+    version: "200507"
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/jamplus/jamplus
+    sources:
+      - mirror://jamplus/200507/jamplus-200507-bin.win64.zip
+      - https://github.com/jamplus/jamplus/releases/download/200507/jamplus-200507-bin.win64.zip
+    sha256: 3137716061510f9c6c634bd42c4ee048841dd50b395fe0ec82503bf712a0a680
+    archive: zip
+    entrypoint: jamplus/bin/win64/jam.exe
+    av_sensitive: false
+
+  empire-get-system:
+    description: Empire's Get-System.ps1 (named pipe impersonation and token duplication) at the commit Atomic Red Team uses.
+    version: "f6efd5a"
+    platforms: [windows]
+    license: BSD-3-Clause (Empire)
+    homepage: https://github.com/BC-SECURITY/Empire
+    sources:
+      - mirror://empire-get-system/f6efd5a/Get-System.ps1
+      - https://raw.githubusercontent.com/BC-SECURITY/Empire/f6efd5a963d424a1f983d884b637da868e5df466/data/module_source/privesc/Get-System.ps1
+    sha256: 678adada054703a176940399c9cfb3eaa050c2ffdbab8365cd60b6b714a99f22
+    archive: none
+    entrypoint: Get-System.ps1
+    av_sensitive: true
+
+  nsudo:
+    description: NSudo 8.2 launcher (NSudoLG.exe, x64), starts programs as TrustedInstaller or SYSTEM.
+    version: "8.2"
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/M2Team/NSudo
+    sources:
+      - mirror://nsudo/8.2/NSudo_8.2_All_Components.zip
+      - https://github.com/M2Team/NSudo/releases/download/8.2/NSudo_8.2_All_Components.zip
+    sha256: 346e38030cc9eeef48223804ba27631db96691d68bfc5d1728140d468f555204
+    archive: zip
+    entrypoint: NSudo Launcher/x64/NSudoLG.exe
+    av_sensitive: true
+
+  art-badpotato:
+    description: BadPotato.exe as shipped in Atomic Red Team (Print Spooler named pipe impersonation to SYSTEM).
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team); BadPotato upstream licence applies to the tool.
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-badpotato/art-a0e3f9b/BadPotato.exe
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1134.001/bin/BadPotato.exe
+    sha256: d1247eed7631475e2f38c4446d679d35de0d9d060dc8f7a30c59263b189ecdcf
+    archive: none
+    entrypoint: BadPotato.exe
+    av_sensitive: true
+
+  juicypotato:
+    description: JuicyPotato v0.1 (DCOM token impersonation to SYSTEM; works up to Windows 10 1803 and Server 2016).
+    version: "0.1"
+    platforms: [windows]
+    license: GPL-3.0
+    homepage: https://github.com/ohpe/juicy-potato
+    sources:
+      - mirror://juicypotato/0.1/JuicyPotato.exe
+      - https://github.com/ohpe/juicy-potato/releases/download/v0.1/JuicyPotato.exe
+    sha256: 0f56c703e9b7ddeb90646927bac05a5c6d95308c8e13b88e5d4f4b572423e036
+    archive: none
+    entrypoint: JuicyPotato.exe
+    av_sensitive: true
+
+  art-t1134-004-ppid:
+    description: Atomic Red Team's PPID-Spoof.ps1, which starts a process suspended under a chosen parent and injects a DLL with LoadLibrary.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1134-004-ppid/art-a0e3f9b/PPID-Spoof.ps1
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1134.004/src/PPID-Spoof.ps1
+    sha256: 2c152adb23d780d43ceffeb0ec7d5e4a824c29c2ad0f40aad0f3f94ba8d9e8dd
+    archive: none
+    entrypoint: PPID-Spoof.ps1
+    av_sensitive: true
+
+  art-t1134-004-calcdll:
+    description: Atomic Red Team's calc.dll, whose DllMain runs calc.exe.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1134-004-calcdll/art-a0e3f9b/calc.dll
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1134.004/bin/calc.dll
+    sha256: 38e7c8c5a94564af54e61a4aef18da2414900c700cebdef266fb51aa769f3917
+    archive: none
+    entrypoint: calc.dll
+    av_sensitive: true
+
+  art-t1137-006-xll-x64:
+    description: Atomic Red Team's 64-bit Excel XLL add-in; it starts Notepad when loaded.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1137-006-xll-x64/art-a0e3f9b/excelxll_x64.xll
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1137.006/bin/Addins/excelxll_x64.xll
+    sha256: 8cbe3e1518ec3ecf47e2656300e22d3a2d4a2c97e470003de4a202f911071ba6
+    archive: none
+    entrypoint: excelxll_x64.xll
+    av_sensitive: true
+
+  art-t1137-006-xll-x86:
+    description: Atomic Red Team's 32-bit Excel XLL add-in; it starts Notepad when loaded.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1137-006-xll-x86/art-a0e3f9b/excelxll_x86.xll
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1137.006/bin/Addins/excelxll_x86.xll
+    sha256: 8adbd6c29df3b9bcf015aef3cc1b40abc0ddf9730964968b36c11cf60e1c62d7
+    archive: none
+    entrypoint: excelxll_x86.xll
+    av_sensitive: true
+
+  art-t1137-006-wll-x64:
+    description: Atomic Red Team's 64-bit Word WLL add-in; it starts Notepad when loaded.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1137-006-wll-x64/art-a0e3f9b/wordwll_x64.wll
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1137.006/bin/Addins/wordwll_x64.wll
+    sha256: d04546a8500bf4e97786774219b3746f82e01f25030d22c042c815fb4d6654f6
+    archive: none
+    entrypoint: wordwll_x64.wll
+    av_sensitive: true
+
+  art-t1137-006-wll-x86:
+    description: Atomic Red Team's 32-bit Word WLL add-in; it starts Notepad when loaded.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1137-006-wll-x86/art-a0e3f9b/wordwll_x86.wll
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1137.006/bin/Addins/wordwll_x86.wll
+    sha256: c03e3d421dad60c331299112b37de9ed004bd21b4cb066fa0f00576b05db53cc
+    archive: none
+    entrypoint: wordwll_x86.wll
+    av_sensitive: true
+
+  art-t1137-006-xlam:
+    description: Atomic Red Team's Excel VBA add-in; its macro starts Notepad.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1137-006-xlam/art-a0e3f9b/ExcelVBAaddin.xlam
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1137.006/bin/Addins/ExcelVBAaddin.xlam
+    sha256: 6fcce2aa69c452b6666db19509838640b163c1f3030cfb43d2c4176bff1b6154
+    archive: none
+    entrypoint: ExcelVBAaddin.xlam
+    av_sensitive: true
+
+  art-t1137-006-ppam:
+    description: Atomic Red Team's PowerPoint VBA add-in; its macro starts Notepad.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1137-006-ppam/art-a0e3f9b/PptVBAaddin.ppam
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1137.006/bin/Addins/PptVBAaddin.ppam
+    sha256: 983fe98542c657e3254ffdf7a84e0ca5d3bc9d46ca1df26eb84e1b5d2b890e04
+    archive: none
+    entrypoint: PptVBAaddin.ppam
+    av_sensitive: true
+
+  art-t1218-010-sct:
+    description: Atomic Red Team's RegSvr32.sct COM scriptlet; its JScript starts calc.exe.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1218-010-sct/art-a0e3f9b/RegSvr32.sct
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218.010/src/RegSvr32.sct
+    sha256: fb9891847e236d7c97ab1cce563dca32a4463726e5ba0390af80f81b7f44a60a
+    archive: none
+    entrypoint: RegSvr32.sct
+    av_sensitive: true
+
+  art-t1218-010-allthethings-x86:
+    description: Atomic Red Team's AllTheThingsx86.dll, whose DllRegisterServer and DllInstall exports start calc.exe.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1218-010-allthethings-x86/art-a0e3f9b/AllTheThingsx86.dll
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1218.010/bin/AllTheThingsx86.dll
+    sha256: 887085f157702c93fbe1c0e2f0186e07bce32da8f44c1b55b6c4d8c2fa66c5ae
+    archive: none
+    entrypoint: AllTheThingsx86.dll
+    av_sensitive: true
+
+  sdelete:
+    description: Sysinternals SDelete (64-bit), overwrites files before deleting them.
+    version: "sysinternals-current"   # upstream zip is unversioned; set the real version when you pin it
+    platforms: [windows]
+    license: See the upstream page; check it before mirroring or redistributing.
+    homepage: https://learn.microsoft.com/sysinternals/downloads/sdelete
+    sources:
+      - mirror://sdelete/sysinternals-current/SDelete.zip
+      - https://download.sysinternals.com/files/SDelete.zip
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: zip
+    entrypoint: sdelete64.exe
+    av_sensitive: false
+
+  sqlite3:
+    description: SQLite command-line shell 3.38.2 for Windows (the build Atomic Red Team uses).
+    version: "3.38.2"
+    platforms: [windows]
+    license: Public domain (SQLite)
+    homepage: https://www.sqlite.org/
+    sources:
+      - mirror://sqlite3/3.38.2/sqlite-tools-win32-x86-3380200.zip
+      - https://www.sqlite.org/2022/sqlite-tools-win32-x86-3380200.zip
+    sha256: f1d645a1b32e88d0cabd8be5f732c5e91edffe3a34879f2a4673aae999c321d9
+    archive: zip
+    entrypoint: sqlite-tools-win32-x86-3380200/sqlite3.exe
+    av_sensitive: false
+
+  wcmn-src:
+    description: WhiteChocolateMacademiaNut source (main.go) at a fixed commit; pulls cookies, tabs and extensions through a Chromium DevTools port on localhost.
+    version: "b024f72"
+    platforms: [macos]
+    license: No licence file upstream; check before mirroring or redistributing.
+    homepage: https://github.com/slyd0g/WhiteChocolateMacademiaNut
+    sources:
+      - mirror://wcmn-src/b024f72/WhiteChocolateMacademiaNut.zip
+      - https://github.com/slyd0g/WhiteChocolateMacademiaNut/archive/b024f72f6350fb62853f06052a8431d20e76db7a.zip
+    sha256: 721d6bb24e2c907765c5e524298f8f125e8dbc16a1749807e78561fa61634a73
+    archive: zip
+    entrypoint: WhiteChocolateMacademiaNut-b024f72f6350fb62853f06052a8431d20e76db7a/main.go
+    av_sensitive: false

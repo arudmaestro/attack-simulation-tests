@@ -1,0 +1,292 @@
+attack_technique: T1485
+display_name: Data Destruction
+tactics:
+  - impact
+description: |
+  Adversaries destroy data so it cannot be recovered: overwriting files and free space, deleting backups, snapshots and cloud storage. Wipers and ransomware do this, often alongside encryption. These tests destroy only data they create, except the ESXi test, which removes snapshots of a VM you name and confirm.
+defenses:
+  - Immutable, offline backups.
+  - Alerting on wiping tools and on mass deletion of snapshots and buckets.
+tests:
+  - id: 7c8d69c0-04b5-4aa7-afa9-2695c4a1b148
+    name: File securely deleted with SDelete
+    description: Creates a file and deletes it with Sysinternals SDelete, which overwrites its contents before removing
+      it, as wipers do.
+    source:
+      type: art
+      art_guid: 476419b5-aebf-4366-a131-ae3e8dae5fc2
+      art_name: Windows - Overwrite file with SysInternals SDelete
+      changes: SDelete comes from the manifest; the file is created by the test in TEMP; success checks it is gone.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: sdelete
+    execute:
+      shell: powershell
+      command: |
+        Set-Content -Path "$env:TEMP\simtest-T1485.txt" -Value ("SimTest T1485 " * 1000)
+        & "#{tool:sdelete}" -accepteula -nobanner "$env:TEMP\simtest-T1485.txt"
+        if (Test-Path "$env:TEMP\simtest-T1485.txt") { exit 1 }
+        exit 0
+    success_criteria: SDelete overwrites and deletes the file.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1485.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1485.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Secure-deletion and overwrite tools (sdelete, cipher /w, dd from /dev/zero or /dev/urandom, shred),
+        mass deletion of snapshots and buckets (vim-cmd vmsvc/snapshot.removeall, gcloud storage buckets delete),
+        and sudden bursts of file writes over existing data; cloud audit logs (storage.buckets.delete).
+      false_positives: Administrators wipe disks before reuse; wiping on live systems, outside change windows or by
+        unusual accounts is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1485/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1485/T1485.yaml
+
+  - id: 13fe79ea-5be5-4eae-a950-dc24559669f8
+    name: File overwritten with zeros using dd
+    description: Overwrites a file with zeros from /dev/zero using dd, keeping its size, as wipers do to destroy data.
+    source:
+      type: art
+      art_guid: 38deee99-fd65-4031-bec8-bfa4f9f26146
+      art_name: FreeBSD/macOS/Linux - Overwrite file with DD
+      changes: ART's default target is /var/log/syslog, which it destroys; this test creates its own 1 MiB file and
+        overwrites that; ART's iflag=count_bytes is GNU-only, so a block count is used, which also works on macOS;
+        success checks the file now contains only zeros; cleanup removes it and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        f="${TMPDIR:-/tmp}/simtest-T1485.bin"
+        head -c 1048576 /dev/urandom > "$f" || exit 1
+        dd of="$f" if=/dev/zero bs=1024 count=1024 conv=notrunc 2>&1 || exit 1
+        cmp -s -n 1048576 "$f" /dev/zero || exit 1
+    success_criteria: The file is overwritten with zeros.
+    cleanup:
+      shell: sh
+      command: rm -f "${TMPDIR:-/tmp}/simtest-T1485.bin"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1485.bin" ]'
+    analyst_notes:
+      triage: Secure-deletion and overwrite tools (sdelete, cipher /w, dd from /dev/zero or /dev/urandom, shred),
+        mass deletion of snapshots and buckets (vim-cmd vmsvc/snapshot.removeall, gcloud storage buckets delete),
+        and sudden bursts of file writes over existing data; cloud audit logs (storage.buckets.delete).
+      false_positives: Administrators wipe disks before reuse; wiping on live systems, outside change windows or by
+        unusual accounts is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1485/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1485/T1485.yaml
+
+  - id: 3228246b-0834-42a4-9ac3-b624a9f16f6a
+    name: 'Free space on C: wiped with cipher /w (guided)'
+    description: 'Guided test: runs cipher /w:C: to overwrite every free cluster on the drive, so deleted files can
+      no longer be recovered, as some ransomware does after encrypting.'
+    source:
+      type: art
+      art_guid: 321fd25e-0007-417f-adec-33232252be19
+      art_name: Overwrite deleted data on C drive
+      changes: Guided rather than automatic, because cipher /w fills the whole drive with temporary data three times
+        and can take hours; if it is stopped early, the fill file in C:\EFSTMPWP stays behind and the drive stays
+        full, so cleanup removes that folder and checks it is gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |
+        1. Take a VM snapshot and make sure nothing important is writing to C: (the drive fills up for a while).
+        2. In an elevated prompt, run: cipher.exe /w:C:
+        3. Let it finish all three passes (zeros, ones, random). Watch disk activity and any alerts.
+        4. If you stop it early, delete the C:\EFSTMPWP folder yourself if cleanup reports it is still there.
+    success_criteria: cipher completes all three passes over the free space.
+    cleanup:
+      shell: cmd
+      command: |
+        if exist C:\EFSTMPWP rmdir /s /q C:\EFSTMPWP
+        exit /b 0
+      verify: |
+        if exist C:\EFSTMPWP exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Secure-deletion and overwrite tools (sdelete, cipher /w, dd from /dev/zero or /dev/urandom, shred),
+        mass deletion of snapshots and buckets (vim-cmd vmsvc/snapshot.removeall, gcloud storage buckets delete),
+        and sudden bursts of file writes over existing data; cloud audit logs (storage.buckets.delete). cipher.exe
+        /w in process telemetry is rare and high fidelity.
+      false_positives: Rare; disk sanitising before decommissioning.
+    references:
+      - https://attack.mitre.org/techniques/T1485/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1485/T1485.yaml
+
+  - id: a34a311b-e7c1-407a-9a3d-8f457d560ef0
+    name: Google Cloud Storage bucket deleted
+    description: Creates an empty Cloud Storage bucket in a lab project and deletes it with gcloud storage buckets
+      delete.
+    source:
+      type: art
+      art_guid: 4ac71389-40f4-448a-b73f-754346b3f928
+      art_name: GCP - Delete Bucket
+      changes: ART creates the bucket with Terraform in a prerequisite; this test creates it with gcloud (randomly
+        named, so it never collides with a real bucket) and deletes it; gcloud must already be signed in; the project
+        has no default and must be a lab project; success checks the bucket is gone; cleanup deletes it if it is still
+        there and is verified.
+    platforms:
+      - gcp
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      project_id:
+        description: Lab GCP project ID. Required.
+        type: string
+        default: ''
+      bucket_prefix:
+        description: Prefix for the bucket name.
+        type: string
+        default: simtest-t1485
+    dependencies:
+      - check: command -v gcloud >/dev/null 2>&1 && [ -n "$(gcloud config get-value account 2>/dev/null)" ] && [ -n
+          "#{project_id}" ]
+        shell: sh
+        description: gcloud is installed and signed in, and project_id is set
+    execute:
+      shell: sh
+      command: |
+        b="#{bucket_prefix}-$(LC_ALL=C tr -dc a-z0-9 </dev/urandom | head -c 10)"
+        echo "$b" > "${TMPDIR:-/tmp}/simtest-T1485-bucket.txt"
+        gcloud storage buckets create "gs://$b" --project "#{project_id}" --location US || exit 1
+        gcloud storage buckets delete "gs://$b" --project "#{project_id}" --quiet || exit 1
+        if gcloud storage buckets describe "gs://$b" --project "#{project_id}" >/dev/null 2>&1; then exit 1; fi
+        exit 0
+    success_criteria: The bucket is deleted.
+    cleanup:
+      shell: sh
+      command: |
+        f="${TMPDIR:-/tmp}/simtest-T1485-bucket.txt"
+        if [ -f "$f" ]; then b=$(cat "$f"); gcloud storage buckets delete "gs://$b" --project "#{project_id}" --quiet >/dev/null 2>&1; gcloud storage buckets describe "gs://$b" --project "#{project_id}" >/dev/null 2>&1 || rm -f "$f"; fi
+        true
+      verify: '[ ! -f "${TMPDIR:-/tmp}/simtest-T1485-bucket.txt" ]'
+    analyst_notes:
+      triage: Secure-deletion and overwrite tools (sdelete, cipher /w, dd from /dev/zero or /dev/urandom, shred),
+        mass deletion of snapshots and buckets (vim-cmd vmsvc/snapshot.removeall, gcloud storage buckets delete),
+        and sudden bursts of file writes over existing data; cloud audit logs (storage.buckets.delete).
+      false_positives: Administrators wipe disks before reuse; wiping on live systems, outside change windows or by
+        unusual accounts is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1485/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1485/T1485.yaml
+
+  - id: 5e00eb11-0db1-4bb9-b7bd-1b397da47cab
+    name: All snapshots of a lab VM removed on ESXi with vim-cmd
+    description: Takes a snapshot of a lab VM and then removes every snapshot of that VM with vim-cmd vmsvc/snapshot.removeall
+      over SSH, as ESXi ransomware does to every VM before encrypting.
+    source:
+      type: art
+      art_guid: 1207ddff-f25b-41b3-aa0e-7c26d2b546d1
+      art_name: ESXi - Delete VM Snapshots
+      changes: The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART keeps
+        the password in an input and pipes an empty line into plink instead of checking the host key); plink comes
+        from the hash-pinned manifest; ART removes every snapshot of every VM on the host, so this test works on one
+        VM you name and you must set confirm_snapshot_removal=yes, because all of that VM's snapshots are removed;
+        success checks the commands ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+      vm_id:
+        description: Vmid of a lab VM (from vim-cmd vmsvc/getallvms). Required.
+        type: string
+        default: ''
+      confirm_snapshot_removal:
+        description: Set to yes to confirm every snapshot of that VM may be removed.
+        type: string
+        default: 'no'
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host and hostkey are set and SIMTEST_ESXI_PASSWORD holds the ESXi password
+      - check: |
+          if "#{vm_id}"=="" exit /b 1
+          if /i not "#{confirm_snapshot_removal}"=="yes" exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_id is set and confirm_snapshot_removal is yes
+    execute:
+      shell: cmd
+      command: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo vim-cmd vmsvc/snapshot.create #{vm_id} simtest-T1485 "SimTest T1485" 0 0
+        >> "%TEMP%\simtest-esx.txt" echo vim-cmd vmsvc/snapshot.removeall #{vm_id}
+        >> "%TEMP%\simtest-esx.txt" echo vim-cmd vmsvc/snapshot.get #{vm_id}
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}" || exit /b 1
+    success_criteria: The VM's snapshots are removed.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-esx.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-esx.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Secure-deletion and overwrite tools (sdelete, cipher /w, dd from /dev/zero or /dev/urandom, shred),
+        mass deletion of snapshots and buckets (vim-cmd vmsvc/snapshot.removeall, gcloud storage buckets delete),
+        and sudden bursts of file writes over existing data; cloud audit logs (storage.buckets.delete). vim-cmd vmsvc/snapshot.removeall
+        in ESXi shell logs (/var/log/shell.log).
+      false_positives: Administrators wipe disks before reuse; wiping on live systems, outside change windows or by
+        unusual accounts is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1485/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1485/T1485.yaml

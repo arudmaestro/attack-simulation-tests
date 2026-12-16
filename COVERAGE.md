@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 111 |
+| Curated | 121 |
 | In progress | 0 |
 | Drafted | 0 |
-| Not started | 242 |
+| Not started | 232 |
 | No ART coverage | 353 |
-| ART tests ported or excluded | 1392 / 1950 |
+| ART tests ported or excluded | 1442 / 1950 |
 | Original tests (beyond ART) | 1 |
-| Tests lab validated | 0 / 1375 |
+| Tests lab validated | 0 / 1425 |
 
 ## By tactic
 
@@ -24,18 +24,18 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | reconnaissance | 46 | 0 | 2 |
 | resource-development | 51 | 0 | 0 |
 | initial-access | 22 | 1 | 15 |
-| execution | 66 | 12 | 61 |
-| persistence | 113 | 11 | 152 |
-| privilege-escalation | 96 | 13 | 137 |
-| stealth | 151 | 25 | 149 |
+| execution | 66 | 13 | 56 |
+| persistence | 113 | 14 | 137 |
+| privilege-escalation | 96 | 15 | 127 |
+| stealth | 151 | 30 | 124 |
 | defense-impairment | 57 | 14 | 30 |
-| credential-access | 68 | 14 | 71 |
+| credential-access | 68 | 15 | 66 |
 | discovery | 49 | 25 | 35 |
 | lateral-movement | 23 | 0 | 28 |
 | collection | 41 | 5 | 28 |
 | command-and-control | 45 | 5 | 28 |
 | exfiltration | 20 | 1 | 21 |
-| impact | 33 | 5 | 11 |
+| impact | 33 | 6 | 6 |
 
 ## Techniques
 
@@ -252,30 +252,30 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1127 | Trusted Developer Utilities Proxy Execution | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1127.001 | Trusted Developer Utilities Proxy Execution: MSBuild | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1127.002 | Trusted Developer Utilities Proxy Execution: ClickOnce | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1127.003 | Trusted Developer Utilities Proxy Execution: JamPlus | Not started | 5 | 0 | 0 | 0 | 0 | - |
+| [T1127.003](simulations/T1127.003/T1127.003.md) | Trusted Developer Utilities Proxy Execution: JamPlus | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1129 | Shared Modules | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1132 | Data Encoding | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1132.001 | Data Encoding: Standard Encoding | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1132.002 | Data Encoding: Non-Standard Encoding | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1133 | External Remote Services | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1134 | Access Token Manipulation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1134.001 | Access Token Manipulation: Token Impersonation/Theft | Not started | 5 | 0 | 0 | 0 | 0 | - |
+| [T1134.001](simulations/T1134.001/T1134.001.md) | Access Token Manipulation: Token Impersonation/Theft | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1134.002 | Access Token Manipulation: Create Process with Token | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1134.003 | Access Token Manipulation: Make and Impersonate Token | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1134.004 | Access Token Manipulation: Parent PID Spoofing | Not started | 5 | 0 | 0 | 0 | 0 | - |
+| [T1134.004](simulations/T1134.004/T1134.004.md) | Access Token Manipulation: Parent PID Spoofing | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1134.005 | Access Token Manipulation: SID-History Injection | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1135](simulations/T1135/T1135.md) | Network Share Discovery | Curated | 12 | 11 | 1 | 0 | 0 | 0/11 |
 | T1136 | Create Account | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1136.001](simulations/T1136.001/T1136.001.md) | Create Account: Local Account | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
-| T1136.002 | Create Account: Domain Account | Not started | 5 | 0 | 0 | 0 | 0 | - |
+| [T1136.002](simulations/T1136.002/T1136.002.md) | Create Account: Domain Account | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1136.003 | Create Account: Cloud Account | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1137 | Office Application Startup | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1137.001 | Office Application Startup: Office Template Macros | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1137.002 | Office Application Startup: Office Test | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1137.003 | Office Application Startup: Outlook Forms | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1137.004 | Office Application Startup: Outlook Home Page | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1137.005 | Office Application Startup: Outlook Rules | Not started | 5 | 0 | 0 | 0 | 0 | - |
-| T1137.006 | Office Application Startup: Add-ins | Not started | 5 | 0 | 0 | 0 | 0 | - |
+| [T1137.005](simulations/T1137.005/T1137.005.md) | Office Application Startup: Outlook Rules | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
+| [T1137.006](simulations/T1137.006/T1137.006.md) | Office Application Startup: Add-ins | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1140](simulations/T1140/T1140.md) | Deobfuscate/Decode Files or Information | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | T1176 | Software Extensions | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1176.001 | Software Extensions: Browser Extensions | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -292,7 +292,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1199 | Trusted Relationship | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1200 | Hardware Additions | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1201](simulations/T1201/T1201.md) | Password Policy Discovery | Curated | 12 | 12 | 0 | 0 | 0 | 0/12 |
-| T1202 | Indirect Command Execution | Not started | 5 | 0 | 0 | 0 | 0 | - |
+| [T1202](simulations/T1202/T1202.md) | Indirect Command Execution | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1203 | Exploitation for Client Execution | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1204 | User Execution | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1204.001 | User Execution: Malicious Link | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -327,7 +327,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1218.007](simulations/T1218.007/T1218.007.md) | System Binary Proxy Execution: Msiexec | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | T1218.008 | System Binary Proxy Execution: Odbcconf | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1218.009 | System Binary Proxy Execution: Regsvcs/Regasm | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1218.010 | System Binary Proxy Execution: Regsvr32 | Not started | 5 | 0 | 0 | 0 | 0 | - |
+| [T1218.010](simulations/T1218.010/T1218.010.md) | System Binary Proxy Execution: Regsvr32 | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1218.011](simulations/T1218.011/T1218.011.md) | System Binary Proxy Execution: Rundll32 | Curated | 16 | 16 | 0 | 0 | 0 | 0/16 |
 | T1218.012 | System Binary Proxy Execution: Verclsid | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1218.013](simulations/T1218.013/T1218.013.md) | System Binary Proxy Execution: Mavinject | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
@@ -349,7 +349,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1484 | Domain or Tenant Policy Modification | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1484.001 | Domain or Tenant Policy Modification: Group Policy Modification | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1484.002 | Domain or Tenant Policy Modification: Trust Modification | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1485 | Data Destruction | Not started | 5 | 0 | 0 | 0 | 0 | - |
+| [T1485](simulations/T1485/T1485.md) | Data Destruction | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1485.001 | Data Destruction: Lifecycle-Triggered Deletion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1486](simulations/T1486/T1486.md) | Data Encrypted for Impact | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | [T1489](simulations/T1489/T1489.md) | Service Stop | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
@@ -395,7 +395,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1535 | Unused/Unsupported Cloud Regions | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1537 | Transfer Data to Cloud Account | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1538 | Cloud Service Dashboard | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1539 | Steal Web Session Cookie | Not started | 5 | 0 | 0 | 0 | 0 | - |
+| [T1539](simulations/T1539/T1539.md) | Steal Web Session Cookie | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1542 | Pre-OS Boot | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1542.001 | Pre-OS Boot: System Firmware | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1542.002 | Pre-OS Boot: Component Firmware | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |

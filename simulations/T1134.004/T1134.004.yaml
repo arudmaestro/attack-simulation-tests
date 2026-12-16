@@ -1,0 +1,335 @@
+attack_technique: T1134.004
+display_name: 'Access Token Manipulation: Parent PID Spoofing'
+tactics:
+  - privilege-escalation
+  - stealth
+description: |
+  Adversaries start processes with a different parent than the one that really created them (PROC_THREAD_ATTRIBUTE_PARENT_PROCESS), so process trees mislead investigators, detections keyed on parent-child pairs miss them, and the child can inherit the chosen parent's token.
+defenses:
+  - Telemetry that records the real creating process (ETW, EDR) next to the reported parent.
+tests:
+  - id: f169e686-a123-4921-a2d5-1456af06d89d
+    name: Process started under explorer.exe and injected with a DLL (PPID-Spoof.ps1)
+    description: Uses ART's PPID-Spoof.ps1 to start a process suspended with explorer.exe set as its parent, then
+      injects ART's calc.dll into it with LoadLibrary; the DLL starts Calculator.
+    source:
+      type: art
+      art_guid: 069258f4-2162-46e9-9a25-c9c6c56150d2
+      art_name: Parent PID Spoofing using PowerShell
+      changes: PPID-Spoof.ps1 and calc.dll come from the hash-pinned manifest; explorer.exe must be running in the
+        session (it is not over WinRM), and only the first explorer.exe is used (ART passes all of them); success
+        checks Calculator started; cleanup stops only the processes the test started (ART stops every Calculator and
+        Internet Explorer).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      parent_process_name:
+        description: Process to use as the parent.
+        type: string
+        default: explorer
+      spawnto_process_path:
+        description: Program to start suspended and inject.
+        type: string
+        default: C:\Program Files\Internet Explorer\iexplore.exe
+      spawnto_process_name:
+        description: Name of that program, for cleanup.
+        type: string
+        default: iexplore
+    dependencies:
+      - tool: art-t1134-004-ppid
+      - tool: art-t1134-004-calcdll
+      - check: if ((Get-Process -Name "#{parent_process_name}" -ErrorAction SilentlyContinue) -and (Test-Path "#{spawnto_process_path}"))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The parent process is running and the program to start exists
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','#{spawnto_process_name}' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1134.004-before.txt"
+        . "#{tool:art-t1134-004-ppid}"
+        $ppid = (Get-Process #{parent_process_name} | Select-Object -First 1).Id
+        PPID-Spoof -ppid $ppid -spawnto "#{spawnto_process_path}" -dllpath "#{tool:art-t1134-004-calcdll}"
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1134.004-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: The DLL runs in the spoofed child and Calculator starts.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1134.004-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','#{spawnto_process_name}' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1134.004-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1134.004-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','#{spawnto_process_name}' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1134.004-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Processes whose parent does not match who really started them: a child of explorer.exe, svchost.exe
+        or another process created by PowerShell (Sysmon 1 ParentProcessId versus the real creator in ETW or EDR),
+        processes created suspended and then injected with LoadLibrary (calc.dll here), and AtomicTestHarnesses''
+        Start-ATHProcessUnderSpecificParent.'
+      false_positives: Some installers and the Application Information service legitimately set a different parent;
+        script hosts doing it are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1134/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1134.004/T1134.004.yaml
+
+  - id: 17e6a996-a8d6-45b0-afbb-51b18bcd0240
+    name: PowerShell started with the test's own process as a spoofed parent (AtomicTestHarnesses)
+    description: Uses Start-ATHProcessUnderSpecificParent to start powershell.exe with an explicitly set parent process
+      ID, here the test's own PowerShell.
+    source:
+      type: art
+      art_guid: 14920ebd-1d61-491a-85e0-fe98efe37f25
+      art_name: Parent PID Spoofing - Spawn from Current Process
+      changes: AtomicTestHarnesses must already be installed (--install-prereqs installs it from the PowerShell Gallery,
+        as ART does unconditionally); success checks the harness reported success; the child sleeps 10 seconds and
+        exits.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Program to start.
+        type: string
+        default: $Env:windir\System32\WindowsPowerShell\v1.0\powershell.exe
+      parent_pid:
+        description: Parent process ID.
+        type: string
+        default: $PID
+      command_line:
+        description: Its command line.
+        type: string
+        default: -Command Start-Sleep 10
+    dependencies:
+      - check: |-
+          $m = Get-Module -Name AtomicTestHarnesses -ListAvailable
+          if (-not $m -or -not $m.ExportedCommands['Start-ATHProcessUnderSpecificParent']) { exit 1 } else { exit 0 }
+        install: Install-Module -Name AtomicTestHarnesses -Scope CurrentUser -Force
+        shell: powershell
+        description: The AtomicTestHarnesses module is installed (install step uses the PowerShell Gallery)
+    execute:
+      shell: powershell
+      command: |
+        $r = Start-ATHProcessUnderSpecificParent -FilePath #{file_path} -CommandLine '#{command_line}' -ParentId #{parent_pid}
+        $r | Format-List | Out-String | Write-Output
+        if (-not $r -or ($r.PSObject.Properties["TestSuccess"] -and -not $r.TestSuccess)) { exit 1 }
+        exit 0
+    success_criteria: The child starts under the chosen parent.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Processes whose parent does not match who really started them: a child of explorer.exe, svchost.exe
+        or another process created by PowerShell (Sysmon 1 ParentProcessId versus the real creator in ETW or EDR),
+        processes created suspended and then injected with LoadLibrary (calc.dll here), and AtomicTestHarnesses''
+        Start-ATHProcessUnderSpecificParent.'
+      false_positives: Some installers and the Application Information service legitimately set a different parent;
+        script hosts doing it are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1134/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1134.004/T1134.004.yaml
+
+  - id: 2147a8d7-3fc4-42d0-814c-2b2474314f15
+    name: Harness test process started under a chosen parent (AtomicTestHarnesses)
+    description: Uses Start-ATHProcessUnderSpecificParent with only a parent ID and a test GUID, so the harness starts
+      its own test process under that parent and checks it ran.
+    source:
+      type: art
+      art_guid: cbbff285-9051-444a-9d17-c07cd2d230eb
+      art_name: Parent PID Spoofing - Spawn from Specified Process
+      changes: AtomicTestHarnesses must already be installed (--install-prereqs installs it from the PowerShell Gallery,
+        as ART does unconditionally); success checks the harness reported success.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      parent_pid:
+        description: Parent process ID.
+        type: string
+        default: $PID
+      test_guid:
+        description: GUID the harness writes for its check.
+        type: string
+        default: 12345678-1234-1234-1234-123456789123
+    dependencies:
+      - check: |-
+          $m = Get-Module -Name AtomicTestHarnesses -ListAvailable
+          if (-not $m -or -not $m.ExportedCommands['Start-ATHProcessUnderSpecificParent']) { exit 1 } else { exit 0 }
+        install: Install-Module -Name AtomicTestHarnesses -Scope CurrentUser -Force
+        shell: powershell
+        description: The AtomicTestHarnesses module is installed (install step uses the PowerShell Gallery)
+    execute:
+      shell: powershell
+      command: |
+        $r = Start-ATHProcessUnderSpecificParent -ParentId #{parent_pid} -TestGuid #{test_guid}
+        $r | Format-List | Out-String | Write-Output
+        if (-not $r -or ($r.PSObject.Properties["TestSuccess"] -and -not $r.TestSuccess)) { exit 1 }
+        exit 0
+    success_criteria: The harness process starts under the chosen parent.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Processes whose parent does not match who really started them: a child of explorer.exe, svchost.exe
+        or another process created by PowerShell (Sysmon 1 ParentProcessId versus the real creator in ETW or EDR),
+        processes created suspended and then injected with LoadLibrary (calc.dll here), and AtomicTestHarnesses''
+        Start-ATHProcessUnderSpecificParent.'
+      false_positives: Some installers and the Application Information service legitimately set a different parent;
+        script hosts doing it are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1134/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1134.004/T1134.004.yaml
+
+  - id: 263475d2-98bf-43e6-9c0e-59b5d6d5e2fd
+    name: PowerShell started with svchost.exe as a spoofed parent (AtomicTestHarnesses)
+    description: Uses Start-ATHProcessUnderSpecificParent to start powershell.exe with the first svchost.exe as its
+      parent, so it looks like a service started it.
+    source:
+      type: art
+      art_guid: e9f2b777-3123-430b-805d-5cedc66ab591
+      art_name: Parent PID Spoofing - Spawn from svchost.exe
+      changes: AtomicTestHarnesses must already be installed (--install-prereqs installs it from the PowerShell Gallery,
+        as ART does unconditionally); success checks the harness reported success; opening svchost.exe needs administrator
+        rights (ART does not ask for them); the child sleeps 10 seconds and exits.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Program to start.
+        type: string
+        default: $Env:windir\System32\WindowsPowerShell\v1.0\powershell.exe
+      command_line:
+        description: Its command line.
+        type: string
+        default: -Command Start-Sleep 10
+    dependencies:
+      - check: |-
+          $m = Get-Module -Name AtomicTestHarnesses -ListAvailable
+          if (-not $m -or -not $m.ExportedCommands['Start-ATHProcessUnderSpecificParent']) { exit 1 } else { exit 0 }
+        install: Install-Module -Name AtomicTestHarnesses -Scope CurrentUser -Force
+        shell: powershell
+        description: The AtomicTestHarnesses module is installed (install step uses the PowerShell Gallery)
+    execute:
+      shell: powershell
+      command: |
+        $r = Get-CimInstance -ClassName Win32_Process -Property Name, CommandLine, ProcessId -Filter "Name = 'svchost.exe' AND CommandLine LIKE '%'" | Select-Object -First 1 | Start-ATHProcessUnderSpecificParent -FilePath #{file_path} -CommandLine '#{command_line}'
+        $r | Format-List | Out-String | Write-Output
+        if (-not $r -or ($r.PSObject.Properties["TestSuccess"] -and -not $r.TestSuccess)) { exit 1 }
+        exit 0
+    success_criteria: The child starts under svchost.exe.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Processes whose parent does not match who really started them: a child of explorer.exe, svchost.exe
+        or another process created by PowerShell (Sysmon 1 ParentProcessId versus the real creator in ETW or EDR),
+        processes created suspended and then injected with LoadLibrary (calc.dll here), and AtomicTestHarnesses''
+        Start-ATHProcessUnderSpecificParent. powershell.exe whose parent is svchost.exe without a matching service.'
+      false_positives: Some installers and the Application Information service legitimately set a different parent;
+        script hosts doing it are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1134/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1134.004/T1134.004.yaml
+
+  - id: 22e7d734-dbb4-49dd-9781-9d060dc1891e
+    name: PowerShell started under a newly started process as a spoofed parent (AtomicTestHarnesses)
+    description: Starts a process and uses Start-ATHProcessUnderSpecificParent to start powershell.exe with that new
+      process as its parent.
+    source:
+      type: art
+      art_guid: 2988133e-561c-4e42-a15f-6281e6a9b2db
+      art_name: Parent PID Spoofing - Spawn from New Process
+      changes: AtomicTestHarnesses must already be installed (--install-prereqs installs it from the PowerShell Gallery,
+        as ART does unconditionally); success checks the harness reported success; the parent is cmd.exe instead of
+        ART's notepad.exe, which on Windows 11 hands off to the Store app and exits before it can be a parent; cleanup
+        stops that parent and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: Program to start.
+        type: string
+        default: $Env:windir\System32\WindowsPowerShell\v1.0\powershell.exe
+      command_line:
+        description: Its command line.
+        type: string
+        default: -Command Start-Sleep 10
+      parent_name:
+        description: Program to start as the parent.
+        type: string
+        default: $Env:windir\System32\cmd.exe
+    dependencies:
+      - check: |-
+          $m = Get-Module -Name AtomicTestHarnesses -ListAvailable
+          if (-not $m -or -not $m.ExportedCommands['Start-ATHProcessUnderSpecificParent']) { exit 1 } else { exit 0 }
+        install: Install-Module -Name AtomicTestHarnesses -Scope CurrentUser -Force
+        shell: powershell
+        description: The AtomicTestHarnesses module is installed (install step uses the PowerShell Gallery)
+    execute:
+      shell: powershell
+      command: |
+        $parent = Start-Process -FilePath #{parent_name} -PassThru -WindowStyle Hidden
+        Set-Content -Path "$env:TEMP\simtest-T1134.004-parent.pid" -Value $parent.Id
+        Start-Sleep -Seconds 1
+        $r = $parent | Start-ATHProcessUnderSpecificParent -FilePath #{file_path} -CommandLine '#{command_line}'
+        $r | Format-List | Out-String | Write-Output
+        if (-not $r -or ($r.PSObject.Properties["TestSuccess"] -and -not $r.TestSuccess)) { exit 1 }
+        exit 0
+    success_criteria: The child starts under the new process.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1134.004-parent.pid") { $id = [int](Get-Content "$env:TEMP\simtest-T1134.004-parent.pid" -Raw).Trim(); Stop-Process -Id $id -Force -ErrorAction SilentlyContinue; Remove-Item "$env:TEMP\simtest-T1134.004-parent.pid" -Force }
+      verify: if (Test-Path "$env:TEMP\simtest-T1134.004-parent.pid") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Processes whose parent does not match who really started them: a child of explorer.exe, svchost.exe
+        or another process created by PowerShell (Sysmon 1 ParentProcessId versus the real creator in ETW or EDR),
+        processes created suspended and then injected with LoadLibrary (calc.dll here), and AtomicTestHarnesses''
+        Start-ATHProcessUnderSpecificParent.'
+      false_positives: Some installers and the Application Information service legitimately set a different parent;
+        script hosts doing it are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1134/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1134.004/T1134.004.yaml

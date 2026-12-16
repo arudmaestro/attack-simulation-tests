@@ -1,0 +1,324 @@
+attack_technique: T1202
+display_name: Indirect Command Execution
+tactics:
+  - stealth
+description: |
+  Adversaries start programs through Windows utilities that can run other programs (pcalua, forfiles, conhost, ScriptRunner, the Run dialog) so the real command hides behind a trusted parent and slips past rules that watch for cmd.exe or PowerShell.
+defenses:
+  - Parent-child process rules covering these utilities.
+  - Training against paste-and-run lures.
+tests:
+  - id: fb1118a4-6162-415c-b7d8-558679216e8e
+    name: Program started through the Program Compatibility Assistant (pcalua -a)
+    description: Starts Calculator through pcalua.exe -a, first by name and then by full path.
+    source:
+      type: art
+      art_guid: cecfea7a-5f03-4cdd-8bc8-6f7c22862440
+      art_name: Indirect Command Execution - pcalua.exe
+      changes: success checks the program started; cleanup stops only the processes the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      process:
+        description: Program name.
+        type: string
+        default: calc.exe
+      payload_path:
+        description: Program path.
+        type: string
+        default: C:\Windows\System32\calc.exe
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1202-before.txt"
+        pcalua.exe -a #{process}
+        pcalua.exe -a #{payload_path}
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1202-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: The program starts through the utility.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1202-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1202-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1202-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1202-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Programs started through Windows utilities that run other programs: pcalua.exe -a, forfiles /c, conhost.exe
+        <program>, ScriptRunner.exe -appvscript, and the Run dialog (new RunMRU entries in HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU,
+        as in ClickFix lures).'
+      false_positives: These utilities are rarely used directly by people; parent-child pairs such as pcalua.exe ->
+        calc.exe or forfiles.exe -> cmd.exe are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1202/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1202/T1202.yaml
+
+  - id: be341fe7-6edd-4c63-be6b-1f0f26227b39
+    name: Program started through forfiles /c
+    description: Uses forfiles to match notepad.exe in System32 and run a command for it, which starts Calculator.
+    source:
+      type: art
+      art_guid: 8b34a448-40d9-4fc3-a8c8-4bb286faf7dc
+      art_name: Indirect Command Execution - forfiles.exe
+      changes: success checks the program started; cleanup stops only the processes the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      process:
+        description: Command forfiles runs.
+        type: string
+        default: calc.exe
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1202-before.txt"
+        forfiles /p c:\windows\system32 /m notepad.exe /c #{process}
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1202-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: The program starts through the utility.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1202-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1202-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1202-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1202-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Programs started through Windows utilities that run other programs: pcalua.exe -a, forfiles /c, conhost.exe
+        <program>, ScriptRunner.exe -appvscript, and the Run dialog (new RunMRU entries in HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU,
+        as in ClickFix lures).'
+      false_positives: These utilities are rarely used directly by people; parent-child pairs such as pcalua.exe ->
+        calc.exe or forfiles.exe -> cmd.exe are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1202/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1202/T1202.yaml
+
+  - id: 7dbd8941-2986-4ab7-95a6-9974beceb6ea
+    name: Program started through conhost.exe
+    description: Starts Notepad as the client of a console host (conhost.exe notepad.exe).
+    source:
+      type: art
+      art_guid: cf3391e0-b482-4b02-87fc-ca8362269b29
+      art_name: Indirect Command Execution - conhost.exe
+      changes: success checks the program started; cleanup stops only the processes the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      process:
+        description: Program to start.
+        type: string
+        default: notepad.exe
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1202-before.txt"
+        conhost.exe "#{process}"
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1202-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: The program starts through the utility.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1202-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1202-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1202-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1202-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Programs started through Windows utilities that run other programs: pcalua.exe -a, forfiles /c, conhost.exe
+        <program>, ScriptRunner.exe -appvscript, and the Run dialog (new RunMRU entries in HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU,
+        as in ClickFix lures).'
+      false_positives: These utilities are rarely used directly by people; parent-child pairs such as pcalua.exe ->
+        calc.exe or forfiles.exe -> cmd.exe are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1202/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1202/T1202.yaml
+
+  - id: 420774e0-0611-4d3b-aaf7-caff7804ceba
+    name: Program started through ScriptRunner.exe -appvscript
+    description: Starts Calculator through App-V's ScriptRunner.exe.
+    source:
+      type: art
+      art_guid: 0fd14730-6226-4f5e-8d67-43c65f1be940
+      art_name: Indirect Command Execution - Scriptrunner.exe
+      changes: Skipped where ScriptRunner.exe is missing (it ships with App-V, mostly on Enterprise editions); success
+        checks the program started; cleanup stops only the processes the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      payload_path:
+        description: Program to start.
+        type: string
+        default: C:\Windows\System32\calc.exe
+    dependencies:
+      - check: if (Test-Path "$env:windir\System32\ScriptRunner.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: ScriptRunner.exe exists
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1202-before.txt"
+        Scriptrunner.exe -appvscript "#{payload_path}"
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1202-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: The program starts through the utility.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1202-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1202-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1202-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1202-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Programs started through Windows utilities that run other programs: pcalua.exe -a, forfiles /c, conhost.exe
+        <program>, ScriptRunner.exe -appvscript, and the Run dialog (new RunMRU entries in HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU,
+        as in ClickFix lures).'
+      false_positives: These utilities are rarely used directly by people; parent-child pairs such as pcalua.exe ->
+        calc.exe or forfiles.exe -> cmd.exe are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1202/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1202/T1202.yaml
+
+  - id: 1d268df9-a2a9-45fc-8c18-2f5ae2b16be5
+    name: Command pasted into the Run dialog (ClickFix pattern)
+    description: Copies a command to the clipboard, opens the Run dialog, pastes it with Ctrl+V and presses Enter,
+      the way ClickFix lures make users run commands; Windows records it in RunMRU.
+    source:
+      type: art
+      art_guid: de323a93-2f18-4bd5-ba60-d6fca6aeff76
+      art_name: Indirect Command Execution - RunMRU Dialog
+      changes: Needs an interactive desktop session (not WinRM); the user's clipboard text and the existing RunMRU
+        entries are saved first (ART leaves the new RunMRU entry and the clipboard changed), and cleanup puts both
+        back and is verified; success checks the command started; cleanup stops only the processes the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      command:
+        description: Command to paste into the Run dialog.
+        type: string
+        default: calc.exe
+    dependencies:
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1202-before.txt"
+        $d = "$env:LOCALAPPDATA\SimTest-T1202"
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+        $c = Get-Clipboard -Raw; if ($null -eq $c) { $c = "" }; Set-Content -Path "$d\clip.txt" -Value $c -NoNewline
+        $m = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU" -ErrorAction SilentlyContinue
+        @{ Names = @($m.PSObject.Properties.Name | Where-Object { $_ -notlike "PS*" }); MRUList = $m.MRUList; Exists = [bool]$m } | ConvertTo-Json | Set-Content "$d\mru.json"
+        Set-Clipboard -Value '#{command}'
+        Start-Process -FilePath powershell -ArgumentList "-c (New-Object -ComObject 'Shell.Application').FileRun()" -WindowStyle Hidden
+        Start-Sleep -Seconds 1
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.SendKeys]::SendWait('^v')
+        Start-Sleep -Milliseconds 500
+        [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1202-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: The command runs from the Run dialog.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1202-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        $d = "$env:LOCALAPPDATA\SimTest-T1202"
+        if (Test-Path "$d\mru.json") {
+          $s = Get-Content "$d\mru.json" -Raw | ConvertFrom-Json
+          $now = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU" -ErrorAction SilentlyContinue
+          if ($now) { $now.PSObject.Properties.Name | Where-Object { $_ -notlike "PS*" -and $_ -notin $s.Names } | ForEach-Object { Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU" -Name $_ } }
+          if ($s.Exists) { if ($s.MRUList) { Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU" -Name MRUList -Value $s.MRUList } } elseif (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU") { Remove-Item "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU" -Recurse -Force }
+          $c = Get-Content -Raw "$d\clip.txt"; if ($c) { Set-Clipboard -Value $c } else { Set-Clipboard -Value $null }
+          Remove-Item $d -Recurse -Force
+        }
+      verify: |
+        if (Test-Path "$env:LOCALAPPDATA\SimTest-T1202") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1202-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1202-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1202-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Programs started through Windows utilities that run other programs: pcalua.exe -a, forfiles /c, conhost.exe
+        <program>, ScriptRunner.exe -appvscript, and the Run dialog (new RunMRU entries in HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU,
+        as in ClickFix lures).'
+      false_positives: These utilities are rarely used directly by people; parent-child pairs such as pcalua.exe ->
+        calc.exe or forfiles.exe -> cmd.exe are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1202/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1202/T1202.yaml
