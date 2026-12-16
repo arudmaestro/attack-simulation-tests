@@ -14,7 +14,8 @@ tests:
       type: art
       art_guid: 235b30a2-e5b1-441f-9705-be6231c88ddd
       art_name: Device Driver Discovery
-      changes: Success checks driverquery answered.
+      changes: Success checks driverquery answered; the output is captured before it is shortened, because cutting
+        the pipeline short stops driverquery and makes it report failure.
     platforms:
       - windows
     privilege: user
@@ -28,24 +29,25 @@ tests:
     execute:
       shell: powershell
       command: |
-        driverquery /v /fo list | Select-Object -First 40
+        $v = driverquery /v /fo list
         if ($LASTEXITCODE -ne 0) { exit 1 }
-        driverquery /si /fo list | Select-Object -First 20
+        $v | Select-Object -First 40
+        $s = driverquery /si /fo list
         if ($LASTEXITCODE -ne 0) { exit 1 }
+        $s | Select-Object -First 20
         exit 0
     success_criteria: driverquery lists the drivers.
     cleanup:
       shell: powershell
       command: Write-Output "Nothing to clean up"
     analyst_notes:
-      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from scripts
-        or unusual parents, often to find security drivers or vulnerable drivers to abuse.
-      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or EDR
-        tampering is the signal.
+      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from
+        scripts or unusual parents, often to find security drivers or vulnerable drivers to abuse.
+      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or
+        EDR tampering is the signal.
     references:
       - https://attack.mitre.org/techniques/T1652/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1652/T1652.yaml
-
   - id: 6bbb905a-e484-44b1-b7fd-0a9ccf6541c4
     name: Loaded kernel modules listed with lsmod
     description: Lists loaded kernel modules with lsmod.
@@ -77,14 +79,13 @@ tests:
       shell: sh
       command: 'true'
     analyst_notes:
-      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from scripts
-        or unusual parents, often to find security drivers or vulnerable drivers to abuse.
-      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or EDR
-        tampering is the signal.
+      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from
+        scripts or unusual parents, often to find security drivers or vulnerable drivers to abuse.
+      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or
+        EDR tampering is the signal.
     references:
       - https://attack.mitre.org/techniques/T1652/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1652/T1652.yaml
-
   - id: aa26514e-7b74-49f3-8ec0-b6ebccf969ed
     name: Kernel driver files listed under /lib/modules
     description: Lists every driver module file for the running kernel under /lib/modules/<kernel>/kernel/drivers.
@@ -117,14 +118,13 @@ tests:
       shell: sh
       command: 'true'
     analyst_notes:
-      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from scripts
-        or unusual parents, often to find security drivers or vulnerable drivers to abuse.
-      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or EDR
-        tampering is the signal.
+      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from
+        scripts or unusual parents, often to find security drivers or vulnerable drivers to abuse.
+      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or
+        EDR tampering is the signal.
     references:
       - https://attack.mitre.org/techniques/T1652/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1652/T1652.yaml
-
   - id: 1f820eb3-0ab5-4625-97c9-49b5abcf17f6
     name: Loaded kernel extensions listed with kextstat
     description: Lists loaded kernel extensions with kextstat (on current macOS it hands over to kmutil showloaded).
@@ -152,14 +152,13 @@ tests:
       shell: sh
       command: 'true'
     analyst_notes:
-      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from scripts
-        or unusual parents, often to find security drivers or vulnerable drivers to abuse.
-      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or EDR
-        tampering is the signal.
+      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from
+        scripts or unusual parents, often to find security drivers or vulnerable drivers to abuse.
+      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or
+        EDR tampering is the signal.
     references:
       - https://attack.mitre.org/techniques/T1652/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1652/T1652.yaml
-
   - id: c07afc9f-3312-4602-8bd0-8a0b2faffaa9
     name: Kernel extensions found with kextfind
     description: Lists installed kernel extensions with kextfind.
@@ -193,10 +192,10 @@ tests:
       shell: sh
       command: 'true'
     analyst_notes:
-      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from scripts
-        or unusual parents, often to find security drivers or vulnerable drivers to abuse.
-      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or EDR
-        tampering is the signal.
+      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from
+        scripts or unusual parents, often to find security drivers or vulnerable drivers to abuse.
+      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or
+        EDR tampering is the signal.
     references:
       - https://attack.mitre.org/techniques/T1652/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1652/T1652.yaml

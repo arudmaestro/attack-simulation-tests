@@ -1,0 +1,245 @@
+attack_technique: T1053.003
+display_name: 'Scheduled Task/Job: Cron'
+tactics:
+  - execution
+  - persistence
+  - privilege-escalation
+description: |
+  Adversaries add cron jobs to run their code on a schedule as a user or as root: by replacing the user's crontab, or by dropping files into system cron folders and the spool directory.
+defenses:
+  - File integrity monitoring of cron folders and the cron spool, and logging crontab changes.
+tests:
+  - id: eef5ab9a-fbc5-4706-8a2f-1e4b8f96fa30
+    name: User crontab replaced from a file
+    description: Saves the user's crontab and replaces it with one that runs a script from /tmp every minute, with
+      crontab <file>.
+    source:
+      type: art
+      art_guid: 435057fb-74b1-410e-9403-d81baf194f75
+      art_name: Cron - Replace crontab with referenced file
+      changes: The original crontab (or its absence) is saved to a private folder and put back exactly in cleanup,
+        which is verified; ART restores from /tmp, which installs an empty crontab when there was none; the script
+        does not exist, so nothing runs; success checks the new entry is installed.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      command:
+        description: Command the cron entry runs.
+        type: string
+        default: /tmp/simtest-evil.sh
+    dependencies:
+      - check: command -v crontab >/dev/null 2>&1
+        shell: sh
+        description: crontab is installed
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1053.003"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        if [ ! -e "$d/saved" ] && [ ! -e "$d/none" ]; then crontab -l > "$d/saved" 2>/dev/null || { rm -f "$d/saved"; : > "$d/none"; }; fi
+        echo "* * * * * #{command}" > "$d/persistevil" && crontab "$d/persistevil" || exit 1
+        crontab -l | grep -qF "#{command}" || exit 1
+    success_criteria: The crontab runs the script every minute.
+    cleanup:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1053.003"
+        if [ -e "$d/saved" ]; then crontab "$d/saved" && rm -rf "$d"; elif [ -e "$d/none" ]; then crontab -r 2>/dev/null; rm -rf "$d"; fi
+        true
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1053.003" ] && ! crontab -l 2>/dev/null | grep -qF "#{command}"'
+    analyst_notes:
+      triage: crontab replaced or edited by scripts (crontab <file>), new files in /etc/cron.d, /etc/cron.{hourly,daily,weekly,monthly}
+        and /var/spool/cron/crontabs (file integrity monitoring, auditd), and cron jobs that run scripts from /tmp.
+      false_positives: Packages and configuration management add cron jobs; jobs running from /tmp or created by interactive
+        users are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1053/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.003/T1053.003.yaml
+
+  - id: efd6665b-9816-4ac5-a43f-3e56e4a39216
+    name: Script added to every periodic cron folder
+    description: Writes the same script into /etc/cron.hourly, daily, weekly and monthly, so it runs on every schedule.
+    source:
+      type: art
+      art_guid: b7d42afa-9086-4c8a-b7b0-8ea3faa6ebb0
+      art_name: Cron - Add script to all cron subfolders
+      changes: The script name must not exist in any of the folders; skipped where the folders do not exist (macOS
+        has none); cleanup removes all four and is verified; success checks all four were written.
+    platforms:
+      - macos
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      command:
+        description: Script contents.
+        type: string
+        default: echo 'Hello from SimTest' > /tmp/simtest-T1053.003.log
+      cron_script_name:
+        description: Script name.
+        type: string
+        default: simtest-persistevil
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -d /etc/cron.daily ] && [ ! -e /etc/cron.daily/#{cron_script_name} ] && [ -d /etc/cron.hourly ]
+          && [ ! -e /etc/cron.hourly/#{cron_script_name} ] && [ -d /etc/cron.monthly ] && [ ! -e /etc/cron.monthly/#{cron_script_name}
+          ] && [ -d /etc/cron.weekly ] && [ ! -e /etc/cron.weekly/#{cron_script_name} ]'
+        shell: sh
+        description: The four cron folders exist and do not contain the script
+    execute:
+      shell: bash
+      command: |
+        echo "#{command}" > /etc/cron.daily/#{cron_script_name} || exit 1
+        echo "#{command}" > /etc/cron.hourly/#{cron_script_name} || exit 1
+        echo "#{command}" > /etc/cron.monthly/#{cron_script_name} || exit 1
+        echo "#{command}" > /etc/cron.weekly/#{cron_script_name} || exit 1
+        [ -f /etc/cron.daily/#{cron_script_name} ] && [ -f /etc/cron.hourly/#{cron_script_name} ] && [ -f /etc/cron.monthly/#{cron_script_name} ] && [ -f /etc/cron.weekly/#{cron_script_name} ] || exit 1
+    success_criteria: The script is in all four folders.
+    cleanup:
+      shell: sh
+      command: |
+        rm -f /etc/cron.daily/#{cron_script_name} /etc/cron.hourly/#{cron_script_name} /etc/cron.monthly/#{cron_script_name} /etc/cron.weekly/#{cron_script_name} /tmp/simtest-T1053.003.log
+        true
+      verify: '[ ! -e /etc/cron.daily/#{cron_script_name} ] && [ ! -e /etc/cron.hourly/#{cron_script_name} ] && [
+        ! -e /etc/cron.monthly/#{cron_script_name} ] && [ ! -e /etc/cron.weekly/#{cron_script_name} ]'
+    analyst_notes:
+      triage: crontab replaced or edited by scripts (crontab <file>), new files in /etc/cron.d, /etc/cron.{hourly,daily,weekly,monthly}
+        and /var/spool/cron/crontabs (file integrity monitoring, auditd), and cron jobs that run scripts from /tmp.
+      false_positives: Packages and configuration management add cron jobs; jobs running from /tmp or created by interactive
+        users are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1053/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.003/T1053.003.yaml
+
+  - id: fdb25d0f-c2dd-464f-a545-6d3e27ff2ed9
+    name: Cron job added to /etc/cron.d
+    description: Writes a system cron job into /etc/cron.d that runs every five minutes as root.
+    source:
+      type: art
+      art_guid: 078e69eb-d9fb-450e-b9d0-2e118217c846
+      art_name: Cron - Add script to /etc/cron.d folder
+      changes: ART writes a shell command, not a cron line, into the file, so cron rejects it; this test writes a
+        valid cron line; the file must not exist beforehand; cleanup removes it and the log and is verified; success
+        checks the job was written.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      cron_line:
+        description: Cron line to write.
+        type: string
+        default: '*/5 * * * * root echo Hello from SimTest > /tmp/simtest-T1053.003.log'
+      cron_script_name:
+        description: File name.
+        type: string
+        default: simtest-persistevil
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -d /etc/cron.d ] && [ ! -e /etc/cron.d/#{cron_script_name} ]'
+        shell: sh
+        description: /etc/cron.d exists and the file does not
+    execute:
+      shell: sh
+      command: |
+        echo "#{cron_line}" > /etc/cron.d/#{cron_script_name} || exit 1
+        grep -q "root" /etc/cron.d/#{cron_script_name} || exit 1
+    success_criteria: The cron job is in /etc/cron.d.
+    cleanup:
+      shell: sh
+      command: |
+        rm -f /etc/cron.d/#{cron_script_name} /tmp/simtest-T1053.003.log
+        true
+      verify: '[ ! -e /etc/cron.d/#{cron_script_name} ]'
+    analyst_notes:
+      triage: crontab replaced or edited by scripts (crontab <file>), new files in /etc/cron.d, /etc/cron.{hourly,daily,weekly,monthly}
+        and /var/spool/cron/crontabs (file integrity monitoring, auditd), and cron jobs that run scripts from /tmp.
+      false_positives: Packages and configuration management add cron jobs; jobs running from /tmp or created by interactive
+        users are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1053/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.003/T1053.003.yaml
+
+  - id: cd352a5c-bc5a-4b4e-bca7-c076203b106a
+    name: Crontab file written directly into /var/spool/cron/crontabs
+    description: Writes a crontab file directly into /var/spool/cron/crontabs instead of using the crontab command,
+      which skips crontab's own logging.
+    source:
+      type: art
+      art_guid: 2d943c18-e74a-44bf-936f-25ade6cccab4
+      art_name: Cron - Add script to /var/spool/cron/crontabs/ folder
+      changes: ART writes a shell command, not a cron line; this test writes a valid cron line into a crontab named
+        after a user that does not exist, so cron never runs it; the file must not exist beforehand; cleanup removes
+        it and is verified; success checks the file was written.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      cron_line:
+        description: Cron line to write.
+        type: string
+        default: '*/5 * * * * echo Hello from SimTest > /tmp/simtest-T1053.003.log'
+      cron_script_name:
+        description: Crontab (user) name.
+        type: string
+        default: simtest-persistevil
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -d /var/spool/cron/crontabs ] && [ ! -e /var/spool/cron/crontabs/#{cron_script_name} ] && ! id #{cron_script_name}
+          >/dev/null 2>&1'
+        shell: sh
+        description: /var/spool/cron/crontabs exists (Debian family), the file does not, and no account has that name
+    execute:
+      shell: bash
+      command: |
+        echo "#{cron_line}" >> /var/spool/cron/crontabs/#{cron_script_name} || exit 1
+        [ -s /var/spool/cron/crontabs/#{cron_script_name} ] || exit 1
+    success_criteria: The crontab file is written.
+    cleanup:
+      shell: sh
+      command: |
+        rm -f /var/spool/cron/crontabs/#{cron_script_name}
+        true
+      verify: '[ ! -e /var/spool/cron/crontabs/#{cron_script_name} ]'
+    analyst_notes:
+      triage: crontab replaced or edited by scripts (crontab <file>), new files in /etc/cron.d, /etc/cron.{hourly,daily,weekly,monthly}
+        and /var/spool/cron/crontabs (file integrity monitoring, auditd), and cron jobs that run scripts from /tmp.
+      false_positives: Packages and configuration management add cron jobs; jobs running from /tmp or created by interactive
+        users are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1053/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.003/T1053.003.yaml

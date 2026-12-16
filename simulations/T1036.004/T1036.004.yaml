@@ -1,0 +1,218 @@
+attack_technique: T1036.004
+display_name: 'Masquerading: Masquerade Task or Service'
+tactics:
+  - stealth
+description: |
+  Adversaries name their tasks, services and processes after legitimate ones (win32times next to W32Time) or rename processes at run time so they blend in, and on Linux can make a process look like a kernel thread through /proc bind mounts.
+defenses:
+  - Comparing task and service names with their binaries, and alerting on /proc bind mounts.
+tests:
+  - id: d3029b55-f428-4c70-b77f-98848c188b0b
+    name: Scheduled task named like the Windows Time service (win32times)
+    description: Creates a SYSTEM scheduled task called win32times, close to the real W32Time service, that would
+      run a PowerShell script daily.
+    source:
+      type: art
+      art_guid: f9f2fe59-96f7-4a7d-ba9f-a9783200d4c9
+      art_name: Creating W32Time similar named service using schtasks
+      changes: The task must not exist beforehand; it is deleted in cleanup, which is verified, before its first daily
+        run; success checks the task was created.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |
+          schtasks /query /tn win32times >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: No task named win32times exists
+    execute:
+      shell: cmd
+      command: |
+        schtasks /create /ru system /sc daily /tr "cmd /c powershell.exe -ep bypass -file c:\T1036.004_NonExistingScript.ps1" /tn win32times /f || exit /b 1
+        schtasks /query /tn win32times || exit /b 1
+    success_criteria: The look-alike task exists.
+    cleanup:
+      shell: cmd
+      command: |
+        schtasks /tn win32times /delete /f >nul 2>&1
+        exit /b 0
+      verify: |
+        schtasks /query /tn win32times >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Scheduled tasks and services whose names imitate Windows ones (win32times next to W32Time), with binary
+        paths in odd places; Linux processes whose name (comm) differs from their executable, and bind mounts over
+        /proc/<pid> that make a process look like a kernel thread.
+      false_positives: Few legitimate tasks imitate system names; comparing names with binary paths and signatures
+        is the check.
+    references:
+      - https://attack.mitre.org/techniques/T1036/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.004/T1036.004.yaml
+
+  - id: e35da750-1f41-4863-8d21-61c6297d9630
+    name: Service named like the Windows Time service (win32times)
+    description: Creates a service called win32times, close to the real W32Time, whose binary path starts a script.
+    source:
+      type: art
+      art_guid: b721c6ef-472c-4263-a0d9-37f1f4ecff66
+      art_name: Creating W32Time similar named service using sc
+      changes: The service must not exist beforehand and is never started; it is deleted in cleanup, which is verified;
+        success checks the service was created.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |
+          sc query win32times >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: No service named win32times exists
+    execute:
+      shell: cmd
+      command: |
+        sc create win32times binPath= "cmd /c start c:\T1036.004_NonExistingScript.ps1" || exit /b 1
+        sc qc win32times || exit /b 1
+    success_criteria: The look-alike service exists.
+    cleanup:
+      shell: cmd
+      command: |
+        sc delete win32times >nul 2>&1
+        exit /b 0
+      verify: |
+        sc query win32times >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Scheduled tasks and services whose names imitate Windows ones (win32times next to W32Time), with binary
+        paths in odd places; Linux processes whose name (comm) differs from their executable, and bind mounts over
+        /proc/<pid> that make a process look like a kernel thread.
+      false_positives: Few legitimate tasks imitate system names; comparing names with binary paths and signatures
+        is the check.
+    references:
+      - https://attack.mitre.org/techniques/T1036/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.004/T1036.004.yaml
+
+  - id: 4c6d3656-6884-40f0-a29b-ad05cb5b1328
+    name: Process renamed with prctl(PR_SET_NAME)
+    description: Compiles ART's small program that renames itself to 'totally_legit' with prctl(PR_SET_NAME), runs
+      it and checks the process list shows the new name.
+    source:
+      type: art
+      art_guid: f0e3aaea-5cd9-4db6-a077-631dd19b27a8
+      art_name: linux rename /proc/pid/comm using prctl
+      changes: ART's source comes from the hash-pinned manifest and is compiled in a private folder instead of /tmp;
+        the check lists every process (ART's plain ps shows only the terminal's processes, and a test has no terminal);
+        success checks the renamed process appears; cleanup removes the folder and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1036-004-prctl
+      - check: command -v cc >/dev/null 2>&1
+        shell: sh
+        description: A C compiler is installed
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1036.004"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        cc -o "$d/T1036_004_prctl_rename" "#{tool:art-t1036-004-prctl}" || exit 1
+        "$d/T1036_004_prctl_rename" &
+        sleep 1
+        ps -e -o comm | grep -q "^totally_legit" || exit 1
+        wait
+    success_criteria: The process shows up as totally_legit.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1036.004"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1036.004" ]'
+    analyst_notes:
+      triage: Scheduled tasks and services whose names imitate Windows ones (win32times next to W32Time), with binary
+        paths in odd places; Linux processes whose name (comm) differs from their executable, and bind mounts over
+        /proc/<pid> that make a process look like a kernel thread.
+      false_positives: Few legitimate tasks imitate system names; comparing names with binary paths and signatures
+        is the check.
+    references:
+      - https://attack.mitre.org/techniques/T1036/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.004/T1036.004.yaml
+
+  - id: e6be2782-7f67-4070-8c7b-24513c0ea2bc
+    name: Process hidden by bind-mounting a kernel thread's /proc entry over it
+    description: Starts a busy loop and bind-mounts a random kernel thread's /proc/<pid> directory over the loop's,
+      so ps shows the kernel thread instead.
+    source:
+      type: art
+      art_guid: ad4b73c2-d6e2-4d8b-9868-4c6f55906e01
+      art_name: Hiding a malicious process with bind mounts
+      changes: ART never unmounts the bind mount, which hides that /proc entry until reboot; cleanup unmounts it and
+        stops the loop, and is verified; the PID file is in a private folder instead of /tmp; success checks /proc/<pid>
+        now shows the kernel thread's name.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: command -v shuf >/dev/null 2>&1
+        shell: sh
+        description: shuf is installed
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1036.004"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        (while true; do :; done) &
+        EVIL=$!
+        echo $EVIL > "$d/evil_pid.txt"
+        K=$(ps -ef | grep "\[.*\]" | grep -v grep | awk '{print $2}' | shuf -n 1)
+        echo $K > "$d/kernel_pid.txt"
+        mount -B /proc/$K /proc/$EVIL || exit 1
+        [ "$(cat /proc/$EVIL/comm)" = "$(cat /proc/$K/comm)" ] || exit 1
+        echo "PID $EVIL now looks like $(cat /proc/$EVIL/comm)"
+    success_criteria: The process looks like a kernel thread.
+    cleanup:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1036.004"
+        if [ -f "$d/evil_pid.txt" ]; then E=$(cat "$d/evil_pid.txt"); umount /proc/$E 2>/dev/null; kill $E 2>/dev/null; fi
+        rm -rf "$d"
+        true
+      verify: '! grep -q " /proc/[0-9]* " /proc/self/mountinfo 2>/dev/null && [ ! -e "${TMPDIR:-/tmp}/simtest-T1036.004"
+        ]'
+    analyst_notes:
+      triage: Scheduled tasks and services whose names imitate Windows ones (win32times next to W32Time), with binary
+        paths in odd places; Linux processes whose name (comm) differs from their executable, and bind mounts over
+        /proc/<pid> that make a process look like a kernel thread. Bind mounts over /proc in /proc/self/mountinfo.
+      false_positives: None.
+    references:
+      - https://attack.mitre.org/techniques/T1036/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.004/T1036.004.yaml

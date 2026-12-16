@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 133 |
+| Curated | 145 |
 | In progress | 0 |
 | Drafted | 0 |
-| Not started | 220 |
+| Not started | 208 |
 | No ART coverage | 353 |
-| ART tests ported or excluded | 1499 / 1950 |
+| ART tests ported or excluded | 1547 / 1950 |
 | Original tests (beyond ART) | 1 |
-| Tests lab validated | 0 / 1479 |
+| Tests lab validated | 0 / 1527 |
 
 ## By tactic
 
@@ -24,17 +24,17 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | reconnaissance | 46 | 0 | 2 |
 | resource-development | 51 | 0 | 0 |
 | initial-access | 22 | 1 | 15 |
-| execution | 66 | 13 | 56 |
-| persistence | 113 | 18 | 117 |
-| privilege-escalation | 96 | 18 | 112 |
-| stealth | 151 | 33 | 110 |
+| execution | 66 | 15 | 48 |
+| persistence | 113 | 19 | 113 |
+| privilege-escalation | 96 | 20 | 104 |
+| stealth | 151 | 38 | 90 |
 | defense-impairment | 57 | 14 | 30 |
 | credential-access | 68 | 17 | 57 |
 | discovery | 49 | 27 | 25 |
-| lateral-movement | 23 | 1 | 24 |
+| lateral-movement | 23 | 2 | 20 |
 | collection | 41 | 5 | 28 |
-| command-and-control | 45 | 5 | 28 |
-| exfiltration | 20 | 1 | 21 |
+| command-and-control | 45 | 7 | 20 |
+| exfiltration | 20 | 3 | 13 |
 | impact | 33 | 6 | 6 |
 
 ## Techniques
@@ -71,7 +71,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1020.001 | Automated Exfiltration: Traffic Duplication | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1021 | Remote Services | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1021.001](simulations/T1021.001/T1021.001.md) | Remote Services: Remote Desktop Protocol | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
-| T1021.002 | Remote Services: SMB/Windows Admin Shares | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1021.002](simulations/T1021.002/T1021.002.md) | Remote Services: SMB/Windows Admin Shares | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1021.003 | Remote Services: Distributed Component Object Model | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1021.004 | Remote Services: SSH | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1021.005 | Remote Services: VNC | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -81,7 +81,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1025 | Data from Removable Media | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1027](simulations/T1027/T1027.md) | Obfuscated Files or Information | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | T1027.001 | Obfuscated Files or Information: Binary Padding | Not started | 3 | 0 | 0 | 0 | 0 | - |
-| T1027.002 | Obfuscated Files or Information: Software Packing | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1027.002](simulations/T1027.002/T1027.002.md) | Obfuscated Files or Information: Software Packing | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1027.003 | Obfuscated Files or Information: Steganography | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1027.004](simulations/T1027.004/T1027.004.md) | Obfuscated Files or Information: Compile After Delivery | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1027.005 | Obfuscated Files or Information: Indicator Removal from Tools | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -92,7 +92,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1027.010 | Obfuscated Files or Information: Command Obfuscation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1027.011 | Obfuscated Files or Information: Fileless Storage | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1027.012 | Obfuscated Files or Information: LNK Icon Smuggling | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1027.013 | Obfuscated Files or Information: Encrypted/Encoded File | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1027.013](simulations/T1027.013/T1027.013.md) | Obfuscated Files or Information: Encrypted/Encoded File | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1027.014 | Obfuscated Files or Information: Polymorphic Code | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1027.015 | Obfuscated Files or Information: Compression | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1027.016 | Obfuscated Files or Information: Junk Code Insertion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -105,8 +105,8 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1036.001 | Masquerading: Invalid Code Signature | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1036.002 | Masquerading: Right-to-Left Override | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | [T1036.003](simulations/T1036.003/T1036.003.md) | Masquerading: Rename Legitimate Utilities | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
-| T1036.004 | Masquerading: Masquerade Task or Service | Not started | 4 | 0 | 0 | 0 | 0 | - |
-| T1036.005 | Masquerading: Match Legitimate Resource Name or Location | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1036.004](simulations/T1036.004/T1036.004.md) | Masquerading: Masquerade Task or Service | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
+| [T1036.005](simulations/T1036.005/T1036.005.md) | Masquerading: Match Legitimate Resource Name or Location | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1036.006 | Masquerading: Space after Filename | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1036.007 | Masquerading: Double File Extension | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1036.008 | Masquerading: Masquerade File Type | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -125,16 +125,16 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1041 | Exfiltration Over C2 Channel | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | [T1046](simulations/T1046/T1046.md) | Network Service Discovery | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
 | [T1047](simulations/T1047/T1047.md) | Windows Management Instrumentation | Curated | 12 | 12 | 0 | 0 | 0 | 0/12 |
-| T1048 | Exfiltration Over Alternative Protocol | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1048](simulations/T1048/T1048.md) | Exfiltration Over Alternative Protocol | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1048.001 | Exfiltration Over Alternative Protocol: Exfiltration Over Symmetric Encrypted Non-C2 Protocol | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1048.002 | Exfiltration Over Alternative Protocol: Exfiltration Over Asymmetric Encrypted Non-C2 Protocol | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1048.002](simulations/T1048.002/T1048.002.md) | Exfiltration Over Alternative Protocol: Exfiltration Over Asymmetric Encrypted Non-C2 Protocol | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | [T1048.003](simulations/T1048.003/T1048.003.md) | Exfiltration Over Alternative Protocol: Exfiltration Over Unencrypted Non-C2 Protocol | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | [T1049](simulations/T1049/T1049.md) | System Network Connections Discovery | Curated | 7 | 7 | 0 | 0 | 0 | 0/7 |
 | T1052 | Exfiltration Over Physical Medium | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1052.001 | Exfiltration Over Physical Medium: Exfiltration over USB | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1053 | Scheduled Task/Job | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1053.002 | Scheduled Task/Job: At | Not started | 3 | 0 | 0 | 0 | 0 | - |
-| T1053.003 | Scheduled Task/Job: Cron | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1053.003](simulations/T1053.003/T1053.003.md) | Scheduled Task/Job: Cron | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | [T1053.005](simulations/T1053.005/T1053.005.md) | Scheduled Task/Job: Scheduled Task | Curated | 14 | 14 | 0 | 0 | 0 | 0/14 |
 | T1053.006 | Scheduled Task/Job: Systemd Timers | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1053.007 | Scheduled Task/Job: Container Orchestration Job | Not started | 2 | 0 | 0 | 0 | 0 | - |
@@ -147,7 +147,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1055.008 | Process Injection: Ptrace System Calls | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1055.009](simulations/T1055.009/T1055.009.md) | Process Injection: Proc Memory | Curated | 6 | 6 | 0 | 0 | 0 | 0/6 |
 | T1055.011 | Process Injection: Extra Window Memory Injection | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1055.012 | Process Injection: Process Hollowing | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1055.012](simulations/T1055.012/T1055.012.md) | Process Injection: Process Hollowing | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1055.013 | Process Injection: Process Doppelgänging | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1055.014 | Process Injection: VDSO Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1055.015 | Process Injection: ListPlanting | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -163,7 +163,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1059.003](simulations/T1059.003/T1059.003.md) | Command and Scripting Interpreter: Windows Command Shell | Curated | 6 | 6 | 0 | 0 | 0 | 0/6 |
 | [T1059.004](simulations/T1059.004/T1059.004.md) | Command and Scripting Interpreter: Unix Shell | Curated | 17 | 17 | 0 | 0 | 0 | 0/17 |
 | T1059.005 | Command and Scripting Interpreter: Visual Basic | Not started | 3 | 0 | 0 | 0 | 0 | - |
-| T1059.006 | Command and Scripting Interpreter: Python | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1059.006](simulations/T1059.006/T1059.006.md) | Command and Scripting Interpreter: Python | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | [T1059.007](simulations/T1059.007/T1059.007.md) | Command and Scripting Interpreter: JavaScript | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1059.008 | Command and Scripting Interpreter: Network Device CLI | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1059.009 | Command and Scripting Interpreter: Cloud API | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -189,7 +189,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1071.001 | Application Layer Protocol: Web Protocols | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1071.002 | Application Layer Protocol: File Transfer Protocols | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1071.003 | Application Layer Protocol: Mail Protocols | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1071.004 | Application Layer Protocol: DNS | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1071.004](simulations/T1071.004/T1071.004.md) | Application Layer Protocol: DNS | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1071.005 | Application Layer Protocol: Publish/Subscribe Protocols | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1072 | Software Deployment Tools | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1074 | Data Staged | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -211,7 +211,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1090 | Proxy | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1090.001 | Proxy: Internal Proxy | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1090.002 | Proxy: External Proxy | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1090.003 | Proxy: Multi-hop Proxy | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1090.003](simulations/T1090.003/T1090.003.md) | Proxy: Multi-hop Proxy | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1090.004 | Proxy: Domain Fronting | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1091 | Replication Through Removable Media | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1092 | Communication Through Removable Media | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |

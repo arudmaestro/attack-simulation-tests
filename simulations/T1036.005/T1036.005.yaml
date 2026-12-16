@@ -1,0 +1,249 @@
+attack_technique: T1036.005
+display_name: 'Masquerading: Match Legitimate Resource Name or Location'
+tactics:
+  - stealth
+description: |
+  Adversaries give their files and processes the names of legitimate ones, or copy legitimate binaries under new names, so lists and rules that trust names are fooled.
+defenses:
+  - Checking binaries' signatures and original file names, not just their names and paths.
+tests:
+  - id: d07694fd-48ce-453f-9bc6-9aa6808c7fbe
+    name: Program run from a directory named '...'
+    description: Copies sh into a directory named '...' in the user's home, which looks like the parent-directory
+      entry in listings, and runs it from there.
+    source:
+      type: art
+      art_guid: 812c3ab8-94b0-4698-a9bf-9420af23ce24
+      art_name: Execute a process from a directory masquerading as the current parent directory
+      changes: The directory must not exist beforehand; success checks the copy ran; cleanup removes it and is verified.
+        On current macOS, launch constraints kill copies of Apple binaries run from other folders; the test then
+        reports PREVENTED.
+    platforms:
+      - macos
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      test_message:
+        description: Message the copy prints.
+        type: string
+        default: Hello from SimTest T1036.005
+    dependencies:
+      - check: '[ ! -e "$HOME/..." ]'
+        shell: sh
+        description: No '...' directory exists in the home folder
+    execute:
+      shell: sh
+      command: |
+        mkdir "$HOME/..." || exit 1
+        cp "$(command -v sh)" "$HOME/.../sh" || exit 1
+        out=$("$HOME/.../sh" -c "echo #{test_message}"); rc=$?
+        echo "$out"
+        if [ $rc -eq 137 ] && [ "$(uname)" = Darwin ]; then echo "The copy has been blocked by macOS launch constraints (Apple binaries only run from their own location)"; exit 1; fi
+        [ "$out" = "#{test_message}" ] || exit 1
+    success_criteria: The copy in '...' runs; on current macOS the system blocks it, which is reported as prevented.
+    cleanup:
+      shell: sh
+      command: |
+        rm -f "$HOME/.../sh"
+        rmdir "$HOME/..." 2>/dev/null
+        true
+      verify: '[ ! -e "$HOME/..." ]'
+    analyst_notes:
+      triage: Executables with system names in the wrong place (svchost.exe outside System32, renamed cmd.exe or
+        wmic.exe in TEMP), signed binaries whose original file name (PE OriginalFileName) differs from their name,
+        processes started from directories named '...' on Linux and macOS, and Run keys pointing at such copies.
+      false_positives: Portable and renamed tools exist, but system binary names outside system folders, and OriginalFileName
+        mismatches, are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1036/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.005/T1036.005.yaml
+  - id: 5ffa328f-eff7-4e41-ac68-772ee404ff1d
+    name: Program named svchost.exe compiled and run from C:\Windows\Temp
+    description: Compiles a small C# program with Add-Type as C:\Windows\Temp\svchost.exe and runs it, so a non-Microsoft
+      binary carries a system process name.
+    source:
+      type: art
+      art_guid: 35eb8d16-9820-4423-a2a1-90c4f5edd9ca
+      art_name: Masquerade as a built-in system executable
+      changes: The file must not exist beforehand; the program runs in the same console and exits; success checks
+        it ran and exited 0; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      executable_filepath:
+        description: Where to write the program.
+        type: string
+        default: $Env:windir\Temp\svchost.exe
+    dependencies:
+      - check: if (Test-Path "#{executable_filepath}") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The file does not already exist
+    execute:
+      shell: powershell
+      command: |
+        Add-Type -TypeDefinition @'
+        public class Test {
+            public static void Main(string[] args) {
+                System.Console.WriteLine("tweet, tweet");
+            }
+        }
+        '@ -OutputAssembly "#{executable_filepath}" -OutputType ConsoleApplication
+        $p = Start-Process -FilePath "#{executable_filepath}" -NoNewWindow -Wait -PassThru
+        if ($p.ExitCode -ne 0) { exit 1 }
+        exit 0
+    success_criteria: The fake svchost.exe runs.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "#{executable_filepath}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "#{executable_filepath}")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Executables with system names in the wrong place (svchost.exe outside System32, renamed cmd.exe or
+        wmic.exe in TEMP), signed binaries whose original file name (PE OriginalFileName) differs from their name,
+        processes started from directories named '...' on Linux and macOS, and Run keys pointing at such copies.
+        svchost.exe outside System32, or whose parent is not services.exe.
+      false_positives: Portable and renamed tools exist, but system binary names outside system folders, and OriginalFileName
+        mismatches, are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1036/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.005/T1036.005.yaml
+  - id: 0471196c-c2f9-46fc-b527-1a1b60e34eb4
+    name: cmd.exe copied as VEDetector.exe, started and added to the Run key
+    description: Copies cmd.exe to TEMP as VEDetector.exe, adds it to the machine's Run key and starts it, imitating
+      a Visual Studio component.
+    source:
+      type: art
+      art_guid: 03ae82a6-9fa0-465b-91df-124d8ca5c4e8
+      art_name: Masquerading cmd.exe as VEDetector.exe
+      changes: The runner saves and restores the Run value exactly; VEDetector.exe must not exist beforehand; only
+        the VEDetector.exe the test started is stopped; success checks it ran and the Run value is set; cleanup
+        removes the copy and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      source_file:
+        description: Program to copy.
+        type: string
+        default: $env:SystemRoot\System32\cmd.exe
+    dependencies:
+      - check: if (Test-Path "$env:TEMP\VEDetector.exe") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: VEDetector.exe does not already exist in TEMP
+    registry:
+      - key: HKLM\Software\Microsoft\Windows\CurrentVersion\Run
+        value: VEDetector
+    execute:
+      shell: powershell
+      command: |
+        Copy-Item -Path "#{source_file}" -Destination "$env:TEMP\VEDetector.exe" -Force
+        New-ItemProperty -Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "VEDetector" -Value "$env:TEMP\VEDetector.exe" -PropertyType String -Force | Out-Null
+        $p = Start-Process -FilePath "$env:TEMP\VEDetector.exe" -PassThru
+        Start-Sleep -Seconds 3
+        $ok = -not $p.HasExited -and ((Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Run").VEDetector -eq "$env:TEMP\VEDetector.exe")
+        if (-not $ok) { exit 1 }
+        exit 0
+    success_criteria: The renamed cmd.exe runs and is registered to start at logon.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-Process -Name VEDetector -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$env:TEMP\VEDetector.exe" } | Stop-Process -Force
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\VEDetector.exe" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\VEDetector.exe") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Executables with system names in the wrong place (svchost.exe outside System32, renamed cmd.exe or
+        wmic.exe in TEMP), signed binaries whose original file name (PE OriginalFileName) differs from their name,
+        processes started from directories named '...' on Linux and macOS, and Run keys pointing at such copies.
+        The PE OriginalFileName of VEDetector.exe is Cmd.Exe.
+      false_positives: Portable and renamed tools exist, but system binary names outside system folders, and OriginalFileName
+        mismatches, are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1036/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.005/T1036.005.yaml
+  - id: ee04ccf7-8197-403d-b36b-cd3c5d0a78f6
+    name: wmic.exe copied as ncv.exe and run from TEMP
+    description: Copies wmic.exe into a TEMP folder as ncv.exe and runs it to query the operating system, so rules
+      keyed on wmic.exe miss it.
+    source:
+      type: art
+      art_guid: 9ce7d442-9b1e-43a3-87ea-55038ce79aa2
+      art_name: WMIC masquerade as ncv.exe in temp directory
+      changes: Skipped where wmic.exe is missing (recent Windows 11); success checks the renamed wmic answered;
+        cleanup removes the folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      temp_dir:
+        description: Folder for the copy.
+        type: string
+        default: $env:TEMP\simtest-T1036_005
+      source_exe:
+        description: Program to copy.
+        type: string
+        default: $env:SystemRoot\System32\wbem\wmic.exe
+      masqueraded_name:
+        description: Name for the copy.
+        type: string
+        default: ncv.exe
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present
+    execute:
+      shell: powershell
+      command: |
+        $dir = "#{temp_dir}"
+        $target = Join-Path $dir "#{masqueraded_name}"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Copy-Item -Path "#{source_exe}" -Destination $target -Force
+        $out = & $target os get Caption,Version | Out-String
+        Write-Output $out
+        if ($out -notmatch "Version") { exit 1 }
+        exit 0
+    success_criteria: The renamed wmic answers.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "#{temp_dir}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "#{temp_dir}")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Executables with system names in the wrong place (svchost.exe outside System32, renamed cmd.exe or
+        wmic.exe in TEMP), signed binaries whose original file name (PE OriginalFileName) differs from their name,
+        processes started from directories named '...' on Linux and macOS, and Run keys pointing at such copies.
+        The PE OriginalFileName of ncv.exe is wmic.exe.
+      false_positives: Portable and renamed tools exist, but system binary names outside system folders, and OriginalFileName
+        mismatches, are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1036/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.005/T1036.005.yaml

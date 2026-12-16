@@ -1,0 +1,201 @@
+attack_technique: T1027.002
+display_name: 'Obfuscated Files or Information: Software Packing'
+tactics:
+  - stealth
+description: |
+  Adversaries pack executables with UPX or custom packers so their code only appears in memory, and alter packer headers so standard unpackers and scanners fail.
+defenses:
+  - Scanning that unpacks or emulates packed binaries, and alerting on packed binaries in user-writable folders.
+tests:
+  - id: 1b6957cd-2c7d-4290-af1c-3afbacf37f70
+    name: UPX-packed binary run (Linux)
+    description: Runs a small program packed with UPX, which compresses it so its contents are not visible to static
+      scanning.
+    source:
+      type: art
+      art_guid: 11c46cd8-e471-450e-acb8-52a1216ae6a4
+      art_name: Binary simply packed by UPX (linux)
+      changes: ART's packed binary comes from the hash-pinned manifest and is copied to a private temporary folder
+        instead of /tmp/packed_bin; success checks it ran and printed its message; cleanup removes it and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1027-002-linux-upx
+      - check: '[ "$(uname -m)" = x86_64 ] || [ "$(uname)" = Darwin ]'
+        shell: sh
+        description: x86-64 host (Apple silicon Macs run it with Rosetta)
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1027.002"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        cp "#{tool:art-t1027-002-linux-upx}" "$d/packed_bin" && chmod +x "$d/packed_bin" || exit 1
+        "$d/packed_bin" | tee "$d/out.txt"
+        grep -q "cake is a lie" "$d/out.txt" || exit 1
+    success_criteria: The packed binary runs.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1027.002"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1027.002" ]'
+    analyst_notes:
+      triage: Executables packed with UPX or modified UPX headers (high entropy, UPX section names or their removal),
+        run from temporary folders; file scanners that cannot unpack modified headers.
+      false_positives: Some legitimate tools are UPX-packed; packed binaries in TEMP, especially with altered headers,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.002/T1027.002.yaml
+  - id: 0214b7c3-142f-48ec-b228-afdf95a4e5d0
+    name: UPX-packed binary with altered headers run (Linux)
+    description: Runs a UPX-packed program whose UPX headers have been altered, so upx -d and many scanners cannot
+      unpack it.
+    source:
+      type: art
+      art_guid: f06197f8-ff46-48c2-a0c6-afc1b50665e1
+      art_name: Binary packed by UPX, with modified headers (linux)
+      changes: ART's packed binary comes from the hash-pinned manifest and is copied to a private temporary folder
+        instead of /tmp/packed_bin; success checks it ran and printed its message; cleanup removes it and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1027-002-linux-upx-mod
+      - check: '[ "$(uname -m)" = x86_64 ] || [ "$(uname)" = Darwin ]'
+        shell: sh
+        description: x86-64 host (Apple silicon Macs run it with Rosetta)
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1027.002"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        cp "#{tool:art-t1027-002-linux-upx-mod}" "$d/packed_bin" && chmod +x "$d/packed_bin" || exit 1
+        "$d/packed_bin" | tee "$d/out.txt"
+        grep -q "cake is a lie" "$d/out.txt" || exit 1
+    success_criteria: The packed binary runs.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1027.002"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1027.002" ]'
+    analyst_notes:
+      triage: Executables packed with UPX or modified UPX headers (high entropy, UPX section names or their removal),
+        run from temporary folders; file scanners that cannot unpack modified headers.
+      false_positives: Some legitimate tools are UPX-packed; packed binaries in TEMP, especially with altered headers,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.002/T1027.002.yaml
+  - id: fd68b3b0-ef32-43ef-aa2d-29b1b131d884
+    name: UPX-packed binary run (macOS)
+    description: Runs a small program packed with UPX, which compresses it so its contents are not visible to static
+      scanning.
+    source:
+      type: art
+      art_guid: b16ef901-00bb-4dda-b4fc-a04db5067e20
+      art_name: Binary simply packed by UPX
+      changes: ART's packed binary comes from the hash-pinned manifest and is copied to a private temporary folder
+        instead of /tmp/packed_bin; success checks it ran and printed its message; cleanup removes it and is verified.
+        Current macOS kills UPX-packed Mach-O programs before they run; the test then reports PREVENTED instead
+        of FAILED.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1027-002-darwin-upx
+      - check: '[ "$(uname -m)" = x86_64 ] || [ "$(uname)" = Darwin ]'
+        shell: sh
+        description: x86-64 host (Apple silicon Macs run it with Rosetta)
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1027.002"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        cp "#{tool:art-t1027-002-darwin-upx}" "$d/packed_bin" && chmod +x "$d/packed_bin" || exit 1
+        "$d/packed_bin" > "$d/out.txt"; rc=$?
+        cat "$d/out.txt"
+        if [ $rc -eq 137 ]; then echo "The packed binary has been blocked by macOS (killed with SIGKILL before it ran)"; exit 1; fi
+        grep -q "cake is a lie" "$d/out.txt" || exit 1
+    success_criteria: The packed binary runs; on current macOS the system blocks it, which is reported as prevented.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1027.002"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1027.002" ]'
+    analyst_notes:
+      triage: Executables packed with UPX or modified UPX headers (high entropy, UPX section names or their removal),
+        run from temporary folders; file scanners that cannot unpack modified headers.
+      false_positives: Some legitimate tools are UPX-packed; packed binaries in TEMP, especially with altered headers,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.002/T1027.002.yaml
+  - id: b04117cb-7bd9-4cfe-aa92-d801aa8ad73e
+    name: UPX-packed binary with altered headers run (macOS)
+    description: Runs a UPX-packed program whose UPX headers have been altered, so upx -d and many scanners cannot
+      unpack it.
+    source:
+      type: art
+      art_guid: 4d46e16b-5765-4046-9f25-a600d3e65e4d
+      art_name: Binary packed by UPX, with modified headers
+      changes: ART's packed binary comes from the hash-pinned manifest and is copied to a private temporary folder
+        instead of /tmp/packed_bin; success checks it ran and printed its message; cleanup removes it and is verified.
+        Current macOS kills UPX-packed Mach-O programs before they run; the test then reports PREVENTED instead
+        of FAILED.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1027-002-darwin-upx-mod
+      - check: '[ "$(uname -m)" = x86_64 ] || [ "$(uname)" = Darwin ]'
+        shell: sh
+        description: x86-64 host (Apple silicon Macs run it with Rosetta)
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1027.002"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        cp "#{tool:art-t1027-002-darwin-upx-mod}" "$d/packed_bin" && chmod +x "$d/packed_bin" || exit 1
+        "$d/packed_bin" > "$d/out.txt"; rc=$?
+        cat "$d/out.txt"
+        if [ $rc -eq 137 ]; then echo "The packed binary has been blocked by macOS (killed with SIGKILL before it ran)"; exit 1; fi
+        grep -q "cake is a lie" "$d/out.txt" || exit 1
+    success_criteria: The packed binary runs; on current macOS the system blocks it, which is reported as prevented.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1027.002"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1027.002" ]'
+    analyst_notes:
+      triage: Executables packed with UPX or modified UPX headers (high entropy, UPX section names or their removal),
+        run from temporary folders; file scanners that cannot unpack modified headers.
+      false_positives: Some legitimate tools are UPX-packed; packed binaries in TEMP, especially with altered headers,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.002/T1027.002.yaml

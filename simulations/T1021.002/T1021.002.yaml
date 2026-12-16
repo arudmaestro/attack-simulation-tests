@@ -1,0 +1,247 @@
+attack_technique: T1021.002
+display_name: 'Remote Services: SMB/Windows Admin Shares'
+tactics:
+  - lateral-movement
+description: |
+  Adversaries use the administrative shares C$, ADMIN$ and IPC$ with valid credentials to copy tools to other hosts, run them as services (PsExec and its clones) and collect their output.
+defenses:
+  - Restricting admin shares to jump hosts and alerting on executables written to ADMIN$.
+tests:
+  - id: 9a8b7dda-9ea0-4aba-ab05-988ef83e67c6
+    name: Administrative share connected with net use
+    description: Connects to a host's C$ administrative share with net use, the first step of copying tools to another
+      host.
+    source:
+      type: art
+      art_guid: 3386975b-367a-4fbb-9d77-4dcf3639ffd3
+      art_name: Map admin share
+      changes: Connects with the current account unless use_test_account is yes (ART puts a fixed password in an input);
+        the host defaults to this computer; success checks the connection is listed; cleanup disconnects it and is
+        verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      computer_name:
+        description: Host whose share to connect to.
+        type: string
+        default: $env:COMPUTERNAME
+      share_name:
+        description: Share.
+        type: string
+        default: C$
+      use_test_account:
+        description: Set to yes to connect with SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD instead
+          of the current account.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: if ("#{use_test_account}" -ne "yes" -or ($env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: If use_test_account is yes, SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD are set
+    execute:
+      shell: powershell
+      command: |
+        $unc = "\\#{computer_name}\#{share_name}"
+        if ("#{use_test_account}" -eq "yes") { net use $unc $env:SIMTEST_DOMAIN_TEST_PASSWORD /u:$env:SIMTEST_DOMAIN_TEST_USER } else { net use $unc }
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if (-not ((net use | Out-String) -match [regex]::Escape($unc))) { exit 1 }
+        exit 0
+    success_criteria: net use connects to the admin share.
+    cleanup:
+      shell: powershell
+      command: |
+        net use "\\#{computer_name}\#{share_name}" /delete /y 2>&1 | Out-Null
+      verify: if ((net use | Out-String) -match [regex]::Escape("\\#{computer_name}\#{share_name}")) { exit 1 } else
+        { exit 0 }
+    analyst_notes:
+      triage: SMB connections to administrative shares (C$, ADMIN$, IPC$) from workstations or unusual accounts (Security
+        5140/5145, 4624 logon type 3), net use and New-PSDrive against admin shares, files written to ADMIN$ and executed
+        (PsExec -c), and command output redirected to \\127.0.0.1\ADMIN$ (Impacket wmiexec/smbexec pattern).
+      false_positives: Administrators and management tools use admin shares; writes of executables or command output
+        into ADMIN$ are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1021/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.002/T1021.002.yaml
+
+  - id: 5643b98a-a2e2-427c-a66a-186568b4e422
+    name: Administrative share mapped with New-PSDrive
+    description: Maps a host's C$ share as a PowerShell drive with New-PSDrive and lists it.
+    source:
+      type: art
+      art_guid: 514e9cd7-9207-4882-98b1-c8f791bae3c5
+      art_name: Map Admin Share PowerShell
+      changes: The host defaults to this computer instead of ART's placeholder 'Target'; the drive exists only inside
+        the test's PowerShell session, so nothing is left behind; success checks the drive could be listed.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      computer_name:
+        description: Host whose share to map.
+        type: string
+        default: $env:COMPUTERNAME
+      share_name:
+        description: Share.
+        type: string
+        default: C$
+      map_name:
+        description: Drive name.
+        type: string
+        default: SimTestShare
+    execute:
+      shell: powershell
+      command: |
+        New-PSDrive -Name #{map_name} -PSProvider FileSystem -Root "\\#{computer_name}\#{share_name}" -ErrorAction Stop | Out-Null
+        $i = Get-ChildItem "#{map_name}:\" -ErrorAction Stop | Select-Object -First 5
+        $i | Format-Table Name, LastWriteTime -AutoSize
+        if (-not $i) { exit 1 }
+        exit 0
+    success_criteria: The admin share is mapped and listed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: SMB connections to administrative shares (C$, ADMIN$, IPC$) from workstations or unusual accounts (Security
+        5140/5145, 4624 logon type 3), net use and New-PSDrive against admin shares, files written to ADMIN$ and executed
+        (PsExec -c), and command output redirected to \\127.0.0.1\ADMIN$ (Impacket wmiexec/smbexec pattern).
+      false_positives: Administrators and management tools use admin shares; writes of executables or command output
+        into ADMIN$ are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1021/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.002/T1021.002.yaml
+
+  - id: d605bc98-5b59-42df-87d4-ba1bf4a5314f
+    name: Program copied to a host and run with PsExec -c
+    description: Uses PsExec -c to copy a program into the host's ADMIN$ share and run it there as a service.
+    source:
+      type: art
+      art_guid: 0eb03d41-79e4-4393-8e57-6344856be1cf
+      art_name: Copy and Execute File with PsExec
+      changes: PsExec comes from the hash-pinned manifest; the default program is hostname.exe instead of cmd.exe,
+        so it runs and exits instead of waiting for input; when the host is this computer, the copy in C:\Windows
+        must not exist beforehand and cleanup checks PsExec removed it; success checks PsExec returned the program's
+        exit code 0.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      command_path:
+        description: Program to copy and run.
+        type: string
+        default: C:\Windows\System32\hostname.exe
+      remote_host:
+        description: Host to run it on.
+        type: string
+        default: localhost
+    dependencies:
+      - tool: psexec
+      - check: if ("#{remote_host}" -in @("localhost", "127.0.0.1", ".", $env:COMPUTERNAME) -and (Test-Path "$env:windir\$(Split-Path
+          "#{command_path}" -Leaf)")) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The program is not already in C:\Windows on this computer
+    execute:
+      shell: powershell
+      command: |
+        & "#{tool:psexec}" "\\#{remote_host}" -accepteula -nobanner -c "#{command_path}"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        exit 0
+    success_criteria: PsExec copies and runs the program.
+    cleanup:
+      shell: powershell
+      command: |
+        if ("#{remote_host}" -in @("localhost", "127.0.0.1", ".", $env:COMPUTERNAME)) { Remove-Item "$env:windir\$(Split-Path "#{command_path}" -Leaf)" -Force -ErrorAction SilentlyContinue }
+      verify: if ("#{remote_host}" -in @("localhost", "127.0.0.1", ".", $env:COMPUTERNAME) -and (Test-Path "$env:windir\$(Split-Path
+        "#{command_path}" -Leaf)")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: SMB connections to administrative shares (C$, ADMIN$, IPC$) from workstations or unusual accounts (Security
+        5140/5145, 4624 logon type 3), net use and New-PSDrive against admin shares, files written to ADMIN$ and executed
+        (PsExec -c), and command output redirected to \\127.0.0.1\ADMIN$ (Impacket wmiexec/smbexec pattern). PsExec's
+        PSEXESVC service and the copied file in ADMIN$.
+      false_positives: Administrators and management tools use admin shares; writes of executables or command output
+        into ADMIN$ are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1021/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.002/T1021.002.yaml
+
+  - id: 9cb82cc7-4f72-4c56-afb3-d8ec83e4ae60
+    name: Command output written to \\127.0.0.1\ADMIN$ (Impacket pattern)
+    description: Runs a command with cmd.exe /Q /c and redirects its output to \\127.0.0.1\ADMIN$, which is how Impacket's
+      wmiexec and smbexec collect output.
+    source:
+      type: art
+      art_guid: d41aaab5-bdfe-431d-a3d5-c29e9136ff46
+      art_name: Execute command writing output to local Admin Share
+      changes: ART writes output.txt into C:\Windows and never removes it; the file name is SimTest's own, must not
+        exist beforehand, and is deleted in cleanup, which is verified; success checks the output arrived.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      output_file:
+        description: Output file name in ADMIN$.
+        type: string
+        default: simtest-T1021.002.txt
+      command_to_execute:
+        description: Command to run.
+        type: string
+        default: hostname
+    dependencies:
+      - check: |
+          if exist \\127.0.0.1\ADMIN$\#{output_file} exit /b 1
+          exit /b 0
+        shell: cmd
+        description: The output file does not already exist
+    execute:
+      shell: cmd
+      command: |
+        cmd.exe /Q /c #{command_to_execute} 1> \\127.0.0.1\ADMIN$\#{output_file} 2>&1
+        if exist \\127.0.0.1\ADMIN$\#{output_file} (type \\127.0.0.1\ADMIN$\#{output_file}) else (exit /b 1)
+        for %%A in (\\127.0.0.1\ADMIN$\#{output_file}) do if %%~zA==0 exit /b 1
+        exit /b 0
+    success_criteria: The command's output is written to ADMIN$.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "\\127.0.0.1\ADMIN$\#{output_file}" >nul 2>&1
+      verify: |
+        if exist "\\127.0.0.1\ADMIN$\#{output_file}" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: SMB connections to administrative shares (C$, ADMIN$, IPC$) from workstations or unusual accounts (Security
+        5140/5145, 4624 logon type 3), net use and New-PSDrive against admin shares, files written to ADMIN$ and executed
+        (PsExec -c), and command output redirected to \\127.0.0.1\ADMIN$ (Impacket wmiexec/smbexec pattern).
+      false_positives: Administrators and management tools use admin shares; writes of executables or command output
+        into ADMIN$ are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1021/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.002/T1021.002.yaml

@@ -1,0 +1,250 @@
+attack_technique: T1090.003
+display_name: 'Proxy: Multi-hop Proxy'
+tactics:
+  - command-and-control
+description: |
+  Adversaries route traffic through multi-hop proxy networks such as Tor and Psiphon to hide where it goes and comes from, and to reach infrastructure that would otherwise be blocked.
+defenses:
+  - Blocking Tor and known proxy networks at the egress and alerting on their clients.
+tests:
+  - id: 6c2b6540-d63b-4e06-9928-b84fa5efe50d
+    name: Psiphon censorship-circumvention client started
+    description: Starts the Psiphon client, which tunnels traffic through its multi-hop network and sets the user's
+      system proxy, for 20 seconds.
+    source:
+      type: art
+      art_guid: 14d55ca0-920e-4b44-8425-37eedd72b173
+      art_name: Psiphon
+      changes: Psiphon comes from the manifest and runs from where it is staged (ART expects it in the Downloads folder);
+        the runner saves and restores the proxy settings exactly (ART restores only ProxyServer); needs an interactive
+        desktop; ART also force-closes every Edge window, while this test stops only the Psiphon and Edge processes
+        it started; success checks Psiphon ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - tool: psiphon
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings
+        value: ProxyServer
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings
+        value: ProxyEnable
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings
+        value: ProxyOverride
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'psiphon3','psiphon-tunnel-core','msedge' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1090.003-before.txt"
+        $p = Start-Process -FilePath "#{tool:psiphon}" -PassThru
+        Start-Sleep -Seconds 20
+        $ok = -not $p.HasExited -or (Get-Process -Name psiphon-tunnel-core -ErrorAction SilentlyContinue)
+        $is = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+        Write-Output "ProxyEnable: $($is.ProxyEnable)  ProxyServer: $($is.ProxyServer)  ProxyOverride: $($is.ProxyOverride)"
+        if (-not $ok) { exit 1 }
+        exit 0
+    success_criteria: Psiphon runs and sets up its tunnel.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1090.003-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'psiphon3','psiphon-tunnel-core','msedge' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1090.003-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1090.003-before.txt")
+        if (@(Get-Process -Name 'psiphon3','psiphon-tunnel-core','msedge' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1090.003-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Tor and Psiphon processes, connections to Tor relays and directory authorities (TLS on 9001/443 to known
+        relay IPs), local SOCKS listeners on 9050/9150, and proxy settings changed in HKCU Internet Settings.
+      false_positives: Privacy-minded users run Tor Browser; Tor or Psiphon on servers, or started by scripts, is
+        the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1090/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1090.003/T1090.003.yaml
+
+  - id: 07b7ce2f-2cf8-4a04-9af9-76d44194c6a1
+    name: Tor started and connected to the Tor network (Windows)
+    description: Starts tor.exe and lets it connect to the Tor network for up to a minute.
+    source:
+      type: art
+      art_guid: 7b9d85e5-c4ce-4434-8060-d3de83595e69
+      art_name: Tor Proxy Usage - Windows
+      changes: Tor comes from the hash-pinned manifest (tor-win32 0.4.6.9, as in ART) and runs with its own data folder
+        in TEMP; it is started directly instead of through cmd /c start powershell; only the tor.exe the test started
+        is stopped; success checks Tor reported bootstrap progress (connecting to the network); cleanup removes the
+        data folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      socks_port:
+        description: Local SOCKS port for Tor.
+        type: string
+        default: '9050'
+    dependencies:
+      - tool: tor-win
+      - check: 'if (Get-NetTCPConnection -LocalPort #{socks_port} -State Listen -ErrorAction SilentlyContinue) { exit
+          1 } else { exit 0 }'
+        shell: powershell
+        description: The SOCKS port is free
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1090.003-tor"
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+        $p = Start-Process -FilePath "#{tool:tor-win}" -ArgumentList "--DataDirectory `"$d\data`" --SocksPort #{socks_port}" -RedirectStandardOutput "$d\tor.log" -WindowStyle Hidden -PassThru
+        $ok = $false
+        for ($i = 0; $i -lt 60 -and -not $ok; $i++) { Start-Sleep -Seconds 1; $ok = [bool](Select-String -Path "$d\tor.log" -Pattern "Bootstrapped ([5-9]|[1-9][0-9])" -Quiet -ErrorAction SilentlyContinue) }
+        Get-Content "$d\tor.log" -Tail 5
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        if (-not $ok) { exit 1 }
+        exit 0
+      timeout_seconds: 300
+    success_criteria: Tor connects to the Tor network.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-Process -Name tor -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "#{tool:tor-win}" } | Stop-Process -Force
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-T1090.003-tor" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1090.003-tor") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Tor and Psiphon processes, connections to Tor relays and directory authorities (TLS on 9001/443 to known
+        relay IPs), local SOCKS listeners on 9050/9150, and proxy settings changed in HKCU Internet Settings.
+      false_positives: Privacy-minded users run Tor Browser; Tor or Psiphon on servers, or started by scripts, is
+        the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1090/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1090.003/T1090.003.yaml
+
+  - id: 0e9d8a78-7cb7-4c5f-96b0-103514478588
+    name: Tor service started with systemctl (Linux)
+    description: Starts the system Tor service with systemctl.
+    source:
+      type: art
+      art_guid: 5ff9d047-6e9c-4357-b39b-5cf89d9b59c7
+      art_name: Tor Proxy Usage - Debian/Ubuntu/FreeBSD
+      changes: Tor must already be installed (ART installs it with apt or pkg) and its service must be stopped beforehand,
+        so cleanup never stops a Tor you run; FreeBSD is not an ATT&CK platform, so only the systemd path is used;
+        success checks the service is active; cleanup stops it and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: command -v tor >/dev/null 2>&1 && systemctl cat tor >/dev/null 2>&1 && ! systemctl is-active --quiet
+          tor
+        shell: sh
+        description: Tor is installed as a systemd service and not running
+    execute:
+      shell: sh
+      command: |
+        systemctl start tor || exit 1
+        sleep 3
+        systemctl is-active --quiet tor || exit 1
+    success_criteria: The Tor service runs.
+    cleanup:
+      shell: sh
+      command: |
+        systemctl stop tor
+        true
+      verify: '! systemctl is-active --quiet tor'
+    analyst_notes:
+      triage: Tor and Psiphon processes, connections to Tor relays and directory authorities (TLS on 9001/443 to known
+        relay IPs), local SOCKS listeners on 9050/9150, and proxy settings changed in HKCU Internet Settings.
+      false_positives: Privacy-minded users run Tor Browser; Tor or Psiphon on servers, or started by scripts, is
+        the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1090/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1090.003/T1090.003.yaml
+
+  - id: 3f47c722-03c5-4051-b7ca-be227135b087
+    name: Tor started and connected to the Tor network (macOS)
+    description: Starts tor and lets it connect to the Tor network for up to a minute.
+    source:
+      type: art
+      art_guid: 12631354-fdbc-4164-92be-402527e748da
+      art_name: Tor Proxy Usage - MacOS
+      changes: Tor must already be installed (ART installs Homebrew and Tor); ART opens a Terminal window through
+        AppleScript, which needs automation permission, while this test starts tor directly with its own data folder;
+        only the tor the test started is stopped (ART kills every tor); success checks Tor reported bootstrap progress;
+        cleanup removes the data folder and is verified.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      socks_port:
+        description: Local SOCKS port for Tor.
+        type: string
+        default: '9050'
+    dependencies:
+      - check: command -v tor >/dev/null 2>&1 && ! lsof -iTCP:#{socks_port} -sTCP:LISTEN >/dev/null 2>&1
+        shell: sh
+        description: Tor is installed and the SOCKS port is free
+    execute:
+      shell: bash
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1090.003-tor"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        tor --DataDirectory "$d/data" --SocksPort #{socks_port} > "$d/tor.log" 2>&1 &
+        echo $! > "$d/pid"
+        for i in $(seq 1 60); do grep -Eq "Bootstrapped ([5-9]|[1-9][0-9])" "$d/tor.log" && break; sleep 1; done
+        tail -5 "$d/tor.log"
+        kill "$(cat "$d/pid")" 2>/dev/null
+        grep -Eq "Bootstrapped ([5-9]|[1-9][0-9])" "$d/tor.log" || exit 1
+      timeout_seconds: 300
+    success_criteria: Tor connects to the Tor network.
+    cleanup:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1090.003-tor"
+        [ -f "$d/pid" ] && kill "$(cat "$d/pid")" 2>/dev/null
+        sleep 1
+        rm -rf "$d"
+        true
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1090.003-tor" ]'
+    analyst_notes:
+      triage: Tor and Psiphon processes, connections to Tor relays and directory authorities (TLS on 9001/443 to known
+        relay IPs), local SOCKS listeners on 9050/9150, and proxy settings changed in HKCU Internet Settings.
+      false_positives: Privacy-minded users run Tor Browser; Tor or Psiphon on servers, or started by scripts, is
+        the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1090/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1090.003/T1090.003.yaml

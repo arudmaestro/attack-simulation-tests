@@ -9,16 +9,16 @@ defenses:
 tests:
   - id: fe9fd663-7fb7-41b3-9263-3f9145faa704
     name: Alternate data streams written by ten Windows binaries
-    description: 'Writes data into alternate data streams of a file with ten built-in programs attackers use for it:
-      type, extrac32, findstr, certutil, makecab, print, reg export, regedit, expand and esentutl.'
+    description: 'Writes data into alternate data streams of a file with ten built-in programs attackers use for
+      it: type, extrac32, findstr, certutil, makecab, print, reg export, regedit, expand and esentutl.'
     source:
       type: art
       art_guid: 8822c3b0-d9f9-4daf-a043-49f4602364f4
       art_name: Alternate Data Streams (ADS)
       changes: ART's command points at files that are not there (C:\temp\evil.exe, a TeamViewer log, procexp.cab,
         autoruns.exe, a WebDAV share and an Evilreg key), so most of its lines fail; this test creates every file
-        and key it needs in its own folder and runs each LOLBin against them, writing to alternate data streams of
-        file.txt; certutil downloads ART's test.ps1 from a fixed commit; success checks the streams were written;
+        and key it needs in its own folder and runs each LOLBin against them, writing to alternate data streams
+        of file.txt; certutil downloads ART's test.ps1 from a fixed commit; success checks the streams were written;
         cleanup removes the folder, the registry key and certutil's cache entry, and is verified.
     platforms:
       - windows
@@ -78,7 +78,6 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1564/004/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.004/T1564.004.yaml
-
   - id: b755e655-ab80-4eff-8634-7c742639fe7d
     name: cmd.exe stored in a desktop.ini alternate data stream
     description: Copies cmd.exe into an alternate data stream named desktop.ini on a desktop.ini file in C:\Users\Public\Libraries\yanki,
@@ -141,7 +140,6 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1564/004/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.004/T1564.004.yaml
-
   - id: 9575d874-61a8-47d7-9904-cd561261090c
     name: Command stored in and run from an alternate data stream (cmd)
     description: Writes a command into an alternate data stream with echo and runs it with for /f, reading the command
@@ -198,7 +196,6 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1564/004/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.004/T1564.004.yaml
-
   - id: 91b248fd-aabd-43ff-84e0-33fe36b484dc
     name: Alternate data streams written with Set-Content -Stream
     description: Writes alternate data streams with PowerShell's Set-Content -Stream, on files and on a directory.
@@ -207,7 +204,8 @@ tests:
       art_guid: 0045ea16-ed3c-4d4c-a9ee-15e44d1560d1
       art_name: Create ADS PowerShell
       changes: ART also writes test.txt and a stream on whatever directory the test runs in; here everything happens
-        in the test's own folder, removed in cleanup; success checks the streams exist; cleanup is verified.
+        in the test's own folder, removed in cleanup; success checks the streams exist; cleanup is verified. The
+        directory's stream is read with more <, because Get-Item -Stream does not open streams on directories.
     platforms:
       - windows
     privilege: user
@@ -238,7 +236,10 @@ tests:
         Set-Content -Path "#{file_name}" -Stream #{ads_filename} -Value "test2"
         Set-Content -Path . -Stream #{ads_filename} -Value "test3"
         Pop-Location
-        if (-not (Get-Item "$d\#{file_name}" -Stream #{ads_filename} -ErrorAction SilentlyContinue) -or -not (Get-Item $d -Stream #{ads_filename} -ErrorAction SilentlyContinue)) { exit 1 }
+        $f = Get-Content -Path "$d\#{file_name}" -Stream #{ads_filename} -ErrorAction SilentlyContinue
+        $dirStream = cmd /c "more < `"$d:#{ads_filename}`"" 2>$null
+        Write-Output "file stream: $f; directory stream: $dirStream"
+        if ($f -ne "test2" -or "$dirStream".Trim() -ne "test3") { exit 1 }
         exit 0
     success_criteria: The streams are written.
     cleanup:
@@ -256,7 +257,6 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1564/004/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.004/T1564.004.yaml
-
   - id: 649e9368-a87a-4785-965a-9f713357d8c9
     name: Directory hidden with the ::$index_allocation stream name
     description: Creates a directory through its ::$index_allocation stream name (here ...$.......), which Explorer

@@ -15,8 +15,8 @@ tests:
       type: art
       art_guid: f8431722-3973-4a60-8da8-a53939b19872
       art_name: KeePass Database File (.kdbx / .kdb) Discovery via PowerShell
-      changes: The fake database has only KeePass's 8-byte signature; success checks the search found it; cleanup
-        removes it and is verified.
+      changes: The fake database has only KeePass's 8-byte signature; success checks the search found it by name
+        (TEMP can be an 8.3 short path, so full paths do not compare); cleanup removes it and is verified.
     platforms:
       - windows
     privilege: user
@@ -49,7 +49,8 @@ tests:
           Get-ChildItem -Path $env:TEMP -Filter *.kdb* -File -ErrorAction SilentlyContinue
         ) | Where-Object { $_.Extension -in '.kdbx', '.kdb' } | Sort-Object FullName -Unique
         $results | Select-Object FullName, Length, LastWriteTime
-        if (-not ($results | Where-Object FullName -eq (Resolve-Path "#{test_db_path}").Path)) { exit 1 }
+        $results | Format-Table FullName, Length -AutoSize | Out-String | Write-Output
+        if (-not ($results | Where-Object Name -eq (Split-Path "#{test_db_path}" -Leaf))) { exit 1 }
         exit 0
     success_criteria: The search finds the planted database.
     cleanup:
@@ -60,12 +61,11 @@ tests:
     analyst_notes:
       triage: Searches for password manager files (*.kdbx, *.kdb, KeePass.config.xml, 1Password and Bitwarden data)
         by scripts and shells, reads of their configuration, and copies of vaults into staging folders or archives.
-      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into Public
-        or TEMP are the signal.
+      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into
+        Public or TEMP are the signal.
     references:
       - https://attack.mitre.org/techniques/T1555/005/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.005/T1555.005.yaml
-
   - id: 02076ae8-2640-44e3-8382-7fc24acb85ab
     name: KeePass databases searched for with dir /s
     description: Plants a fake KeePass database in a folder in TEMP and searches the user's Documents and that folder
@@ -116,12 +116,11 @@ tests:
     analyst_notes:
       triage: Searches for password manager files (*.kdbx, *.kdb, KeePass.config.xml, 1Password and Bitwarden data)
         by scripts and shells, reads of their configuration, and copies of vaults into staging folders or archives.
-      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into Public
-        or TEMP are the signal.
+      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into
+        Public or TEMP are the signal.
     references:
       - https://attack.mitre.org/techniques/T1555/005/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.005/T1555.005.yaml
-
   - id: 2e04dcae-c21b-46be-b59b-d1cd8a55145e
     name: Recent KeePass databases read from KeePass.config.xml
     description: Writes a simulated KeePass.config.xml and reads the most recently used database path from it, as
@@ -130,8 +129,8 @@ tests:
       type: art
       art_guid: 18306e0d-acd6-4a4d-97d9-d4cfce30103b
       art_name: KeePass Configuration and Recent Databases Discovery (KeePass.config.xml)
-      changes: ART's command is used as is; it refuses to overwrite a real KeePass configuration; success checks the
-        database path was read; cleanup removes the simulated file only and is verified.
+      changes: ART's command is used as is; it refuses to overwrite a real KeePass configuration; success checks
+        the database path was read; cleanup removes the simulated file only and is verified.
     platforms:
       - windows
     privilege: user
@@ -195,16 +194,15 @@ tests:
       triage: Searches for password manager files (*.kdbx, *.kdb, KeePass.config.xml, 1Password and Bitwarden data)
         by scripts and shells, reads of their configuration, and copies of vaults into staging folders or archives.
         Reads of KeePass.config.xml by scripts.
-      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into Public
-        or TEMP are the signal.
+      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into
+        Public or TEMP are the signal.
     references:
       - https://attack.mitre.org/techniques/T1555/005/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.005/T1555.005.yaml
-
   - id: 5dffbf97-d2bf-4d75-95ce-dd2e7d2a262f
     name: KeePass database staged and zipped in the Public folder
-    description: Copies a (fake) KeePass database into a staging folder under C:\Users\Public and zips it, ready to
-      send out.
+    description: Copies a (fake) KeePass database into a staging folder under C:\Users\Public and zips it, ready
+      to send out.
     source:
       type: art
       art_guid: 8df395f6-3568-4b02-b1c5-fd26b25a41df
@@ -262,20 +260,20 @@ tests:
         Remove-Item "#{source_db}" -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item "#{staging_dir}" -Recurse -Force -ErrorAction SilentlyContinue
         Remove-Item "#{archive_file}" -Recurse -Force -ErrorAction SilentlyContinue
-      verify: if ((Test-Path "#{source_db}") -or (Test-Path "#{staging_dir}") -or (Test-Path "#{archive_file}")) {
-        exit 1 } else { exit 0 }
+      verify: if ((Test-Path "#{source_db}") -or (Test-Path "#{staging_dir}") -or (Test-Path "#{archive_file}"))
+        { exit 1 } else { exit 0 }
     analyst_notes:
       triage: Searches for password manager files (*.kdbx, *.kdb, KeePass.config.xml, 1Password and Bitwarden data)
         by scripts and shells, reads of their configuration, and copies of vaults into staging folders or archives.
-      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into Public
-        or TEMP are the signal.
+      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into
+        Public or TEMP are the signal.
     references:
       - https://attack.mitre.org/techniques/T1555/005/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.005/T1555.005.yaml
-
   - id: 801bc07f-88f8-4651-ac2c-797767989de4
     name: KeePass databases searched for with find (Linux)
-    description: Plants an empty file named like a KeePass database and searches for *.kdbx and *.kdb files with find.
+    description: Plants an empty file named like a KeePass database and searches for *.kdbx and *.kdb files with
+      find.
     source:
       type: art
       art_guid: 13084353-4ffc-4655-a790-07fddd2ae720
@@ -309,8 +307,8 @@ tests:
     analyst_notes:
       triage: Searches for password manager files (*.kdbx, *.kdb, KeePass.config.xml, 1Password and Bitwarden data)
         by scripts and shells, reads of their configuration, and copies of vaults into staging folders or archives.
-      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into Public
-        or TEMP are the signal.
+      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into
+        Public or TEMP are the signal.
     references:
       - https://attack.mitre.org/techniques/T1555/005/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.005/T1555.005.yaml
