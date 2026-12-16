@@ -1,0 +1,161 @@
+attack_technique: T1546.005
+display_name: 'Event Triggered Execution: Trap'
+tactics:
+  - persistence
+  - privilege-escalation
+description: |
+  Adversaries use the shell's trap command to run code when a shell receives a signal or exits, or before every command (DEBUG), often from shell start-up files so it happens in every session.
+defenses:
+  - Monitoring shell start-up files for trap lines.
+  - Auditing nohup and background script launches from shells.
+tests:
+  - id: cf35ee5e-f784-429b-90ae-9bd44a825579
+    name: Script run by a trap on EXIT
+    description: Sets a bash trap that runs a script with nohup when the shell exits, a way to make code run whenever
+      a shell closes.
+    source:
+      type: art
+      art_guid: a74b2e07-5952-4c03-8b56-56274b076b61
+      art_name: Trap EXIT
+      changes: ART's two-line script is written by the test into a private folder; the output file must not exist
+        beforehand; success checks the trap ran the script; cleanup removes both and is verified.
+    platforms:
+      - macos
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ ! -e /tmp/art-fish.txt ]'
+        shell: sh
+        description: /tmp/art-fish.txt does not already exist
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1546.005"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        printf '%s\n' '#! /bin/bash' 'echo So long, and thanks for all the fish! > /tmp/art-fish.txt' > "$d/echo-art-fish.sh"
+        rm -f /tmp/art-fish.txt
+        bash -c "trap \"nohup sh $d/echo-art-fish.sh\" EXIT"
+        for i in 1 2 3 4 5; do grep -q "thanks for all the fish" /tmp/art-fish.txt 2>/dev/null && exit 0; sleep 1; done
+        exit 1
+    success_criteria: The trap runs the script when bash exits.
+    cleanup:
+      shell: sh
+      command: |
+        rm -f /tmp/art-fish.txt
+        rm -rf "${TMPDIR:-/tmp}/simtest-T1546.005"
+      verify: '[ ! -e /tmp/art-fish.txt ] && [ ! -e "${TMPDIR:-/tmp}/simtest-T1546.005" ]'
+    analyst_notes:
+      triage: Shell traps that run commands (trap ... EXIT, SIGINT, DEBUG) in shell start-up files or scripts, especially
+        traps that start nohup'd scripts or log every command (keyloggers in the shell).
+      false_positives: Scripts use trap for cleanup on EXIT; traps in start-up files that run other scripts, or DEBUG
+        traps writing commands to files, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.005/T1546.005.yaml
+
+  - id: 9d27ccf7-3417-430d-9559-99731ad75571
+    name: Script run by a trap on SIGINT
+    description: Sets a bash trap on SIGINT that runs a script with nohup, then sends the shell SIGINT, so the code
+      runs when someone presses Ctrl+C.
+    source:
+      type: art
+      art_guid: a547d1ba-1d7a-4cc5-a9cb-8d65e8809636
+      art_name: Trap SIGINT
+      changes: ART's two-line script is written by the test into a private folder; the output file must not exist
+        beforehand; success checks the trap ran the script; cleanup removes both and is verified.
+    platforms:
+      - macos
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ ! -e /tmp/art-fish.txt ]'
+        shell: sh
+        description: /tmp/art-fish.txt does not already exist
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1546.005"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        printf '%s\n' '#! /bin/bash' 'echo So long, and thanks for all the fish! > /tmp/art-fish.txt' > "$d/echo-art-fish.sh"
+        rm -f /tmp/art-fish.txt
+        bash -c "trap \"nohup sh $d/echo-art-fish.sh\" SIGINT && kill -SIGINT \$\$"
+        for i in 1 2 3 4 5; do grep -q "thanks for all the fish" /tmp/art-fish.txt 2>/dev/null && exit 0; sleep 1; done
+        exit 1
+    success_criteria: The trap runs the script on SIGINT.
+    cleanup:
+      shell: sh
+      command: |
+        rm -f /tmp/art-fish.txt
+        rm -rf "${TMPDIR:-/tmp}/simtest-T1546.005"
+      verify: '[ ! -e /tmp/art-fish.txt ] && [ ! -e "${TMPDIR:-/tmp}/simtest-T1546.005" ]'
+    analyst_notes:
+      triage: Shell traps that run commands (trap ... EXIT, SIGINT, DEBUG) in shell start-up files or scripts, especially
+        traps that start nohup'd scripts or log every command (keyloggers in the shell).
+      false_positives: Scripts use trap for cleanup on EXIT; traps in start-up files that run other scripts, or DEBUG
+        traps writing commands to files, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.005/T1546.005.yaml
+
+  - id: a9ca6c85-6e2c-4f8e-89ba-30737f862ec2
+    name: Every shell command logged by a DEBUG trap
+    description: Sets a bash DEBUG trap that appends every command the shell runs to a file, a simple shell keylogger,
+      then runs a few commands.
+    source:
+      type: art
+      art_guid: 14bd90b1-c3f3-4115-9861-cf0519a59654
+      art_name: Trap DEBUG - Log All Shell Commands
+      changes: The output file must not exist beforehand; success checks the commands were logged; cleanup removes
+        the file and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ ! -e /tmp/art-fish.txt ]'
+        shell: sh
+        description: /tmp/art-fish.txt does not already exist
+    execute:
+      shell: bash
+      command: |
+        rm -f /tmp/art-fish.txt
+        trap 'echo "$BASH_COMMAND" >> /tmp/art-fish.txt' DEBUG
+        whoami
+        id
+        hostname
+        trap - DEBUG
+        grep -q whoami /tmp/art-fish.txt || exit 1
+    success_criteria: The DEBUG trap logs the commands.
+    cleanup:
+      shell: sh
+      command: rm -f /tmp/art-fish.txt
+      verify: '[ ! -e /tmp/art-fish.txt ]'
+    analyst_notes:
+      triage: Shell traps that run commands (trap ... EXIT, SIGINT, DEBUG) in shell start-up files or scripts, especially
+        traps that start nohup'd scripts or log every command (keyloggers in the shell).
+      false_positives: Scripts use trap for cleanup on EXIT; traps in start-up files that run other scripts, or DEBUG
+        traps writing commands to files, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.005/T1546.005.yaml

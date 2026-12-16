@@ -1,0 +1,340 @@
+attack_technique: T1546.018
+display_name: 'Event Triggered Execution: Python Startup Hooks'
+tactics:
+  - persistence
+  - privilege-escalation
+description: |
+  Adversaries make Python run their code every time it starts, through .pth files with import lines in site-packages, or sitecustomize.py and usercustomize.py, which Python imports automatically. Any Python program, including developer tools and automation, then runs it.
+defenses:
+  - Monitoring site-packages folders for new .pth and *customize.py files outside package installs.
+tests:
+  - id: 27b9e03b-26ce-419f-9835-e1d2f145a7e9
+    name: Calculator started by a .pth startup hook in a Python virtual environment (Windows)
+    description: Creates a virtual environment, drops a .pth file with an import line into its site-packages and starts
+      Python, which runs the line at start-up and opens Calculator.
+    source:
+      type: art
+      art_guid: 57289962-21dc-4501-b756-80cd30608d9f
+      art_name: Python Startup Hook - atomic_hook.pth (Windows)
+      changes: The virtual environment is the test's own in TEMP, removed in cleanup; success checks Calculator started;
+        cleanup stops only the Calculator the test started and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      python_exe:
+        description: Python to use.
+        type: string
+        default: python.exe
+    dependencies:
+      - check: if (Get-Command "#{python_exe}" -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Python is installed and on the PATH
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1546.018-before.txt"
+        & "#{python_exe}" -m venv "$env:TEMP\simtest-T1546.018-venv"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $sp = & "$env:TEMP\simtest-T1546.018-venv\Scripts\python.exe" -c "import site; print(site.getsitepackages()[1])"
+        "import os, subprocess; os.environ.get('CALC_SPAWNED') or (os.environ.update({'CALC_SPAWNED':'1'}) or subprocess.Popen(['calc.exe']))" | Out-File -Encoding ASCII "$sp\atomic_hook.pth"
+        & "$env:TEMP\simtest-T1546.018-venv\Scripts\python.exe" -c "print('Triggering Hook via atomic_hook...')"
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1546.018-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: Python runs the hook and Calculator starts.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1546.018-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1546.018-venv" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1546.018-venv") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1546.018-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1546.018-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1546.018-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: .pth files with import lines and usercustomize.py or sitecustomize.py in site-packages folders, written
+        by anything other than pip; Python processes starting shells or other programs right after start-up; new files
+        in the user site-packages folder (site.getusersitepackages()).
+      false_positives: Some packages install .pth files with import lines (editable installs, coverage, distutils
+        hacks); unknown ones, usercustomize.py and children of python.exe are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.018/T1546.018.yaml
+
+  - id: b43fd11c-eae7-4e3c-9401-08e1c72f5ce2
+    name: Calculator started by usercustomize.py in the user's site-packages (Windows)
+    description: Writes a usercustomize.py that starts Calculator into the user's site-packages folder, which every
+      Python started by that user imports, and starts Python.
+    source:
+      type: art
+      art_guid: 05cc7a2c-ce32-46f2-a358-f27f76718c39
+      art_name: Python Startup Hook - usercustomize.py (Windows)
+      changes: While the file exists every Python program the user starts runs it, so cleanup removes it at once;
+        the test is skipped if you already have a usercustomize.py; the site-packages folder is removed again if the
+        test created it; success checks Calculator started; cleanup stops only the Calculator the test started and
+        is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      python_exe:
+        description: Python to use.
+        type: string
+        default: python.exe
+    dependencies:
+      - check: if (Get-Command "#{python_exe}" -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Python is installed and on the PATH
+      - check: |-
+          $u = & "#{python_exe}" -S -c "import site; print(site.getusersitepackages())"
+          if ((& "#{python_exe}" -c "import site; print(site.ENABLE_USER_SITE)") -ne "True") { exit 1 }
+          if (Test-Path "$u\usercustomize.py") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: User site-packages is enabled and has no usercustomize.py (the test never overwrites yours)
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1546.018-before.txt"
+        $u = & "#{python_exe}" -S -c "import site; print(site.getusersitepackages())"
+        if (-not (Test-Path $u)) { New-Item -ItemType Directory -Path $u -Force | Out-Null; New-Item -ItemType File -Path "$u\.simtest-created" | Out-Null }
+        "import os; os.system('calc.exe')" | Out-File -FilePath "$u\usercustomize.py" -Encoding ASCII
+        & "#{python_exe}" -c "print('Triggering Hook via usercustomize...')"
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1546.018-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: Python imports usercustomize.py and Calculator starts.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1546.018-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        $u = & "#{python_exe}" -S -c "import site; print(site.getusersitepackages())"
+        Remove-Item "$u\usercustomize.py" -Force -ErrorAction SilentlyContinue
+        Remove-Item "$u\__pycache__\usercustomize*" -Force -ErrorAction SilentlyContinue
+        if (Test-Path "$u\.simtest-created") { Remove-Item $u -Recurse -Force }
+      verify: |
+        $u = & "#{python_exe}" -S -c "import site; print(site.getusersitepackages())"
+        if ((Test-Path "$u\usercustomize.py") -or (Test-Path "$u\.simtest-created")) { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1546.018-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1546.018-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1546.018-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: .pth files with import lines and usercustomize.py or sitecustomize.py in site-packages folders, written
+        by anything other than pip; Python processes starting shells or other programs right after start-up; new files
+        in the user site-packages folder (site.getusersitepackages()).
+      false_positives: Some packages install .pth files with import lines (editable installs, coverage, distutils
+        hacks); unknown ones, usercustomize.py and children of python.exe are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.018/T1546.018.yaml
+
+  - id: 768421c3-b531-4a81-a601-2a0233ca6e74
+    name: Command run by a .pth startup hook in a Python virtual environment (Linux)
+    description: Creates a virtual environment, drops a .pth file whose import line copies /etc/passwd to a file,
+      and starts Python, which runs it at start-up.
+    source:
+      type: art
+      art_guid: a58c066d-f2f0-42a2-ab70-30af73f89e66
+      art_name: Python Startup Hook - atomic_hook.pth (Linux)
+      changes: The virtual environment and output are in the test's own private folder instead of world-readable /tmp,
+        removed in cleanup, which is verified; success checks the hook ran.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      python_exe:
+        description: Python to use.
+        type: string
+        default: python3
+    dependencies:
+      - check: 'command -v #{python_exe} >/dev/null 2>&1 && #{python_exe} -m venv --help >/dev/null 2>&1'
+        shell: sh
+        description: Python with the venv module is installed
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1546.018"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        #{python_exe} -m venv "$d/env" || exit 1
+        sp=$("$d/env/bin/python" -c "import site; print(site.getsitepackages()[0])") || exit 1
+        echo "import os; os.system('cat /etc/passwd 1> $d/atomic_hook_poc.txt')" > "$sp/atomic_hook.pth"
+        "$d/env/bin/python" -c "print('Triggering Hook via atomic_hook...')"
+        grep -q "^root:" "$d/atomic_hook_poc.txt" || exit 1
+    success_criteria: Python runs the hook.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1546.018"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1546.018" ]'
+    analyst_notes:
+      triage: .pth files with import lines and usercustomize.py or sitecustomize.py in site-packages folders, written
+        by anything other than pip; Python processes starting shells or other programs right after start-up; new files
+        in the user site-packages folder (site.getusersitepackages()).
+      false_positives: Some packages install .pth files with import lines (editable installs, coverage, distutils
+        hacks); unknown ones, usercustomize.py and children of python.exe are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.018/T1546.018.yaml
+
+  - id: 12e2016b-f32f-49ba-9d26-51754a315b83
+    name: Application opened by a .pth startup hook in a Python virtual environment (macOS)
+    description: Creates a virtual environment, drops a .pth file whose import line opens Calculator, and starts Python,
+      which runs it at start-up.
+    source:
+      type: art
+      art_guid: 28ca4f81-fa96-47ff-8555-dde98017e89b
+      art_name: Python Startup Hook - atomic_hook.pth (macOS)
+      changes: The virtual environment is in the test's own private folder, removed in cleanup; success checks Calculator
+        started; cleanup quits only a Calculator the test started (ART kills any running Calculator) and is verified.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      exe_name:
+        description: Application to open.
+        type: string
+        default: Calculator
+      python_exe:
+        description: Python to use.
+        type: string
+        default: python3
+    dependencies:
+      - check: 'command -v #{python_exe} >/dev/null 2>&1 && #{python_exe} -m venv --help >/dev/null 2>&1'
+        shell: sh
+        description: Python with the venv module is installed
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1546.018"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        pgrep -x "#{exe_name}" > "$d/before.txt"
+        #{python_exe} -m venv "$d/env" || exit 1
+        sp=$("$d/env/bin/python" -c "import site; print(site.getsitepackages()[0])") || exit 1
+        echo "import subprocess; subprocess.Popen(['open', '-a', '#{exe_name}'])" > "$sp/atomic_hook.pth"
+        "$d/env/bin/python" -c "print('Triggering Hook via atomic_hook...')"
+        for i in 1 2 3 4 5 6 7 8 9 10; do for p in $(pgrep -x "#{exe_name}"); do grep -qx "$p" "$d/before.txt" || exit 0; done; sleep 1; done
+        exit 1
+    success_criteria: Python runs the hook and Calculator opens.
+    cleanup:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1546.018"
+        for p in $(pgrep -x "#{exe_name}"); do grep -qx "$p" "$d/before.txt" 2>/dev/null || kill "$p"; done
+        rm -rf "$d"
+        true
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1546.018" ]'
+    analyst_notes:
+      triage: .pth files with import lines and usercustomize.py or sitecustomize.py in site-packages folders, written
+        by anything other than pip; Python processes starting shells or other programs right after start-up; new files
+        in the user site-packages folder (site.getusersitepackages()).
+      false_positives: Some packages install .pth files with import lines (editable installs, coverage, distutils
+        hacks); unknown ones, usercustomize.py and children of python.exe are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.018/T1546.018.yaml
+
+  - id: ce9b8998-a9a5-4218-8db2-ee7929f60777
+    name: Command run by usercustomize.py in the user's site-packages (Linux, macOS)
+    description: Writes a usercustomize.py into the user's site-packages folder, which every Python started by that
+      user imports, and starts Python; the hook writes the date to a file.
+    source:
+      type: art
+      art_guid: 6e78084a-a433-4702-a838-cc7b765d87e8
+      art_name: Python Startup Hook - usercustomize.py (Linux / MacOS)
+      changes: While the file exists every Python program the user starts runs it, so cleanup removes it at once;
+        the test is skipped if you already have a usercustomize.py; the site-packages folder is removed again if the
+        test created it; the output goes to a private folder instead of /tmp/poc.txt; success checks the hook ran;
+        cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      python_exe:
+        description: Python to use.
+        type: string
+        default: python3
+    dependencies:
+      - check: 'command -v #{python_exe} >/dev/null 2>&1 && #{python_exe} -m venv --help >/dev/null 2>&1'
+        shell: sh
+        description: Python with the venv module is installed
+      - check: u=$(#{python_exe} -S -c "import site; print(site.getusersitepackages())") && [ "$(#{python_exe} -c
+          "import site; print(site.ENABLE_USER_SITE)")" = True ] && [ ! -e "$u/usercustomize.py" ]
+        shell: sh
+        description: User site-packages is enabled and has no usercustomize.py (the test never overwrites yours)
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1546.018"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        u=$(#{python_exe} -S -c "import site; print(site.getusersitepackages())") || exit 1
+        [ -d "$u" ] || { mkdir -p "$u" && touch "$u/.simtest-created"; }
+        echo "import os; os.system('date > $d/poc.txt')" > "$u/usercustomize.py"
+        #{python_exe} -c "print('Triggering Hook via usercustomize.py...')"
+        [ -s "$d/poc.txt" ] || exit 1
+    success_criteria: Python imports usercustomize.py and the hook runs.
+    cleanup:
+      shell: sh
+      command: |
+        u=$(#{python_exe} -S -c "import site; print(site.getusersitepackages())")
+        rm -f "$u/usercustomize.py" "$u"/__pycache__/usercustomize*
+        [ -e "$u/.simtest-created" ] && rm -rf "$u"
+        rm -rf "${TMPDIR:-/tmp}/simtest-T1546.018"
+        true
+      verify: |-
+        u=$(#{python_exe} -S -c "import site; print(site.getusersitepackages())")
+        [ ! -e "$u/usercustomize.py" ] && [ ! -e "$u/.simtest-created" ] && [ ! -e "${TMPDIR:-/tmp}/simtest-T1546.018" ]
+    analyst_notes:
+      triage: .pth files with import lines and usercustomize.py or sitecustomize.py in site-packages folders, written
+        by anything other than pip; Python processes starting shells or other programs right after start-up; new files
+        in the user site-packages folder (site.getusersitepackages()).
+      false_positives: Some packages install .pth files with import lines (editable installs, coverage, distutils
+        hacks); unknown ones, usercustomize.py and children of python.exe are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.018/T1546.018.yaml

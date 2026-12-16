@@ -1,0 +1,316 @@
+attack_technique: T1555.005
+display_name: 'Credentials from Password Stores: Password Managers'
+tactics:
+  - credential-access
+description: |
+  Adversaries look for password manager vaults and their configuration (KeePass .kdbx files, KeePass.config.xml, browser-based managers) to copy them out and crack or unlock them later. These tests plant fake vaults; they never touch real ones.
+defenses:
+  - Strong master passwords and key files, and alerting on vault searches and copies by scripts.
+tests:
+  - id: 1da5de5f-c356-457a-be77-94e44f2da485
+    name: KeePass databases searched for with PowerShell
+    description: Plants a fake KeePass database in TEMP and searches the user's Documents and TEMP for *.kdbx and
+      *.kdb files with Get-ChildItem.
+    source:
+      type: art
+      art_guid: f8431722-3973-4a60-8da8-a53939b19872
+      art_name: KeePass Database File (.kdbx / .kdb) Discovery via PowerShell
+      changes: The fake database has only KeePass's 8-byte signature; success checks the search found it; cleanup
+        removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      search_path:
+        description: Folder to search.
+        type: string
+        default: $env:USERPROFILE\Documents
+      test_db_path:
+        description: Fake database to plant.
+        type: string
+        default: $env:TEMP\SimTest_Vault.kdbx
+    execute:
+      shell: powershell
+      command: |
+        $testDbPath = "#{test_db_path}"
+        if (-not (Test-Path -LiteralPath $testDbPath)) {
+          [IO.File]::WriteAllBytes($testDbPath, [byte[]](0x03, 0xD9, 0xA2, 0x9A, 0x67, 0xFB, 0x4B, 0xB5))
+        }
+        Write-Host "Searching for KeePass databases in #{search_path} and temp..."
+        $results = @(
+          Get-ChildItem -Path "#{search_path}" -Filter *.kdb* -Recurse -File -ErrorAction SilentlyContinue
+          Get-ChildItem -Path $env:TEMP -Filter *.kdb* -File -ErrorAction SilentlyContinue
+        ) | Where-Object { $_.Extension -in '.kdbx', '.kdb' } | Sort-Object FullName -Unique
+        $results | Select-Object FullName, Length, LastWriteTime
+        if (-not ($results | Where-Object FullName -eq (Resolve-Path "#{test_db_path}").Path)) { exit 1 }
+        exit 0
+    success_criteria: The search finds the planted database.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "#{test_db_path}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "#{test_db_path}")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Searches for password manager files (*.kdbx, *.kdb, KeePass.config.xml, 1Password and Bitwarden data)
+        by scripts and shells, reads of their configuration, and copies of vaults into staging folders or archives.
+      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into Public
+        or TEMP are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1555/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.005/T1555.005.yaml
+
+  - id: 02076ae8-2640-44e3-8382-7fc24acb85ab
+    name: KeePass databases searched for with dir /s
+    description: Plants a fake KeePass database in a folder in TEMP and searches the user's Documents and that folder
+      for *.kdb* files with dir /s.
+    source:
+      type: art
+      art_guid: 804d3fbc-5983-4fb8-9b93-3e43e827f71a
+      art_name: KeePass Database File Discovery via Command Prompt
+      changes: Success checks the search found the planted file; cleanup removes it and its folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      search_path:
+        description: Folder to search.
+        type: string
+        default: '%USERPROFILE%\Documents'
+      test_db_path:
+        description: Fake database to plant.
+        type: string
+        default: '%TEMP%\SimTest_T1555_005_Cmd\SimTest_Vault.kdbx'
+    execute:
+      shell: cmd
+      command: |
+        if not exist "#{test_db_path}\.." mkdir "#{test_db_path}\.."
+        echo KeePassHeaderSim > "#{test_db_path}"
+        dir /s /b "#{search_path}\*.kdb*" 2>nul
+        dir /s /b "#{test_db_path}\..\*.kdb*" 2>nul
+        dir /s /b "#{test_db_path}\..\*.kdb*" 2>nul | findstr /i /c:"SimTest_Vault.kdbx" >nul || exit /b 1
+        exit /b 0
+    success_criteria: dir finds the planted database.
+    cleanup:
+      shell: cmd
+      command: |
+        del /f /q "#{test_db_path}" >nul 2>&1
+        rd "#{test_db_path}\.." >nul 2>&1
+        exit /b 0
+      verify: |
+        if exist "#{test_db_path}\.." exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Searches for password manager files (*.kdbx, *.kdb, KeePass.config.xml, 1Password and Bitwarden data)
+        by scripts and shells, reads of their configuration, and copies of vaults into staging folders or archives.
+      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into Public
+        or TEMP are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1555/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.005/T1555.005.yaml
+
+  - id: 2e04dcae-c21b-46be-b59b-d1cd8a55145e
+    name: Recent KeePass databases read from KeePass.config.xml
+    description: Writes a simulated KeePass.config.xml and reads the most recently used database path from it, as
+      attackers do to find vaults that live outside the usual folders.
+    source:
+      type: art
+      art_guid: 18306e0d-acd6-4a4d-97d9-d4cfce30103b
+      art_name: KeePass Configuration and Recent Databases Discovery (KeePass.config.xml)
+      changes: ART's command is used as is; it refuses to overwrite a real KeePass configuration; success checks the
+        database path was read; cleanup removes the simulated file only and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      test_config_path:
+        description: Simulated configuration file.
+        type: string
+        default: $env:TEMP\SimTest_T1555_005\KeePass.config.xml
+      mock_db_path:
+        description: Database path the configuration names.
+        type: string
+        default: C:\Users\Public\Documents\Company_Vault.kdbx
+    execute:
+      shell: powershell
+      command: |
+        $testConfigPath = "#{test_config_path}"
+        if ((Test-Path -LiteralPath $testConfigPath) -and ((Get-Content -LiteralPath $testConfigPath -Raw) -notmatch 'SimTest T1555\.005')) {
+          throw "Refusing to overwrite non-simulated KeePass config at $testConfigPath"
+        }
+        $configDir = Split-Path -Parent $testConfigPath
+        if (-not (Test-Path -LiteralPath $configDir)) { New-Item -ItemType Directory -Path $configDir -Force | Out-Null }
+        $mockConfig = @"
+        <?xml version="1.0" encoding="utf-8"?>
+        <!-- SimTest T1555.005 simulated configuration -->
+        <Configuration>
+          <Application>
+            <LastUsedFile>
+              <Path>#{mock_db_path}</Path>
+            </LastUsedFile>
+          </Application>
+        </Configuration>
+        "@
+        Set-Content -LiteralPath $testConfigPath -Value $mockConfig -Force
+        Write-Host "Inspecting simulated KeePass configuration file at ${testConfigPath}:"
+        [xml]$xml = Get-Content -LiteralPath $testConfigPath
+        $discoveredDb = $xml.Configuration.Application.LastUsedFile.Path
+        Write-Host "Discovered last used KeePass database: $discoveredDb"
+        if (-not $discoveredDb) { exit 1 }
+        exit 0
+    success_criteria: The recent database path is read.
+    cleanup:
+      shell: powershell
+      command: |
+        $testConfigPath = "#{test_config_path}"
+        if ((Test-Path -LiteralPath $testConfigPath) -and ((Get-Content -LiteralPath $testConfigPath -Raw) -match 'SimTest T1555\.005')) {
+          Remove-Item -LiteralPath $testConfigPath -Force -ErrorAction Ignore
+          $configDir = Split-Path -Parent $testConfigPath
+          if ((Test-Path -LiteralPath $configDir) -and (@(Get-ChildItem -LiteralPath $configDir -Force).Count -eq 0)) {
+            Remove-Item -LiteralPath $configDir -Force -ErrorAction Ignore
+          }
+        }
+      verify: if (Test-Path "#{test_config_path}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Searches for password manager files (*.kdbx, *.kdb, KeePass.config.xml, 1Password and Bitwarden data)
+        by scripts and shells, reads of their configuration, and copies of vaults into staging folders or archives.
+        Reads of KeePass.config.xml by scripts.
+      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into Public
+        or TEMP are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1555/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.005/T1555.005.yaml
+
+  - id: 5dffbf97-d2bf-4d75-95ce-dd2e7d2a262f
+    name: KeePass database staged and zipped in the Public folder
+    description: Copies a (fake) KeePass database into a staging folder under C:\Users\Public and zips it, ready to
+      send out.
+    source:
+      type: art
+      art_guid: 8df395f6-3568-4b02-b1c5-fd26b25a41df
+      art_name: Staging Discovered KeePass Databases for Exfiltration
+      changes: ART's command is used as is with SimTest names; the database is a fake with only KeePass's signature;
+        success checks the archive was created; cleanup removes the database, folder and archive and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      source_db:
+        description: Fake database to stage.
+        type: string
+        default: $env:TEMP\SimTest_Target.kdbx
+      staging_dir:
+        description: Staging folder.
+        type: string
+        default: $env:PUBLIC\SimTest_T1555_005_Staging
+      archive_file:
+        description: Archive to create.
+        type: string
+        default: $env:PUBLIC\SimTest_T1555_005_Vaults.zip
+    execute:
+      shell: powershell
+      command: |
+        $sourceDb = "#{source_db}"
+        $stagingDir = "#{staging_dir}"
+        $archivePath = "#{archive_file}"
+        if (-not (Test-Path -LiteralPath $sourceDb)) {
+          [IO.File]::WriteAllBytes($sourceDb, [byte[]](0x03, 0xD9, 0xA2, 0x9A, 0x67, 0xFB, 0x4B, 0xB5))
+        }
+        if (-not (Test-Path -LiteralPath $stagingDir)) {
+          New-Item -ItemType Directory -Path $stagingDir -Force | Out-Null
+        }
+        Copy-Item -LiteralPath $sourceDb -Destination "$stagingDir\" -Force
+        Write-Host "Staging databases to ${stagingDir}:"
+        Get-ChildItem -LiteralPath $stagingDir
+        if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath -Force }
+        Add-Type -Assembly System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::CreateFromDirectory($stagingDir, $archivePath)
+        Write-Host "Created archive at ${archivePath}: $((Get-Item -LiteralPath $archivePath).Length) bytes"
+        if (-not (Test-Path "#{archive_file}")) { exit 1 }
+        exit 0
+    success_criteria: The vault is staged and archived.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "#{source_db}" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "#{staging_dir}" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "#{archive_file}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "#{source_db}") -or (Test-Path "#{staging_dir}") -or (Test-Path "#{archive_file}")) {
+        exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Searches for password manager files (*.kdbx, *.kdb, KeePass.config.xml, 1Password and Bitwarden data)
+        by scripts and shells, reads of their configuration, and copies of vaults into staging folders or archives.
+      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into Public
+        or TEMP are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1555/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.005/T1555.005.yaml
+
+  - id: 801bc07f-88f8-4651-ac2c-797767989de4
+    name: KeePass databases searched for with find (Linux)
+    description: Plants an empty file named like a KeePass database and searches for *.kdbx and *.kdb files with find.
+    source:
+      type: art
+      art_guid: 13084353-4ffc-4655-a790-07fddd2ae720
+      art_name: KeePass Database Discovery on Linux
+      changes: Success checks find reported the planted file; cleanup removes it and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      test_dir:
+        description: Folder to plant and search.
+        type: string
+        default: /tmp/simtest_t1555_005
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "#{test_dir}" && touch "#{test_dir}/passwords.kdbx" || exit 1
+        find "#{test_dir}" \( -name "*.kdbx" -o -name "*.kdb" \) -print 2>/dev/null | grep -q "passwords.kdbx" || exit 1
+    success_criteria: find reports the planted file.
+    cleanup:
+      shell: sh
+      command: rm -rf "#{test_dir}"
+      verify: '[ ! -e "#{test_dir}" ]'
+    analyst_notes:
+      triage: Searches for password manager files (*.kdbx, *.kdb, KeePass.config.xml, 1Password and Bitwarden data)
+        by scripts and shells, reads of their configuration, and copies of vaults into staging folders or archives.
+      false_positives: Backup and sync software touch vault files; recursive searches for *.kdb* and copies into Public
+        or TEMP are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1555/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.005/T1555.005.yaml

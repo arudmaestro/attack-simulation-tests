@@ -1,0 +1,270 @@
+attack_technique: T1547.004
+display_name: 'Boot or Logon Autostart Execution: Winlogon Helper DLL'
+tactics:
+  - persistence
+  - privilege-escalation
+description: |
+  Adversaries change Winlogon's Shell, Userinit and Notify settings so their programs or DLLs run whenever a user logs on, either for one user (HKCU) or for everyone (HKLM). The runner restores the original values exactly; ART's cleanups delete them, which for HKLM Userinit stops anyone from logging on.
+defenses:
+  - Monitoring Winlogon keys for changes.
+  - Restricting who can write HKLM Winlogon settings.
+tests:
+  - id: 451b4edb-c7f1-4ca7-b0b4-8514a6f89a80
+    name: Program added to the user's Winlogon Shell value (HKCU)
+    description: Sets the user's Winlogon Shell value to explorer.exe plus another program, so Winlogon starts that
+      program at every logon of this user.
+    source:
+      type: art
+      art_guid: bf9f9d65-ee4d-4c3e-a843-777d04f19c38
+      art_name: Winlogon Shell Key Persistence - PowerShell
+      changes: Nothing runs until the next logon; the runner saves and restores the value exactly (ART deletes it);
+        success checks the value holds the program.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      binary_to_execute:
+        description: Program to add.
+        type: string
+        default: C:\Windows\System32\cmd.exe
+    registry:
+      - key: HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon
+        value: Shell
+    execute:
+      shell: powershell
+      command: |
+        Set-ItemProperty "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell" "explorer.exe, #{binary_to_execute}" -Force
+        if ((Get-ItemProperty "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon").Shell -notlike "*#{binary_to_execute}*") { exit 1 }
+        exit 0
+    success_criteria: The Shell value includes the program.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Changes to Winlogon's Shell, Userinit and Notify values under HKLM or HKCU\Software\Microsoft\Windows
+        NT\CurrentVersion\Winlogon (Sysmon 13, 4657 with auditing); Shell or Userinit values with anything besides
+        explorer.exe and userinit.exe; processes started by userinit.exe or winlogon.exe at logon that are not normally
+        there.
+      false_positives: Kiosk and shell-replacement software set Shell; anything else is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1547/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.004/T1547.004.yaml
+
+  - id: b7ae49d8-4397-4afd-bfae-128ad326c4d4
+    name: Program added to the user's Winlogon Userinit value (HKCU)
+    description: Sets the user's Winlogon Userinit value to Userinit.exe plus another program, so it starts at every
+      logon of this user.
+    source:
+      type: art
+      art_guid: fb32c935-ee2e-454b-8fa3-1c46b42e8dfb
+      art_name: Winlogon Userinit Key Persistence - PowerShell
+      changes: Nothing runs until the next logon; the runner saves and restores the value exactly (ART deletes it);
+        success checks the value holds the program.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      binary_to_execute:
+        description: Program to add.
+        type: string
+        default: C:\Windows\System32\cmd.exe
+    registry:
+      - key: HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon
+        value: Userinit
+    execute:
+      shell: powershell
+      command: |
+        Set-ItemProperty "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Userinit" "Userinit.exe, #{binary_to_execute}" -Force
+        if ((Get-ItemProperty "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon").Userinit -notlike "*#{binary_to_execute}*") { exit 1 }
+        exit 0
+    success_criteria: The Userinit value includes the program.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Changes to Winlogon's Shell, Userinit and Notify values under HKLM or HKCU\Software\Microsoft\Windows
+        NT\CurrentVersion\Winlogon (Sysmon 13, 4657 with auditing); Shell or Userinit values with anything besides
+        explorer.exe and userinit.exe; processes started by userinit.exe or winlogon.exe at logon that are not normally
+        there.
+      false_positives: Kiosk and shell-replacement software set Shell; anything else is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1547/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.004/T1547.004.yaml
+
+  - id: 2d1b8eae-5498-4437-a702-571de3bb6da7
+    name: Winlogon Notify package registered for the user (HKCU)
+    description: Registers a Winlogon notification package (DllName, Logon function, Impersonate, Asynchronous) under
+      the user's Winlogon\Notify key.
+    source:
+      type: art
+      art_guid: d40da266-e073-4e5a-bb8b-2b385023e5f9
+      art_name: Winlogon Notify Key Logon Persistence - PowerShell
+      changes: Nothing runs until the next logon; ART's cleanup deletes the whole Notify key, including any other
+        packages; here the test uses its own subkey, which must not exist beforehand, and cleanup removes only that
+        subkey and is verified; the DLL path does not need to exist; success checks the package is registered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      binary_to_execute:
+        description: DLL to register.
+        type: string
+        default: C:\Windows\Temp\simtestNotificationPackage.dll
+      function_to_execute:
+        description: Exported function to call at logon.
+        type: string
+        default: SimTestFunction
+      notify_key:
+        description: Name of the Notify subkey.
+        type: string
+        default: SimTest
+    dependencies:
+      - check: if (Test-Path "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify\#{notify_key}") {
+          exit 1 } else { exit 0 }
+        shell: powershell
+        description: The SimTest Notify subkey does not exist
+    execute:
+      shell: powershell
+      command: |
+        New-Item "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify\#{notify_key}" -Force | Out-Null
+        Set-ItemProperty "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify\#{notify_key}" "DllName" "#{binary_to_execute}" -Type ExpandString -Force
+        Set-ItemProperty "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify\#{notify_key}" "Logon" "#{function_to_execute}" -Force
+        Set-ItemProperty "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify\#{notify_key}" "Impersonate" 1 -Type DWord -Force
+        Set-ItemProperty "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify\#{notify_key}" "Asynchronous" 0 -Type DWord -Force
+        if ((Get-ItemProperty "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify\#{notify_key}").DllName -ne "#{binary_to_execute}") { exit 1 }
+        exit 0
+    success_criteria: The Notify package is registered.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify\#{notify_key}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify\#{notify_key}") {
+        exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Changes to Winlogon's Shell, Userinit and Notify values under HKLM or HKCU\Software\Microsoft\Windows
+        NT\CurrentVersion\Winlogon (Sysmon 13, 4657 with auditing); Shell or Userinit values with anything besides
+        explorer.exe and userinit.exe; processes started by userinit.exe or winlogon.exe at logon that are not normally
+        there.
+      false_positives: Kiosk and shell-replacement software set Shell; anything else is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1547/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.004/T1547.004.yaml
+
+  - id: c9076c77-b5f2-4490-bbe7-44868ddc79be
+    name: Program added to the machine's Winlogon Shell value (HKLM)
+    description: Sets the machine-wide Winlogon Shell value to explorer.exe plus another program, so it starts at
+      every user's logon.
+    source:
+      type: art
+      art_guid: 95a3c42f-8c88-4952-ad60-13b81d929a9d
+      art_name: Winlogon HKLM Shell Key Persistence - PowerShell
+      changes: Nothing runs until the next logon; ART's cleanup deletes the HKLM Shell value, which can leave users
+        without a desktop at logon; the runner saves and restores the original value exactly instead; success checks
+        the value holds the program.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      binary_to_execute:
+        description: Program to add.
+        type: string
+        default: C:\Windows\System32\cmd.exe
+    registry:
+      - key: HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon
+        value: Shell
+    execute:
+      shell: powershell
+      command: |
+        Set-ItemProperty "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Shell" "explorer.exe, #{binary_to_execute}" -Force
+        if ((Get-ItemProperty "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon").Shell -notlike "*#{binary_to_execute}*") { exit 1 }
+        exit 0
+    success_criteria: The Shell value includes the program.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Changes to Winlogon's Shell, Userinit and Notify values under HKLM or HKCU\Software\Microsoft\Windows
+        NT\CurrentVersion\Winlogon (Sysmon 13, 4657 with auditing); Shell or Userinit values with anything besides
+        explorer.exe and userinit.exe; processes started by userinit.exe or winlogon.exe at logon that are not normally
+        there.
+      false_positives: Kiosk and shell-replacement software set Shell; anything else is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1547/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.004/T1547.004.yaml
+
+  - id: 67804de2-3986-4819-b76c-d3e771442481
+    name: Program added to the machine's Winlogon Userinit value (HKLM)
+    description: Sets the machine-wide Winlogon Userinit value to Userinit.exe plus another program, so it starts
+      at every user's logon.
+    source:
+      type: art
+      art_guid: f9b8daff-8fa7-4e6a-a1a7-7c14675a545b
+      art_name: Winlogon HKLM Userinit Key Persistence - PowerShell
+      changes: Nothing runs until the next logon; ART's cleanup deletes the HKLM Userinit value, which stops anyone
+        from logging on; the runner saves and restores the original value exactly instead; success checks the value
+        holds the program.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      binary_to_execute:
+        description: Program to add.
+        type: string
+        default: C:\Windows\System32\cmd.exe
+    registry:
+      - key: HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon
+        value: Userinit
+    execute:
+      shell: powershell
+      command: |
+        Set-ItemProperty "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon" "Userinit" "Userinit.exe, #{binary_to_execute}" -Force
+        if ((Get-ItemProperty "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon").Userinit -notlike "*#{binary_to_execute}*") { exit 1 }
+        exit 0
+    success_criteria: The Userinit value includes the program.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Changes to Winlogon's Shell, Userinit and Notify values under HKLM or HKCU\Software\Microsoft\Windows
+        NT\CurrentVersion\Winlogon (Sysmon 13, 4657 with auditing); Shell or Userinit values with anything besides
+        explorer.exe and userinit.exe; processes started by userinit.exe or winlogon.exe at logon that are not normally
+        there.
+      false_positives: Kiosk and shell-replacement software set Shell; anything else is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1547/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.004/T1547.004.yaml

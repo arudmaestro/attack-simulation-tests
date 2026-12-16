@@ -1,0 +1,255 @@
+attack_technique: T1615
+display_name: Group Policy Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries read Group Policy to learn security settings, find paths for lateral movement and privilege escalation, and pick GPOs to abuse later: gpresult, the GroupPolicy module, PowerView and recon frameworks.
+defenses:
+  - Auditing reads of groupPolicyContainer objects and SYSVOL from unusual hosts.
+tests:
+  - id: b6837b0e-0745-4580-b5a7-1f71bbfe3421
+    name: Applied Group Policy listed with gpresult /z
+    description: Lists every Group Policy setting applied to the computer and user with gpresult /z.
+    source:
+      type: art
+      art_guid: 0976990f-53b1-4d3f-a185-6df5be429d3b
+      art_name: Display group policy information via gpresult
+      changes: Success checks gpresult answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        gpresult /z || exit /b 1
+    success_criteria: gpresult lists the applied policy.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Group Policy discovery: gpresult /z, Get-GPO -All, PowerView Get-DomainGPO and WinPwn''s GPO modules
+        (LDAP queries for groupPolicyContainer objects and SYSVOL reads by unusual accounts and hosts).'
+      false_positives: Administrators and help desks run gpresult; bulk GPO enumeration from workstations and recon
+        frameworks are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1615/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1615/T1615.yaml
+
+  - id: 7801654a-990d-40e1-9bd6-895a38bacd91
+    name: Domain GPOs listed with PowerView Get-DomainGPO
+    description: Loads Empire's PowerView and lists every Group Policy object in the domain with Get-DomainGPO.
+    source:
+      type: art
+      art_guid: 4e524c4e-0e02-49aa-8df5-93f3f7959b9f
+      art_name: Get-DomainGPO to display group policy information via PowerView
+      changes: ART downloads the GitHub web page for the script (a /blob/ URL), not the script itself, so its IEX
+        always failed; PowerView comes from the hash-pinned manifest at the commit ART names; skipped unless domain-joined;
+        success checks GPOs were returned.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: powerview-empire
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview-empire}")
+        if (-not (Get-Command Get-DomainGPO -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        $g = Get-DomainGPO
+        $g | Select-Object displayname, name, gpcfilesyspath | Format-Table -AutoSize
+        if (-not $g) { exit 1 }
+        exit 0
+    success_criteria: PowerView returns the domain's GPOs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Group Policy discovery: gpresult /z, Get-GPO -All, PowerView Get-DomainGPO and WinPwn''s GPO modules
+        (LDAP queries for groupPolicyContainer objects and SYSVOL reads by unusual accounts and hosts).'
+      false_positives: Administrators and help desks run gpresult; bulk GPO enumeration from workstations and recon
+        frameworks are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1615/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1615/T1615.yaml
+
+  - id: 36f9251b-844a-474b-a57d-f6e5a0d5ac25
+    name: Group Policy audited with WinPwn GPOAudit
+    description: Loads WinPwn and runs GPOAudit, which collects and checks the domain's Group Policy for weaknesses.
+    source:
+      type: art
+      art_guid: bc25c04b-841e-4965-855f-d1f645d7ab73
+      art_name: WinPwn - GPOAudit
+      changes: WinPwn comes from the hash-pinned manifest; runs in its own folder, which cleanup removes and verifies;
+        skipped unless domain-joined and GitHub is reachable (WinPwn downloads further scripts); success checks the
+        function loaded and finished.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: winpwn
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1615-winpwn-gpoaudit" | Out-Null
+        Set-Location "$env:TEMP\simtest-T1615-winpwn-gpoaudit"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command GPOAudit -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { GPOAudit -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1200
+    success_criteria: WinPwn runs GPOAudit.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item "$env:TEMP\simtest-T1615-winpwn-gpoaudit" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1615-winpwn-gpoaudit") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Group Policy discovery: gpresult /z, Get-GPO -All, PowerView Get-DomainGPO and WinPwn''s GPO modules
+        (LDAP queries for groupPolicyContainer objects and SYSVOL reads by unusual accounts and hosts). AMSI and 4104
+        show WinPwn.'
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1615/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1615/T1615.yaml
+
+  - id: 2454561d-3513-4952-a324-c4fb7a9fdb14
+    name: Remote access settings in Group Policy found with WinPwn
+    description: Loads WinPwn and runs GPORemoteAccessPolicy, which looks for GPOs granting remote access (RDP, WinRM,
+      local admin).
+    source:
+      type: art
+      art_guid: 7230d01a-0a72-4bd5-9d7f-c6d472bc6a59
+      art_name: WinPwn - GPORemoteAccessPolicy
+      changes: WinPwn comes from the hash-pinned manifest; runs in its own folder, which cleanup removes and verifies;
+        skipped unless domain-joined and GitHub is reachable (WinPwn downloads further scripts); success checks the
+        function loaded and finished.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: winpwn
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1615-winpwn-gporemoteaccesspolicy" | Out-Null
+        Set-Location "$env:TEMP\simtest-T1615-winpwn-gporemoteaccesspolicy"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command GPORemoteAccessPolicy -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { GPORemoteAccessPolicy -consoleoutput -noninteractive } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1200
+    success_criteria: WinPwn runs GPORemoteAccessPolicy.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item "$env:TEMP\simtest-T1615-winpwn-gporemoteaccesspolicy" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1615-winpwn-gporemoteaccesspolicy") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Group Policy discovery: gpresult /z, Get-GPO -All, PowerView Get-DomainGPO and WinPwn''s GPO modules
+        (LDAP queries for groupPolicyContainer objects and SYSVOL reads by unusual accounts and hosts). AMSI and 4104
+        show WinPwn.'
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1615/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1615/T1615.yaml
+
+  - id: 3607e46b-eb45-4b6f-ae62-0ac8bbc87124
+    name: Domain GPOs listed with Get-GPO -All
+    description: Lists every Group Policy object in the domain with the GroupPolicy module's Get-GPO and saves the
+      list to a file.
+    source:
+      type: art
+      art_guid: 52778a8f-a10b-41a4-9eae-52ddb74072bf
+      art_name: MSFT Get-GPO Cmdlet
+      changes: Skipped unless domain-joined with the GroupPolicy module (RSAT) present; ART installs RSAT capabilities
+        in its prerequisites, which this test leaves to you; success checks GPOs were written; cleanup removes the
+        file and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      gpo_param:
+        description: Get-GPO parameter.
+        type: string
+        default: -All
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: if (Get-Module -ListAvailable GroupPolicy) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The GroupPolicy module (RSAT) is installed
+    execute:
+      shell: powershell
+      command: |
+        Get-GPO -Domain $env:USERDNSDOMAIN #{gpo_param} >> "$env:TEMP\simtest-T1615-gpo.txt"
+        if (-not (Select-String -Path "$env:TEMP\simtest-T1615-gpo.txt" -SimpleMatch "DisplayName" -Quiet)) { exit 1 }
+        exit 0
+    success_criteria: Get-GPO lists the GPOs.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1615-gpo.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1615-gpo.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Group Policy discovery: gpresult /z, Get-GPO -All, PowerView Get-DomainGPO and WinPwn''s GPO modules
+        (LDAP queries for groupPolicyContainer objects and SYSVOL reads by unusual accounts and hosts).'
+      false_positives: Administrators and help desks run gpresult; bulk GPO enumeration from workstations and recon
+        frameworks are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1615/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1615/T1615.yaml

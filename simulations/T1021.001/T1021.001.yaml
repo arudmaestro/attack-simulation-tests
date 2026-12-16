@@ -1,0 +1,244 @@
+attack_technique: T1021.001
+display_name: 'Remote Services: Remote Desktop Protocol'
+tactics:
+  - lateral-movement
+description: |
+  Adversaries move between hosts over RDP with stolen credentials, and weaken or hide RDP to make that easier: storing credentials with cmdkey, turning off Network Level Authentication, and moving the listener to an unusual port with a matching firewall rule.
+defenses:
+  - Requiring NLA and MFA for RDP, and restricting it to jump hosts.
+  - Alerting on RDP listener and firewall changes.
+tests:
+  - id: 74ea5e12-aa91-4a55-8321-c3076d1b821f
+    name: RDP connection started with stored credentials (cmdkey and mstsc)
+    description: Stores credentials for a host with cmdkey /generic:TERMSRV/<host> and starts mstsc /v:<host>, so
+      the RDP client connects without prompting.
+    source:
+      type: art
+      art_guid: 355d4632-8cb9-449d-91ce-b566d0253d3e
+      art_name: RDP to Remote Host
+      changes: Needs an interactive desktop session; the password comes from SIMTEST_RDP_PASSWORD when set, otherwise
+        a random one is used, so a wrong logon is recorded instead of ART's fixed default; mstsc is closed after ten
+        seconds and only the mstsc the test started is stopped (ART stops every mstsc); cleanup deletes the stored
+        credential and is verified; success checks the credential was stored and mstsc started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      target_host:
+        description: Host to connect to.
+        type: string
+        default: 127.0.0.1
+      domain:
+        description: Domain of the account (blank for local).
+        type: string
+        default: ''
+      username:
+        description: Account.
+        type: string
+        default: $ENV:USERNAME
+    dependencies:
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    execute:
+      shell: powershell
+      command: |
+        $Server = "#{target_host}"
+        $User = if ("#{domain}") { "#{domain}\#{username}" } else { "#{username}" }
+        $Password = if ($env:SIMTEST_RDP_PASSWORD) { $env:SIMTEST_RDP_PASSWORD } else { "Sim1!" + [guid]::NewGuid().ToString("N").Substring(0, 16) }
+        cmdkey /generic:TERMSRV/$Server /user:$User /pass:$Password | Out-Null
+        $p = Start-Process mstsc -ArgumentList "/v:$Server" -PassThru
+        Set-Content -Path "$env:TEMP\simtest-T1021.001-mstsc.pid" -Value $p.Id
+        Start-Sleep -Seconds 10
+        $stored = (cmdkey /list | Out-String) -match [regex]::Escape("TERMSRV/$Server")
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        if (-not $stored) { exit 1 }
+        exit 0
+    success_criteria: The credential is stored and mstsc starts.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1021.001-mstsc.pid") { $id = [int](Get-Content "$env:TEMP\simtest-T1021.001-mstsc.pid" -Raw).Trim(); $p = Get-Process -Id $id -ErrorAction SilentlyContinue; if ($p -and $p.ProcessName -eq "mstsc") { Stop-Process -Id $id -Force }; Remove-Item "$env:TEMP\simtest-T1021.001-mstsc.pid" -Force }
+        cmdkey /delete:TERMSRV/#{target_host} | Out-Null
+      verify: if ((cmdkey /list | Out-String) -match [regex]::Escape("TERMSRV/#{target_host}")) { exit 1 } else {
+        exit 0 }
+    analyst_notes:
+      triage: RDP connections (4624 logon type 10, TerminalServices-LocalSessionManager 21/25), cmdkey storing TERMSRV
+        credentials, mstsc.exe started by scripts, changes to the RDP listener (PortNumber, UserAuthentication = 0
+        turning off NLA) and new firewall rules for unusual RDP ports.
+      false_positives: Administrators use RDP and cmdkey every day; NLA being turned off, port changes and scripted
+        mstsc launches are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1021/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.001/T1021.001.yaml
+
+  - id: 266e0f79-7c4c-438e-bde5-41eb032b4c4c
+    name: RDP port changed with PowerShell and opened in the firewall
+    description: Changes the RDP listener's PortNumber with Set-ItemProperty and adds a firewall rule allowing the
+      new port, to hide RDP on an unusual port.
+    source:
+      type: art
+      art_guid: 2f840dd4-8a2e-4f44-beb3-6b2399ea3771
+      art_name: Changing RDP Port to Non Standard Port via Powershell
+      changes: The runner saves and restores PortNumber exactly; ART restarts the Remote Desktop service in cleanup,
+        which drops every RDP session, although the new port only takes effect after a restart and so never did; this
+        test does not restart it; the firewall rule name must not exist beforehand; success checks the port and rule;
+        cleanup removes the rule and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      NEW_Remote_Port:
+        description: New RDP port.
+        type: string
+        default: '4489'
+    dependencies:
+      - check: if (Get-NetFirewallRule -DisplayName "SimTestRDPPort-TCP-In" -ErrorAction SilentlyContinue) { exit
+          1 } else { exit 0 }
+        shell: powershell
+        description: No firewall rule named SimTestRDPPort-TCP-In exists
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp
+        value: PortNumber
+    execute:
+      shell: powershell
+      command: |
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "PortNumber" -Value #{NEW_Remote_Port}
+        New-NetFirewallRule -DisplayName "SimTestRDPPort-TCP-In" -Profile Public -Direction Inbound -Action Allow -Protocol TCP -LocalPort #{NEW_Remote_Port} | Out-Null
+        if ((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp").PortNumber -ne #{NEW_Remote_Port} -or -not (Get-NetFirewallRule -DisplayName "SimTestRDPPort-TCP-In" -ErrorAction SilentlyContinue)) { exit 1 }
+        exit 0
+    success_criteria: The port and firewall rule are set.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-NetFirewallRule -DisplayName "SimTestRDPPort-TCP-In" -ErrorAction SilentlyContinue
+      verify: if (Get-NetFirewallRule -DisplayName "SimTestRDPPort-TCP-In" -ErrorAction SilentlyContinue) { exit 1
+        } else { exit 0 }
+    analyst_notes:
+      triage: RDP connections (4624 logon type 10, TerminalServices-LocalSessionManager 21/25), cmdkey storing TERMSRV
+        credentials, mstsc.exe started by scripts, changes to the RDP listener (PortNumber, UserAuthentication = 0
+        turning off NLA) and new firewall rules for unusual RDP ports.
+      false_positives: Administrators use RDP and cmdkey every day; NLA being turned off, port changes and scripted
+        mstsc launches are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1021/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.001/T1021.001.yaml
+
+  - id: 18ce05f7-7b24-4f4d-ad21-78f932bce25f
+    name: RDP port changed with reg add and opened with netsh
+    description: Changes the RDP listener's PortNumber with reg add and adds a netsh firewall rule allowing the new
+      port.
+    source:
+      type: art
+      art_guid: 74ace21e-a31c-4f7d-b540-53e4eb6d1f73
+      art_name: Changing RDP Port to Non Standard Port via Command_Prompt
+      changes: The runner saves and restores PortNumber exactly; ART restarts the Remote Desktop service in cleanup,
+        which drops every RDP session, although the new port only takes effect after a restart and so never did; this
+        test does not restart it; the firewall rule name must not exist beforehand; success checks the port and rule;
+        cleanup removes the rule and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      NEW_Remote_Port:
+        description: New RDP port.
+        type: string
+        default: '4489'
+    dependencies:
+      - check: if (Get-NetFirewallRule -DisplayName "SimTestRDPPort-TCP-In" -ErrorAction SilentlyContinue) { exit
+          1 } else { exit 0 }
+        shell: powershell
+        description: No firewall rule named SimTestRDPPort-TCP-In exists
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp
+        value: PortNumber
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v PortNumber /t REG_DWORD /d #{NEW_Remote_Port} /f || exit /b 1
+        netsh advfirewall firewall add rule name="SimTestRDPPort-TCP-In" dir=in action=allow protocol=TCP localport=#{NEW_Remote_Port} || exit /b 1
+        netsh advfirewall firewall show rule name="SimTestRDPPort-TCP-In" >nul || exit /b 1
+    success_criteria: The port and firewall rule are set.
+    cleanup:
+      shell: cmd
+      command: |
+        netsh advfirewall firewall delete rule name="SimTestRDPPort-TCP-In" >nul 2>&1
+        exit /b 0
+      verify: |
+        netsh advfirewall firewall show rule name="SimTestRDPPort-TCP-In" >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: RDP connections (4624 logon type 10, TerminalServices-LocalSessionManager 21/25), cmdkey storing TERMSRV
+        credentials, mstsc.exe started by scripts, changes to the RDP listener (PortNumber, UserAuthentication = 0
+        turning off NLA) and new firewall rules for unusual RDP ports.
+      false_positives: Administrators use RDP and cmdkey every day; NLA being turned off, port changes and scripted
+        mstsc launches are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1021/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.001/T1021.001.yaml
+
+  - id: ae8dd3d8-7fcb-42c3-aed5-9a0f2ce61f9b
+    name: Network Level Authentication turned off for RDP (UserAuthentication = 0)
+    description: Sets UserAuthentication to 0 on the RDP listener, turning off Network Level Authentication so the
+      logon screen is reachable before authenticating.
+    source:
+      type: art
+      art_guid: 01d1c6c0-faf0-408e-b368-752a02285cb2
+      art_name: Disable NLA for RDP via Command Prompt
+      changes: The runner saves and restores the value exactly (ART writes 1 back, which is wrong if it was something
+        else, and its cleanup uses -f instead of /f); changing HKLM needs administrator rights, which ART does not
+        ask for; success checks the value is 0.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp
+        value: UserAuthentication
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication /d 0 /t REG_DWORD /f || exit /b 1
+        reg query "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication | findstr /c:"0x0" >nul || exit /b 1
+    success_criteria: UserAuthentication is 0, so NLA is off.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: RDP connections (4624 logon type 10, TerminalServices-LocalSessionManager 21/25), cmdkey storing TERMSRV
+        credentials, mstsc.exe started by scripts, changes to the RDP listener (PortNumber, UserAuthentication = 0
+        turning off NLA) and new firewall rules for unusual RDP ports.
+      false_positives: Administrators use RDP and cmdkey every day; NLA being turned off, port changes and scripted
+        mstsc launches are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1021/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.001/T1021.001.yaml

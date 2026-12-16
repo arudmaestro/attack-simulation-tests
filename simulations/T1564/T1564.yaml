@@ -1,0 +1,306 @@
+attack_technique: T1564
+display_name: Hide Artifacts
+tactics:
+  - stealth
+description: |
+  Adversaries hide what they create: accounts named to blend in or slip past listings, services whose permissions hide them from administrators, executables carved out of data files, and windows or UI elements hidden from the user.
+defenses:
+  - Comparing raw sources (registry, SAM) with what tools list.
+  - Alerting on deny ACEs on services and look-alike account names.
+tests:
+  - id: 633e43f0-666c-4e4b-8618-a5f01ef26d14
+    name: Executable carved out of a data file by a Word macro
+    description: Runs ART's Word macro, which reads a data file byte by byte, finds the embedded executable after
+      its MZ header and writes it to %TEMP%\extracted.exe. The executable is not run.
+    source:
+      type: art
+      art_guid: 6afe288a-8a8b-4d33-a629-8d03ba9dad3a
+      art_name: Extract binary files via VBA
+      changes: ART's Invoke-MalDoc is inlined and the macro and data file come from the hash-pinned manifest; VBA
+        project access is always turned off again and the test is skipped if it was already on; Word is never force-closed
+        (ART's prerequisite kills it); extracted.exe must not exist beforehand; success checks an executable was written;
+        cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1564-macrocode
+      - tool: art-t1564-extractme
+      - check: try { $a = New-Object -ComObject "Word.Application"; $a.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($a);
+          exit 0 } catch { exit 1 }
+        shell: powershell
+        description: Microsoft Word is installed
+      - check: |-
+          $on = Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | Where-Object {
+              (Get-ItemProperty -Path "$($_.PSPath)\Word\Security" -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM -eq 1 }
+          if ($on) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Trust access to the VBA project object model (AccessVBOM) is not already enabled
+      - check: if (Test-Path "$env:TEMP\extracted.exe") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: extracted.exe does not already exist in TEMP
+    execute:
+      shell: powershell
+      command: |
+        $macro = [System.IO.File]::ReadAllText("#{tool:art-t1564-macrocode}") -replace "aREPLACEMEa", "#{tool:art-t1564-extractme}"
+        $app = New-Object -ComObject "Word.Application"
+        $key = "HKCU:\Software\Microsoft\Office\$($app.Version)\Word\Security"
+        if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+        Set-ItemProperty -Path $key -Name AccessVBOM -Value 1
+        try {
+          $doc = $app.Documents.Add()
+          $comp = $doc.VBProject.VBComponents.Add(1)
+          $comp.CodeModule.AddFromString($macro)
+          $app.Run("Extract")
+          $doc.Close(0)
+        } finally {
+          $app.Quit()
+          Remove-ItemProperty -Path $key -Name AccessVBOM -ErrorAction SilentlyContinue
+          [void][Runtime.InteropServices.Marshal]::ReleaseComObject($app)
+        }
+        $b = [System.IO.File]::ReadAllBytes("$env:TEMP\extracted.exe")
+        if ($b.Length -lt 2 -or $b[0] -ne 0x4D -or $b[1] -ne 0x5A) { exit 1 }
+        exit 0
+    success_criteria: The macro writes the hidden executable.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\extracted.exe" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\extracted.exe")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Accounts named to hide (ending in $ or a trailing space, or imitating Administrator), services whose
+        security descriptors deny administrators (sc sdset with D; ACEs for BA, IU, SU), Office macros writing executables
+        carved out of other files, and tools such as NirCmd hiding windows or the taskbar clock. WINWORD.EXE writing
+        .exe files to TEMP.
+      false_positives: None.
+    references:
+      - https://attack.mitre.org/techniques/T1564/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564/T1564.yaml
+
+  - id: 7e990adc-839b-4462-83cd-1c31f769113d
+    name: Local account named "$" created
+    description: Creates a local account named "$", which some tools and listings skip because names ending in $ usually
+      belong to computer accounts.
+    source:
+      type: art
+      art_guid: 2ec63cc2-4975-41a6-bf09-dffdfb610778
+      art_name: Create a Hidden User Called "$"
+      changes: The password is random instead of ART's fixed ATOMIC123!; the account must not exist beforehand; success
+        checks it was created; cleanup deletes it and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-LocalUser -Name "$" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No local account named '$' exists
+    execute:
+      shell: powershell
+      command: |
+        $pw = "Sim1!" + [guid]::NewGuid().ToString("N").Substring(0, 16)
+        net user "$" $pw /add /active:yes
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if (-not (Get-LocalUser -Name "$" -ErrorAction SilentlyContinue)) { exit 1 }
+        exit 0
+    success_criteria: The "$" account exists.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-LocalUser -Name "$" -ErrorAction SilentlyContinue
+      verify: if (Get-LocalUser -Name "$" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Accounts named to hide (ending in $ or a trailing space, or imitating Administrator), services whose
+        security descriptors deny administrators (sc sdset with D; ACEs for BA, IU, SU), Office macros writing executables
+        carved out of other files, and tools such as NirCmd hiding windows or the taskbar clock.
+      false_positives: Machine accounts end in $ only in domains; local accounts doing so, deny ACEs on services and
+        hidden UI elements are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564/T1564.yaml
+
+  - id: 9d85d4d2-232e-47cb-a702-e6b2a0347d3a
+    name: Local account named "Administrator " (trailing space) created
+    description: Creates a local account named "Administrator " with a trailing space, which looks like the built-in
+      Administrator in most listings.
+    source:
+      type: art
+      art_guid: 5bb20389-39a5-4e99-9264-aeb92a55a85c
+      art_name: Create an "Administrator " user (with a space on the end)
+      changes: ART creates it with no password; this test gives it a random password, so it cannot be logged on to
+        while it exists; the account must not exist beforehand; success checks it was created; cleanup deletes it
+        and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-LocalUser -Name "Administrator " -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No local account named 'Administrator ' exists
+    execute:
+      shell: powershell
+      command: |
+        $pw = ConvertTo-SecureString ("Sim1!" + [guid]::NewGuid().ToString("N").Substring(0, 16)) -AsPlainText -Force
+        New-LocalUser -Name "Administrator " -Password $pw -ErrorAction Stop | Out-Null
+        if (-not (Get-LocalUser -Name "Administrator " -ErrorAction SilentlyContinue)) { exit 1 }
+        exit 0
+    success_criteria: The look-alike account exists.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-LocalUser -Name "Administrator " -ErrorAction SilentlyContinue
+      verify: if (Get-LocalUser -Name "Administrator " -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Accounts named to hide (ending in $ or a trailing space, or imitating Administrator), services whose
+        security descriptors deny administrators (sc sdset with D; ACEs for BA, IU, SU), Office macros writing executables
+        carved out of other files, and tools such as NirCmd hiding windows or the taskbar clock.
+      false_positives: Machine accounts end in $ only in domains; local accounts doing so, deny ACEs on services and
+        hidden UI elements are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564/T1564.yaml
+
+  - id: dbb3d7c0-ea44-4956-bcfa-c571e983229d
+    name: Service hidden from administrators with a deny ACL (sc sdset)
+    description: Creates a service and sets a security descriptor that denies administrators and users the right to
+      list or query it, so it disappears from sc query, Get-Service and services.msc.
+    source:
+      type: art
+      art_guid: 333c7de0-6fbe-42aa-ac2b-c7e40b18246a
+      art_name: Create and Hide a Service with sc.exe
+      changes: The service name must not exist beforehand; success checks the service is hidden from Get-Service while
+        its registry key exists; cleanup restores an ordinary descriptor, deletes the service and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Service to create.
+        type: string
+        default: SimTestHiddenService
+      executable_command:
+        description: Service binary.
+        type: string
+        default: C:\Windows\System32\calc.exe
+    dependencies:
+      - check: if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\#{service_name}") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No service with that name exists
+    execute:
+      shell: cmd
+      command: |
+        sc.exe create #{service_name} binPath= "#{executable_command}" || exit /b 1
+        sc.exe sdset #{service_name} "D:(D;;DCLCWPDTSD;;;IU)(D;;DCLCWPDTSD;;;SU)(D;;DCLCWPDTSD;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)" || exit /b 1
+        powershell -NoProfile -Command "if ((Get-Service -Name #{service_name} -ErrorAction SilentlyContinue) -or -not (Test-Path HKLM:\SYSTEM\CurrentControlSet\Services\#{service_name})) { exit 1 } else { exit 0 }" || exit /b 1
+    success_criteria: The service exists but administrators cannot see it.
+    cleanup:
+      shell: cmd
+      command: |
+        sc.exe sdset #{service_name} "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)" >nul 2>&1
+        sc.exe delete #{service_name} >nul 2>&1
+        exit /b 0
+      verify: |
+        reg query HKLM\SYSTEM\CurrentControlSet\Services\#{service_name} >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Accounts named to hide (ending in $ or a trailing space, or imitating Administrator), services whose
+        security descriptors deny administrators (sc sdset with D; ACEs for BA, IU, SU), Office macros writing executables
+        carved out of other files, and tools such as NirCmd hiding windows or the taskbar clock. Services present
+        under HKLM\SYSTEM\CurrentControlSet\Services that sc query cannot see.
+      false_positives: Machine accounts end in $ only in domains; local accounts doing so, deny ACEs on services and
+        hidden UI elements are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564/T1564.yaml
+
+  - id: b486b30f-e500-4c6f-bed9-6d7dba441109
+    name: Taskbar clock hidden with NirCmd
+    description: Uses NirSoft's NirCmd to hide the clock in the taskbar, an example of the many window and system
+      tweaks NirCmd can make from a script.
+    source:
+      type: art
+      art_guid: 2748ab4a-1e0b-4cf2-a2b0-8ef765bec7be
+      art_name: Command Execution with NirCmd
+      changes: NirCmd comes from the manifest; needs an interactive desktop session; success checks NirCmd ran; cleanup
+        shows the clock again and checks it is visible (Windows 11 has no TrayClockWClass window, so nothing is hidden
+        there).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      command_to_execute:
+        description: NirCmd command.
+        type: string
+        default: win child class "Shell_TrayWnd" hide class "TrayClockWClass"
+      cleanup_command_to_execute:
+        description: NirCmd command that undoes it.
+        type: string
+        default: win child class "Shell_TrayWnd" show class "TrayClockWClass"
+    dependencies:
+      - tool: nircmd
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    execute:
+      shell: powershell
+      command: |
+        & "#{tool:nircmd}" #{command_to_execute}
+        if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { exit 1 }
+        exit 0
+    success_criteria: NirCmd hides the clock.
+    cleanup:
+      shell: powershell
+      command: |
+        & "#{tool:nircmd}" #{cleanup_command_to_execute}
+        Start-Sleep -Seconds 1
+      verify: |-
+        Add-Type -Namespace SimTest -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr FindWindow(string c, string w); [DllImport("user32.dll")] public static extern System.IntPtr FindWindowEx(System.IntPtr p, System.IntPtr a, string c, string w); [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);'
+        $t = [SimTest.W]::FindWindow("Shell_TrayWnd", $null)
+        $n = [SimTest.W]::FindWindowEx($t, [IntPtr]::Zero, "TrayNotifyWnd", $null)
+        $c = [SimTest.W]::FindWindowEx($n, [IntPtr]::Zero, "TrayClockWClass", $null)
+        if ($c -ne [IntPtr]::Zero -and -not [SimTest.W]::IsWindowVisible($c)) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Accounts named to hide (ending in $ or a trailing space, or imitating Administrator), services whose
+        security descriptors deny administrators (sc sdset with D; ACEs for BA, IU, SU), Office macros writing executables
+        carved out of other files, and tools such as NirCmd hiding windows or the taskbar clock. nircmd.exe in process
+        telemetry.
+      false_positives: Some administrators use NirCmd in scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1564/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564/T1564.yaml

@@ -1,0 +1,202 @@
+attack_technique: T1652
+display_name: Device Driver Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries list drivers and kernel modules to find security products, choose drivers to abuse (bring your own vulnerable driver), or check what the kernel allows.
+defenses:
+  - Correlating driver enumeration with driver loads and security tool tampering.
+tests:
+  - id: 1b3eeefa-558c-495e-af0c-26b1d24f0412
+    name: Drivers listed with driverquery
+    description: Lists every installed driver with details and signature status using driverquery /v and /si.
+    source:
+      type: art
+      art_guid: 235b30a2-e5b1-441f-9705-be6231c88ddd
+      art_name: Device Driver Discovery
+      changes: Success checks driverquery answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        driverquery /v /fo list | Select-Object -First 40
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        driverquery /si /fo list | Select-Object -First 20
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        exit 0
+    success_criteria: driverquery lists the drivers.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from scripts
+        or unusual parents, often to find security drivers or vulnerable drivers to abuse.
+      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or EDR
+        tampering is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1652/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1652/T1652.yaml
+
+  - id: 6bbb905a-e484-44b1-b7fd-0a9ccf6541c4
+    name: Loaded kernel modules listed with lsmod
+    description: Lists loaded kernel modules with lsmod.
+    source:
+      type: art
+      art_guid: d57dfc9e-ed9a-418e-88f8-b59c85f8cfd1
+      art_name: Device Driver Discovery (Linux)
+      changes: Success checks lsmod answered.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v lsmod >/dev/null 2>&1
+        shell: sh
+        description: lsmod is installed
+    execute:
+      shell: bash
+      command: |
+        lsmod || exit 1
+    success_criteria: lsmod lists the modules.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from scripts
+        or unusual parents, often to find security drivers or vulnerable drivers to abuse.
+      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or EDR
+        tampering is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1652/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1652/T1652.yaml
+
+  - id: aa26514e-7b74-49f3-8ec0-b6ebccf969ed
+    name: Kernel driver files listed under /lib/modules
+    description: Lists every driver module file for the running kernel under /lib/modules/<kernel>/kernel/drivers.
+    source:
+      type: art
+      art_guid: 13c0fef5-9be9-4d7f-9c6b-901624e53770
+      art_name: Enumerate Kernel Driver Files (Linux)
+      changes: Success checks at least one module file was found.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -d "/lib/modules/$(uname -r)/kernel/drivers" ]'
+        shell: sh
+        description: The running kernel's modules are installed under /lib/modules
+    execute:
+      shell: bash
+      command: |
+        n=$(find /lib/modules/$(uname -r)/kernel/drivers -name "*.ko*" 2>/dev/null | tee /dev/stderr | wc -l)
+        [ "$n" -gt 0 ] || exit 1
+    success_criteria: find lists the driver files.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from scripts
+        or unusual parents, often to find security drivers or vulnerable drivers to abuse.
+      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or EDR
+        tampering is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1652/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1652/T1652.yaml
+
+  - id: 1f820eb3-0ab5-4625-97c9-49b5abcf17f6
+    name: Loaded kernel extensions listed with kextstat
+    description: Lists loaded kernel extensions with kextstat (on current macOS it hands over to kmutil showloaded).
+    source:
+      type: art
+      art_guid: 71eab73d-5d7d-4681-9a72-7873489a5b85
+      art_name: List loaded kernel extensions (macOS)
+      changes: Success checks kextstat answered.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: bash
+      command: |
+        kextstat || exit 1
+    success_criteria: kextstat lists the extensions.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from scripts
+        or unusual parents, often to find security drivers or vulnerable drivers to abuse.
+      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or EDR
+        tampering is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1652/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1652/T1652.yaml
+
+  - id: c07afc9f-3312-4602-8bd0-8a0b2faffaa9
+    name: Kernel extensions found with kextfind
+    description: Lists installed kernel extensions with kextfind.
+    source:
+      type: art
+      art_guid: c63bbe52-6f17-4832-b221-f07ba8b1736f
+      art_name: Find Kernel Extensions (macOS)
+      changes: Skipped where kextfind is not installed (recent macOS versions dropped it); success checks kextfind
+        answered.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v kextfind >/dev/null 2>&1
+        shell: sh
+        description: kextfind is installed
+    execute:
+      shell: bash
+      command: |
+        kextfind | head -50
+        kextfind > /dev/null || exit 1
+    success_criteria: kextfind lists the extensions.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Driver enumeration (driverquery, lsmod, listings of /lib/modules, kextstat, kextfind, kmutil) from scripts
+        or unusual parents, often to find security drivers or vulnerable drivers to abuse.
+      false_positives: Administrators and inventory tools list drivers; enumeration followed by driver loads or EDR
+        tampering is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1652/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1652/T1652.yaml

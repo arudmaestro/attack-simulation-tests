@@ -1,0 +1,304 @@
+attack_technique: T1653
+display_name: Power Settings
+tactics:
+  - persistence
+description: |
+  Adversaries change power settings so hosts stay on and reachable (no sleep or hibernation), keep long-running jobs such as encryption alive, or stop victims from shutting down. Each test saves the original setting and puts it back.
+defenses:
+  - Managing power settings by policy and alerting on powercfg changes from scripts.
+tests:
+  - id: c64f63e5-43a5-4914-b686-f704e79a34e7
+    name: Sleep turned off with powercfg (standby timeout 0)
+    description: Sets the sleep timeout to never on mains and battery power with powercfg, so a host stays awake for
+      remote access or long-running encryption.
+    source:
+      type: art
+      art_guid: d4acd6ff-f41f-4ce6-8c12-2e0b23dd6ad2
+      art_name: Prevent system sleep via powercfg (AC/DC standby timeout)
+      changes: ART keeps the original values in PowerShell variables, which are gone when cleanup runs in a new process,
+        so it never restored them; this test saves them to an admin-only folder and cleanup puts them back and checks;
+        the values are read from powercfg's hex output, so it also works on non-English Windows; success checks both
+        timeouts are 0.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1653"
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+        icacls $d /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
+        $q = powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE | Out-String
+        $v = [regex]::Matches($q, "0x[0-9a-fA-F]{8}") | Select-Object -Last 2 | ForEach-Object { [Convert]::ToInt32($_.Value, 16) }
+        if (-not (Test-Path "$d\standby.txt")) { Set-Content -Path "$d\standby.txt" -Value ($v -join ",") }
+        powercfg /change standby-timeout-ac 0
+        powercfg /change standby-timeout-dc 0
+        $q = powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE | Out-String
+        $v = [regex]::Matches($q, "0x[0-9a-fA-F]{8}") | Select-Object -Last 2 | ForEach-Object { [Convert]::ToInt32($_.Value, 16) }
+        if (($v | Where-Object { $_ -ne 0 }).Count -gt 0) { exit 1 }
+        exit 0
+    success_criteria: Both sleep timeouts are 0.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1653"
+        if (Test-Path "$d\standby.txt") {
+          $o = (Get-Content "$d\standby.txt" -Raw).Trim().Split(",")
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE $o[0]
+          powercfg /setdcvalueindex SCHEME_CURRENT SUB_SLEEP STANDBYIDLE $o[1]
+          powercfg /setactive SCHEME_CURRENT
+          $q = powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE | Out-String
+          $v = [regex]::Matches($q, "0x[0-9a-fA-F]{8}") | Select-Object -Last 2 | ForEach-Object { [Convert]::ToInt32($_.Value, 16) }
+          if (($v -join ",") -eq ($o -join ",")) { Remove-Item "$d\standby.txt" -Force }
+        }
+        if ((Test-Path $d) -and -not (Get-ChildItem $d)) { Remove-Item $d -Force }
+      verify: if (Test-Path "$env:ProgramData\SimTest-T1653\standby.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: powercfg changing sleep, hibernation and lock settings (/change standby-timeout, /hibernate off, /setacvalueindex,
+        -attributes ... -ATTRIB_HIDE) from scripts; registry writes under HKLM\SYSTEM\CurrentControlSet\Control\Power
+        and Session Manager\Power (HiberbootEnabled); permission changes on shutdown.exe (takeown, icacls /deny).
+      false_positives: IT and users change power settings; changes from scripts on servers, or ACL changes on shutdown.exe,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1653/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1653/T1653.yaml
+
+  - id: 31e13e8f-9247-464e-b074-0df322c95d3b
+    name: Hibernation turned off with powercfg /hibernate off
+    description: Turns hibernation off with powercfg /hibernate off, which also deletes hiberfil.sys.
+    source:
+      type: art
+      art_guid: eb271877-e47d-4c13-aa1a-2735b2a93a07
+      art_name: Disable hibernation via powercfg
+      changes: ART keeps the original values in PowerShell variables, which are gone when cleanup runs in a new process,
+        so it never restored them; this test saves them to an admin-only folder and cleanup puts them back and checks;
+        the original state is read from HibernateEnabled in the registry instead of powercfg's English output; success
+        checks hibernation is off.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1653"
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+        icacls $d /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
+        $p = "HKLM:\SYSTEM\CurrentControlSet\Control\Power"
+        if (-not (Test-Path "$d\hibernate.txt")) { Set-Content -Path "$d\hibernate.txt" -Value ([string](Get-ItemProperty $p -ErrorAction SilentlyContinue).HibernateEnabled) }
+        powercfg /hibernate off
+        if ((Get-ItemProperty $p).HibernateEnabled -ne 0) { exit 1 }
+        exit 0
+    success_criteria: Hibernation is off.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1653"
+        $p = "HKLM:\SYSTEM\CurrentControlSet\Control\Power"
+        if (Test-Path "$d\hibernate.txt") {
+          $o = (Get-Content "$d\hibernate.txt" -Raw).Trim()
+          if ($o -eq "1") { powercfg /hibernate on }
+          if ("$((Get-ItemProperty $p).HibernateEnabled)" -eq $o -or ($o -eq "" -and (Get-ItemProperty $p).HibernateEnabled -eq 0)) { Remove-Item "$d\hibernate.txt" -Force }
+        }
+        if ((Test-Path $d) -and -not (Get-ChildItem $d)) { Remove-Item $d -Force }
+      verify: if (Test-Path "$env:ProgramData\SimTest-T1653\hibernate.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: powercfg changing sleep, hibernation and lock settings (/change standby-timeout, /hibernate off, /setacvalueindex,
+        -attributes ... -ATTRIB_HIDE) from scripts; registry writes under HKLM\SYSTEM\CurrentControlSet\Control\Power
+        and Session Manager\Power (HiberbootEnabled); permission changes on shutdown.exe (takeown, icacls /deny).
+        powercfg /hibernate off is a common ransomware precursor.
+      false_positives: IT and users change power settings; changes from scripts on servers, or ACL changes on shutdown.exe,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1653/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1653/T1653.yaml
+
+  - id: 9684195b-8ce1-4488-9d70-693f671d40a7
+    name: Console lock display timeout raised to 10 hours
+    description: Unhides the console lock display timeout setting and raises it to 36,000 seconds, so a locked screen
+      stays on and readable for ten hours.
+    source:
+      type: art
+      art_guid: 84933ae7-edf6-4b93-8fc4-1871bbe4c43e
+      art_name: Extend console lock display timeout via powercfg
+      changes: ART keeps the original values in PowerShell variables, which are gone when cleanup runs in a new process,
+        so it never restored them; this test saves them to an admin-only folder and cleanup puts them back and checks;
+        the setting's hidden attribute is saved and restored by the runner (ART leaves it unhidden); success checks
+        the new timeout.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\7516b95f-f776-4464-8c53-06167f40cc99\8EC4B3A5-6868-48c2-BE75-4F3044BE88A7
+        value: Attributes
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1653"
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+        icacls $d /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
+        $attr = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\7516b95f-f776-4464-8c53-06167f40cc99\8EC4B3A5-6868-48c2-BE75-4F3044BE88A7" -ErrorAction SilentlyContinue).Attributes
+        Write-Output "Attributes before: $attr"
+        powercfg -attributes SUB_VIDEO VIDEOCONLOCK -ATTRIB_HIDE
+        $q = powercfg /query SCHEME_CURRENT SUB_VIDEO VIDEOCONLOCK | Out-String
+        $v = [regex]::Matches($q, "0x[0-9a-fA-F]{8}") | Select-Object -Last 2 | ForEach-Object { [Convert]::ToInt32($_.Value, 16) }
+        if (-not (Test-Path "$d\conlock.txt")) { Set-Content -Path "$d\conlock.txt" -Value $v[0] }
+        powercfg /setacvalueindex SCHEME_CURRENT SUB_VIDEO VIDEOCONLOCK 36000
+        powercfg /setactive SCHEME_CURRENT
+        $q = powercfg /query SCHEME_CURRENT SUB_VIDEO VIDEOCONLOCK | Out-String
+        $v = [regex]::Matches($q, "0x[0-9a-fA-F]{8}") | Select-Object -Last 2 | ForEach-Object { [Convert]::ToInt32($_.Value, 16) }
+        if ($v[0] -ne 36000) { exit 1 }
+        exit 0
+    success_criteria: The lock display timeout is 36,000 seconds.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1653"
+        if (Test-Path "$d\conlock.txt") {
+          $o = [int](Get-Content "$d\conlock.txt" -Raw).Trim()
+          powercfg /setacvalueindex SCHEME_CURRENT SUB_VIDEO VIDEOCONLOCK $o
+          powercfg /setactive SCHEME_CURRENT
+          $q = powercfg /query SCHEME_CURRENT SUB_VIDEO VIDEOCONLOCK | Out-String
+          $v = [regex]::Matches($q, "0x[0-9a-fA-F]{8}") | Select-Object -Last 2 | ForEach-Object { [Convert]::ToInt32($_.Value, 16) }
+          if ($v[0] -eq $o) { Remove-Item "$d\conlock.txt" -Force }
+        }
+        if ((Test-Path $d) -and -not (Get-ChildItem $d)) { Remove-Item $d -Force }
+      verify: if (Test-Path "$env:ProgramData\SimTest-T1653\conlock.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: powercfg changing sleep, hibernation and lock settings (/change standby-timeout, /hibernate off, /setacvalueindex,
+        -attributes ... -ATTRIB_HIDE) from scripts; registry writes under HKLM\SYSTEM\CurrentControlSet\Control\Power
+        and Session Manager\Power (HiberbootEnabled); permission changes on shutdown.exe (takeown, icacls /deny).
+      false_positives: IT and users change power settings; changes from scripts on servers, or ACL changes on shutdown.exe,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1653/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1653/T1653.yaml
+
+  - id: 3edbe5b4-2c8c-4abc-97a4-4e5ff5e43915
+    name: Everyone denied execute on shutdown.exe
+    description: Takes ownership of shutdown.exe, grants Administrators full control and denies Everyone read and
+      execute, so shutdown.exe can no longer be run, as some ransomware does to stop victims rebooting.
+    source:
+      type: art
+      art_guid: 7a77663f-1b58-4ec7-a6be-cc360cdb4655
+      art_name: Impair system shutdown capability by denying execute on shutdown.exe
+      changes: ART restores the access list but leaves Administrators as owner instead of TrustedInstaller; this test
+        saves the full security descriptor (owner included) to an admin-only folder, and cleanup puts back the access
+        list and owner and checks the descriptor matches exactly; success checks running shutdown.exe is refused.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1653"
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+        icacls $d /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
+        $t = "C:\Windows\System32\shutdown.exe"
+        if (-not (Test-Path "$d\shutdown.sddl")) { Set-Content -Path "$d\shutdown.sddl" -Value (Get-Acl $t).Sddl; Push-Location (Split-Path $t); icacls (Split-Path $t -Leaf) /save "$d\shutdown-acl.txt" | Out-Null; Pop-Location }
+        takeown /f $t | Out-Null
+        icacls $t /grant "*S-1-5-32-544:F" | Out-Null
+        icacls $t /deny "*S-1-1-0:(RX)"
+        $blocked = $false
+        try { & $t /? *> $null } catch { $blocked = $true }
+        if (-not $blocked) { exit 1 }
+        exit 0
+    success_criteria: Running shutdown.exe is refused.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1653"
+        $t = "C:\Windows\System32\shutdown.exe"
+        if (Test-Path "$d\shutdown.sddl") {
+          icacls $t /remove:d "*S-1-1-0" | Out-Null
+          Push-Location (Split-Path $t)
+          icacls . /restore "$d\shutdown-acl.txt" | Out-Null
+          Pop-Location
+          icacls $t /setowner "NT SERVICE\TrustedInstaller" | Out-Null
+          $o = (Get-Content "$d\shutdown.sddl" -Raw).Trim()
+          if ((Get-Acl $t).Sddl -eq $o) { Remove-Item "$d\shutdown.sddl", "$d\shutdown-acl.txt" -Force } else { Write-Error "shutdown.exe security descriptor differs from the saved one; kept in $d" }
+        }
+        if ((Test-Path $d) -and -not (Get-ChildItem $d)) { Remove-Item $d -Force }
+      verify: |-
+        if (Test-Path "$env:ProgramData\SimTest-T1653\shutdown.sddl") { exit 1 }
+        try { & "C:\Windows\System32\shutdown.exe" /? *> $null; exit 0 } catch { exit 1 }
+    analyst_notes:
+      triage: powercfg changing sleep, hibernation and lock settings (/change standby-timeout, /hibernate off, /setacvalueindex,
+        -attributes ... -ATTRIB_HIDE) from scripts; registry writes under HKLM\SYSTEM\CurrentControlSet\Control\Power
+        and Session Manager\Power (HiberbootEnabled); permission changes on shutdown.exe (takeown, icacls /deny).
+      false_positives: IT and users change power settings; changes from scripts on servers, or ACL changes on shutdown.exe,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1653/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1653/T1653.yaml
+
+  - id: 40edb665-cdd6-4b19-bfa3-671881a08ba0
+    name: Fast Startup turned off (HiberbootEnabled = 0)
+    description: Sets HiberbootEnabled to 0 in the registry, turning off Fast Startup so every shutdown is a full
+      shutdown.
+    source:
+      type: art
+      art_guid: ac77e6c0-7b13-4d96-a53f-3bb0aeca96ec
+      art_name: Disable Fast Startup via direct registry modification (HiberbootEnabled)
+      changes: ART keeps the original value in a variable that is gone by cleanup; the runner saves and restores it
+        exactly; success checks the value is 0.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power
+        value: HiberbootEnabled
+    execute:
+      shell: powershell
+      command: |
+        $regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power"
+        Set-ItemProperty -Path $regPath -Name HiberbootEnabled -Value 0 -Type DWord
+        if ((Get-ItemProperty $regPath).HiberbootEnabled -ne 0) { exit 1 }
+        exit 0
+    success_criteria: HiberbootEnabled is 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: powercfg changing sleep, hibernation and lock settings (/change standby-timeout, /hibernate off, /setacvalueindex,
+        -attributes ... -ATTRIB_HIDE) from scripts; registry writes under HKLM\SYSTEM\CurrentControlSet\Control\Power
+        and Session Manager\Power (HiberbootEnabled); permission changes on shutdown.exe (takeown, icacls /deny).
+      false_positives: IT and users change power settings; changes from scripts on servers, or ACL changes on shutdown.exe,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1653/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1653/T1653.yaml

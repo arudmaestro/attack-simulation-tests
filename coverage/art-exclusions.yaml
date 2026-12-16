@@ -112,3 +112,21 @@ exclusions:
     reason: >-
       /etc/master.passwd exists only on FreeBSD, which is not an ATT&CK platform; the /etc/shadow ports cover reading
       the password hash file on Linux.
+  be1a5d70-6865-44aa-ab50-42244c9fd16f:
+    technique: T1546.005
+    art_name: Trap EXIT (freebsd)
+    reason: >-
+      FreeBSD copy of "Trap EXIT" that only adds a bash install check. FreeBSD is not an ATT&CK platform; the Linux and
+      macOS port runs the same trap.
+  ade10242-1eac-43df-8412-be0d4c704ada:
+    technique: T1546.005
+    art_name: Trap SIGINT (freebsd)
+    reason: >-
+      FreeBSD copy of "Trap SIGINT" that only adds a bash install check. FreeBSD is not an ATT&CK platform; the Linux
+      and macOS port runs the same trap.
+  fa37b633-e097-4415-b2b8-c5bf4c86e423:
+    technique: T1003.007
+    art_name: Dump individual process memory with sh on FreeBSD (Local)
+    reason: >-
+      FreeBSD copy of the sh memory dump using /proc/<pid>/map. FreeBSD is not an ATT&CK platform; the Linux sh and
+      Python ports cover reading another process's memory through /proc.
