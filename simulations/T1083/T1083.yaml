@@ -1,0 +1,511 @@
+attack_technique: T1083
+display_name: File and Directory Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries list files and folders to find data worth stealing or encrypting, credentials, and the software installed. They use dir, tree, Get-ChildItem, find, ls and locate, .NET file APIs, and tools such as DirLister; on ESXi they list virtual disks.
+defenses:
+  - Alerting on recursive listings of whole drives or all user profiles by shells and scripts.
+  - Canary files and folders that alert when enumerated or read.
+tests:
+  - id: fcfd6c92-4e2d-44fa-bf97-1b4eea539d57
+    name: Drives and user folders listed with dir /s and tree
+    description: Lists the whole of C:, Program Files, user profiles, recent files and the Desktop with dir /s and
+      tree /F into one file.
+    source:
+      type: art
+      art_guid: 0e36303b-6762-4500-b003-127743b80ba6
+      art_name: File and Directory Discovery (cmd.exe)
+      changes: 'The listing goes to TEMP and is removed in cleanup, which is verified; tree /F runs on the user''s
+        profile (ART runs it on whatever the current folder is); success checks the listing was written. A full dir
+        /s of C: can take several minutes.'
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        dir /s c:\ >> "%TEMP%\simtest-T1083Test1.txt"
+        dir /s "c:\Documents and Settings" >> "%TEMP%\simtest-T1083Test1.txt" 2>nul
+        dir /s "c:\Program Files\" >> "%TEMP%\simtest-T1083Test1.txt"
+        dir "%systemdrive%\Users\*.*" >> "%TEMP%\simtest-T1083Test1.txt"
+        dir "%userprofile%\AppData\Roaming\Microsoft\Windows\Recent\*.*" >> "%TEMP%\simtest-T1083Test1.txt"
+        dir "%userprofile%\Desktop\*.*" >> "%TEMP%\simtest-T1083Test1.txt"
+        tree /F "%userprofile%" >> "%TEMP%\simtest-T1083Test1.txt"
+        if not exist "%TEMP%\simtest-T1083Test1.txt" exit /b 1
+        exit /b 0
+      timeout_seconds: 1800
+    success_criteria: The listing file holds the directory trees.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-T1083Test1.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1083Test1.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Recursive directory listings (dir /s, tree /F, Get-ChildItem -Recurse, find, ls -R, locate) over drives
+        and user folders, especially searching for document extensions, from one process in a short time; file enumeration
+        tools such as DirLister.
+      false_positives: Backup, indexing and search tools enumerate files constantly; recursive listings from shells
+        or new binaries are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1083/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1083/T1083.yaml
+
+  - id: fab88133-c112-4720-89a9-e947afdf87b5
+    name: User profile listed recursively with Get-ChildItem
+    description: Lists everything under the user profile recursively with ls, Get-ChildItem and gci -Recurse.
+    source:
+      type: art
+      art_guid: 2158908e-b7ef-4c21-8a83-3ce4dd05a924
+      art_name: File and Directory Discovery (PowerShell)
+      changes: Runs in the user profile (ART recurses whatever the current folder is); results are counted rather
+        than printed; success checks files were listed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Set-Location $env:USERPROFILE
+        $a = @(ls -Recurse -ErrorAction SilentlyContinue).Count
+        $b = @(Get-ChildItem -Recurse -ErrorAction SilentlyContinue).Count
+        $c = @(gci -Recurse -ErrorAction SilentlyContinue).Count
+        Write-Output "listed $a, $b and $c items"
+        if ($b -eq 0) { exit 1 }
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: Get-ChildItem lists the profile.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Recursive directory listings (dir /s, tree /F, Get-ChildItem -Recurse, find, ls -R, locate) over drives
+        and user folders, especially searching for document extensions, from one process in a short time; file enumeration
+        tools such as DirLister.
+      false_positives: Backup, indexing and search tools enumerate files constantly; recursive listings from shells
+        or new binaries are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1083/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1083/T1083.yaml
+
+  - id: 29fe8910-65b3-4f45-89e9-23412475651a
+    name: Home folder and system preferences listed with ls, file, find and locate
+    description: Lists the home folder, macOS preferences and file types, then walks the tree with find and ls-style
+      output, as Linux and macOS malware does on arrival.
+    source:
+      type: art
+      art_guid: ffc8b249-372a-4b74-adcd-e4c0430842de
+      art_name: Nix File and Directory Discovery
+      changes: Runs in the user's home folder (ART runs wherever the runner happens to be) and skips ~/Library and
+        ~/.cache, which on macOS include cloud-synced folders that make the walk very slow; the listing is readable
+        only by its owner and removed in cleanup, which is verified; success checks the listing was written.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        cd "$HOME" || exit 1
+        ls -a > /tmp/simtest-T1083.txt
+        if [ -d /Library/Preferences/ ]; then ls -la /Library/Preferences/ >> /tmp/simtest-T1083.txt; fi
+        file */* >> /tmp/simtest-T1083.txt 2>&1
+        cat /tmp/simtest-T1083.txt | head -40
+        find . -path ./Library -prune -o -path ./.cache -prune -o -type f -print 2>/dev/null | head -200
+        find . -path ./Library -prune -o -path ./.cache -prune -o -type d -print 2>/dev/null | sed -e 's/[^-][^\/]*\//--/g' -e 's/^/ /' -e 's/-/|/' | head -100
+        locate "*" 2>/dev/null | head -20
+        which sh
+        [ -s /tmp/simtest-T1083.txt ] || exit 1
+      timeout_seconds: 900
+    success_criteria: The listing is written and the walk prints files.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1083.txt"
+      verify: '[ ! -e "/tmp/simtest-T1083.txt" ]'
+    analyst_notes:
+      triage: Recursive directory listings (dir /s, tree /F, Get-ChildItem -Recurse, find, ls -R, locate) over drives
+        and user folders, especially searching for document extensions, from one process in a short time; file enumeration
+        tools such as DirLister.
+      false_positives: Backup, indexing and search tools enumerate files constantly; recursive listings from shells
+        or new binaries are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1083/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1083/T1083.yaml
+
+  - id: 18d4dbeb-9ed6-46b9-a426-14497c1bdfc9
+    name: Home folder tree, mounts and PDF files listed with find
+    description: Writes a tree of the home folder, the mounted file systems and every PDF, then lists hidden files.
+    source:
+      type: art
+      art_guid: 13c5e1ae-605b-46c4-a79f-db28c77ff24e
+      art_name: Nix File and Directory Discovery 2
+      changes: Runs in the user's home folder (ART runs wherever the runner happens to be) and skips ~/Library and
+        ~/.cache, which on macOS include cloud-synced folders that make the walk very slow; the listing is readable
+        only by its owner and removed in cleanup, which is verified; success checks the listing was written.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        cd "$HOME" || exit 1
+        find . -path ./Library -prune -o -path ./.cache -prune -o -print 2>/dev/null | sed -e 's;[^/]*/;|__;g;s;__|; |;g' > /tmp/simtest-T1083.txt
+        if [ -f /etc/mtab ]; then cat /etc/mtab >> /tmp/simtest-T1083.txt; fi
+        find . -path ./Library -prune -o -path ./.cache -prune -o -type f -iname "*.pdf" -print 2>/dev/null >> /tmp/simtest-T1083.txt
+        head -40 /tmp/simtest-T1083.txt
+        find . -path ./Library -prune -o -path ./.cache -prune -o -type f -name ".*" -print 2>/dev/null | head -50
+        [ -s /tmp/simtest-T1083.txt ] || exit 1
+      timeout_seconds: 900
+    success_criteria: The tree, mounts and PDFs are listed.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1083.txt"
+      verify: '[ ! -e "/tmp/simtest-T1083.txt" ]'
+    analyst_notes:
+      triage: Recursive directory listings (dir /s, tree /F, Get-ChildItem -Recurse, find, ls -R, locate) over drives
+        and user folders, especially searching for document extensions, from one process in a short time; file enumeration
+        tools such as DirLister.
+      false_positives: Backup, indexing and search tools enumerate files constantly; recursive listings from shells
+        or new binaries are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1083/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1083/T1083.yaml
+
+  - id: 559f7b24-8918-4dfc-a03c-ad69439f2b74
+    name: Drives and user folders listed MAZE-style
+    description: Lists the system drive, Program Files and each user's Desktop, Downloads, Documents and AppData folders,
+      as the MAZE ransomware does before encrypting.
+    source:
+      type: art
+      art_guid: c6c34f61-1c3e-40fb-8a58-d017d88286d8
+      art_name: Simulating MAZE Directory Enumeration
+      changes: The listing goes to TEMP and is removed in cleanup, which is verified; success checks it was written.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $folderarray = @("Desktop", "Downloads", "Documents", "AppData/Local", "AppData/Roaming")
+        Get-ChildItem -Path $env:homedrive -ErrorAction SilentlyContinue | Out-File -append "$env:TEMP\simtest-T1083Test5.txt"
+        Get-ChildItem -Path $env:programfiles -erroraction silentlycontinue | Out-File -append "$env:TEMP\simtest-T1083Test5.txt"
+        Get-ChildItem -Path "${env:ProgramFiles(x86)}" -erroraction silentlycontinue | Out-File -append "$env:TEMP\simtest-T1083Test5.txt"
+        $UsersFolder = "$env:homedrive\Users\"
+        foreach ($directory in Get-ChildItem -Path $UsersFolder -ErrorAction SilentlyContinue)
+        {
+        foreach ($secondarydirectory in $folderarray)
+         {Get-ChildItem -Path "$UsersFolder/$directory/$secondarydirectory" -ErrorAction SilentlyContinue | Out-File -append "$env:TEMP\simtest-T1083Test5.txt"}
+        }
+        Get-Content "$env:TEMP\simtest-T1083Test5.txt" -TotalCount 40
+        if (-not (Test-Path "$env:TEMP\simtest-T1083Test5.txt")) { exit 1 }
+        exit 0
+    success_criteria: The listing is written.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1083Test5.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1083Test5.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Recursive directory listings (dir /s, tree /F, Get-ChildItem -Recurse, find, ls -R, locate) over drives
+        and user folders, especially searching for document extensions, from one process in a short time; file enumeration
+        tools such as DirLister. MAZE enumerates these folders in this order.
+      false_positives: Backup, indexing and search tools enumerate files constantly; recursive listings from shells
+        or new binaries are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1083/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1083/T1083.yaml
+
+  - id: 06c0f30a-1de7-495e-a42c-37cfdaa5d28d
+    name: Directory listing tool DirLister started
+    description: Starts DirLister, a directory listing tool seen in ransomware intrusions, for a few seconds.
+    source:
+      type: art
+      art_guid: c5bec457-43c9-4a18-9a24-fe151d8971b7
+      art_name: Launch DirLister Executable
+      changes: DirLister comes from the hash-pinned manifest and is unpacked to the test's own folder (ART downloads
+        it at run time); only the instance the test started is stopped (ART stops every DirLister); success checks
+        it started; cleanup removes the folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: dirlister
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name DirLister -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1083-dirlister-before.txt"
+        $d = "$env:TEMP\simtest-T1083-dirlister"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        Expand-Archive -Path "#{tool:dirlister}" -DestinationPath $d -Force
+        $exe = Get-ChildItem $d -Recurse -Filter DirLister.exe | Select-Object -First 1
+        if (-not $exe) { exit 1 }
+        $p = Start-Process -FilePath $exe.FullName -PassThru
+        Start-Sleep -Seconds 4
+        if (-not $p.Id) { exit 1 }
+        exit 0
+    success_criteria: DirLister starts.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1083-dirlister-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name DirLister -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-T1083-dirlister" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1083-dirlister") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1083-dirlister-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1083-dirlister-before.txt")
+        if (@(Get-Process -Name DirLister -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1083-dirlister-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Recursive directory listings (dir /s, tree /F, Get-ChildItem -Recurse, find, ls -R, locate) over drives
+        and user folders, especially searching for document extensions, from one process in a short time; file enumeration
+        tools such as DirLister.
+      false_positives: Backup, indexing and search tools enumerate files constantly; recursive listings from shells
+        or new binaries are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1083/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1083/T1083.yaml
+
+  - id: be755d85-342c-4245-99f7-4bbb332c09b8
+    name: ESXi virtual disks listed with find (over plink)
+    description: Connects to an ESXi host with plink and lists every .vmdk under /vmfs/volumes, as ESXi ransomware
+      does to find what to encrypt.
+    source:
+      type: art
+      art_guid: 4a233a40-caf7-4cf1-890a-c6331bbc72cf
+      art_name: ESXi - Enumerate VMDKs available on an ESXi Host
+      changes: The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART keeps
+        the password in an input and pipes an empty line into plink instead of checking the host key); plink comes
+        from the hash-pinned manifest; the commands are written inline; success checks find answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host and hostkey are set and SIMTEST_ESXI_PASSWORD holds the ESXi password
+    execute:
+      shell: cmd
+      command: |
+        type nul > "%TEMP%\simtest-esx.txt"
+        >> "%TEMP%\simtest-esx.txt" echo find /vmfs/volumes/ -type f -name "*.vmdk"
+        "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw "%SIMTEST_ESXI_PASSWORD%" -m "%TEMP%\simtest-esx.txt" "#{vm_host}" || exit /b 1
+    success_criteria: find lists the host's virtual disks.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-esx.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-esx.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: ESXi shell.log for find over /vmfs/volumes from an SSH session.
+      false_positives: Virtualisation admins.
+    references:
+      - https://attack.mitre.org/techniques/T1083/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1083/T1083.yaml
+
+  - id: f0c6eda6-167a-40f4-9eb9-0098945ba316
+    name: NFS mounts listed with findmnt
+    description: Lists mounted NFS shares with findmnt -t nfs.
+    source:
+      type: art
+      art_guid: 361fe49d-0c19-46ec-a483-ccb92d38e88e
+      art_name: Identifying Network Shares - Linux
+      changes: Success checks findmnt ran (it returns 1 when there are no NFS mounts, which is a valid result).
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v findmnt >/dev/null 2>&1
+        shell: sh
+        description: findmnt is installed
+    execute:
+      shell: sh
+      command: |
+        findmnt -t nfs
+        [ $? -le 1 ] || exit 1
+    success_criteria: findmnt lists any NFS mounts.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Recursive directory listings (dir /s, tree /F, Get-ChildItem -Recurse, find, ls -R, locate) over drives
+        and user folders, especially searching for document extensions, from one process in a short time; file enumeration
+        tools such as DirLister.
+      false_positives: Backup, indexing and search tools enumerate files constantly; recursive listings from shells
+        or new binaries are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1083/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1083/T1083.yaml
+
+  - id: 484fdee6-ab07-46f5-9f85-1d6e82ac1e7f
+    name: Documents in user folders enumerated with .NET
+    description: Walks Documents, Downloads, Desktop and OneDrive in the user profile with .NET's Directory.EnumerateFiles
+      and records every document and archive with its size and date.
+    source:
+      type: art
+      art_guid: 95a21323-770d-434c-80cd-6f6fbf7af432
+      art_name: Recursive Enumerate Files And Directories By Powershell
+      changes: The list goes to TEMP under a simtest name and is removed in cleanup, which is verified; success checks
+        the list was written.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $out = "$env:TEMP\simtest-T1083-Enumerate-net.txt"
+        $dirsFilter = @('Documents','Downloads','Desktop','OneDrive')
+        $exts = @('.pdf','.doc','.docx','.xls','.xlsx','.txt','.zip','.rar','.7z')
+        $userProfile = [Environment]::GetFolderPath('UserProfile')
+        $tr = [System.Collections.Generic.List[string]]::new()
+
+        function MatchesExtension($path) {
+          try {
+            $e = [System.IO.Path]::GetExtension($path).ToLower()
+            return $exts -contains $e
+          } catch { return $false }
+        }
+
+        function Scan-Dir($root) {
+          try {
+            $match = $false
+            foreach ($f in $dirsFilter) { if ($root -like "*$f*") { $match = $true; break } }
+            if (-not $match) { return }
+
+            [System.IO.Directory]::EnumerateFiles($root) | ForEach-Object {
+              if (MatchesExtension $_) {
+                $fi = [System.IO.FileInfo]::new($_)
+                $tr.Add("[File] $_ Size:$($fi.Length) LastWrite:$($fi.LastWriteTime)")
+              }
+            }
+
+            [System.IO.Directory]::EnumerateDirectories($root) | ForEach-Object {
+              Scan-Dir $_
+            }
+          } catch [System.UnauthorizedAccessException] {
+            $tr.Add("[AccessDenied] $root")
+          } catch {
+            $tr.Add("[Error] $root => $($_.Exception.Message)")
+          }
+        }
+
+        [System.IO.Directory]::EnumerateDirectories($userProfile) | ForEach-Object { Scan-Dir $_ }
+
+        # Ensure output dir exists
+        $outDir = [System.IO.Path]::GetDirectoryName($out)
+        if (-not [string]::IsNullOrEmpty($outDir) -and -not (Test-Path $outDir)) {
+          New-Item -Path $outDir -ItemType Directory -Force | Out-Null
+        }
+
+        # Write results
+        $tr | Out-File -FilePath $out -Encoding UTF8
+        Write-Output "Enumeration complete. Results written to: $out"
+        if (-not (Test-Path "$env:TEMP\simtest-T1083-Enumerate-net.txt")) { exit 1 }
+        exit 0
+      timeout_seconds: 900
+    success_criteria: The list of documents is written.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1083-Enumerate-net.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1083-Enumerate-net.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Recursive directory listings (dir /s, tree /F, Get-ChildItem -Recurse, find, ls -R, locate) over drives
+        and user folders, especially searching for document extensions, from one process in a short time; file enumeration
+        tools such as DirLister.
+      false_positives: Backup, indexing and search tools enumerate files constantly; recursive listings from shells
+        or new binaries are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1083/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1083/T1083.yaml

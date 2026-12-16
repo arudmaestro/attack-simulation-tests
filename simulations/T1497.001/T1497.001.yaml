@@ -1,0 +1,337 @@
+attack_technique: T1497.001
+display_name: 'Virtualization/Sandbox Evasion: System Checks'
+tactics:
+  - stealth
+  - discovery
+description: |
+  Adversaries check whether they are running in a virtual machine or analysis sandbox (hardware and model names, DMI tables, thermal sensors, devices, SIP status) and stop or behave harmlessly if so.
+defenses:
+  - Hardening analysis sandboxes so they look like real hardware.
+  - Alerting on bursts of VM checks from new programs.
+tests:
+  - id: f089f683-e9e3-49ae-98dd-1a81dd2db985
+    name: Virtual machine detected with systemd-detect-virt and dmidecode
+    description: Checks for a hypervisor with systemd-detect-virt and for VM vendors in the DMI tables with dmidecode.
+    source:
+      type: art
+      art_guid: dfbd1a21-540d-4574-9731-e852bd6fe840
+      art_name: Detect Virtualization Environment (Linux)
+      changes: Success checks the checks ran; whether a virtual machine is reported depends on the host; runs as root
+        rather than through sudo.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        ran=0
+        if command -v systemd-detect-virt >/dev/null 2>&1; then ran=1; systemd-detect-virt && echo "Virtualization Environment detected"; fi
+        if command -v dmidecode >/dev/null 2>&1; then ran=1; dmidecode | grep -Ei 'manufacturer|product|vendor' | grep -iE 'Oracle|VirtualBox|VMWare|Parallels|QEMU|KVM|Xen|Microsoft' && echo "Virtualization Environment detected"; fi
+        [ $ran = 1 ] || exit 1
+        exit 0
+    success_criteria: The checks run and report whether the host is virtual.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Virtual machine and sandbox checks: systemd-detect-virt, dmidecode, ioreg, sysctl hw.model, system_profiler,
+        csrutil status, WMI queries of Win32_ComputerSystem and MSAcpi_ThermalZoneTemperature, and SetupDiGetClassDevs
+        device enumeration, early in a program''s run.'
+      false_positives: Inventory and management agents read hardware details; a burst of VM checks from a new program
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1497/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
+
+  - id: c674fb73-d53c-4814-9f42-e4e426faa4f5
+    name: Virtual machine suspected because thermal zone data is missing
+    description: Queries MSAcpi_ThermalZoneTemperature, which most virtual machines do not provide, and treats an
+      error as a sign of a VM.
+    source:
+      type: art
+      art_guid: 502a7dc4-9d6f-4d28-abf2-f0e84692562d
+      art_name: Detect Virtualization Environment (Windows)
+      changes: Success checks the checks ran; whether a virtual machine is reported depends on the host.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $error.Clear()
+        Get-WmiObject -Namespace root\wmi -Query "SELECT * FROM MSAcpi_ThermalZoneTemperature" -ErrorAction SilentlyContinue
+        if ($error) { Write-Output "Virtualization Environment detected" } else { Write-Output "thermal zones present" }
+        if (-not (Get-CimInstance Win32_OperatingSystem)) { exit 1 }
+        exit 0
+    success_criteria: The query runs and the result is reported.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Virtual machine and sandbox checks: systemd-detect-virt, dmidecode, ioreg, sysctl hw.model, system_profiler,
+        csrutil status, WMI queries of Win32_ComputerSystem and MSAcpi_ThermalZoneTemperature, and SetupDiGetClassDevs
+        device enumeration, early in a program''s run.'
+      false_positives: Inventory and management agents read hardware details; a burst of VM checks from a new program
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1497/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
+
+  - id: e9455763-e7d0-4968-a655-da760afde0ce
+    name: Virtual machine detected with ioreg (macOS)
+    description: Searches the I/O Registry for VM vendor names with ioreg -l.
+    source:
+      type: art
+      art_guid: a960185f-aef6-4547-8350-d1ce16680d09
+      art_name: Detect Virtualization Environment via ioreg
+      changes: Success checks the checks ran; whether a virtual machine is reported depends on the host.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        ioreg -l > /dev/null || exit 1
+        if ioreg -l | grep -e Manufacturer -e 'Vendor Name' | grep -iE 'Oracle|VirtualBox|VMWare|Parallels'; then echo 'Virtualization Environment detected'; fi
+        exit 0
+    success_criteria: ioreg runs and any VM vendor is reported.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Virtual machine and sandbox checks: systemd-detect-virt, dmidecode, ioreg, sysctl hw.model, system_profiler,
+        csrutil status, WMI queries of Win32_ComputerSystem and MSAcpi_ThermalZoneTemperature, and SetupDiGetClassDevs
+        device enumeration, early in a program''s run.'
+      false_positives: Inventory and management agents read hardware details; a burst of VM checks from a new program
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1497/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
+
+  - id: 2b43354a-ec85-42ea-9e14-7aa6f49cc219
+    name: Virtual machine detected from the WMI manufacturer and model
+    description: Reads Win32_ComputerSystem's manufacturer and model and compares them with Hyper-V, VMware and VirtualBox.
+    source:
+      type: art
+      art_guid: 4a41089a-48e0-47aa-82cb-5b81a463bc78
+      art_name: Detect Virtualization Environment via WMI Manufacturer/Model Listing (Windows)
+      changes: Success checks the checks ran; whether a virtual machine is reported depends on the host.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $Manufacturer = Get-WmiObject -Class Win32_ComputerSystem | select-object -expandproperty "Manufacturer"
+        $Model = Get-WmiObject -Class Win32_ComputerSystem | select-object -expandproperty "Model"
+        if((($Manufacturer.ToLower() -eq "microsoft corporation") -and ($Model.ToLower().contains("virtual"))) -or ($Manufacturer.ToLower().contains("vmware")) -or ($Model.ToLower() -eq "virtualbox")) {write-host "Virtualization environment detected!"} else {write-host "No virtualization environment detected!"}
+        if (-not $Manufacturer) { exit 1 }
+        exit 0
+    success_criteria: The manufacturer and model are read and compared.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Virtual machine and sandbox checks: systemd-detect-virt, dmidecode, ioreg, sysctl hw.model, system_profiler,
+        csrutil status, WMI queries of Win32_ComputerSystem and MSAcpi_ThermalZoneTemperature, and SetupDiGetClassDevs
+        device enumeration, early in a program''s run.'
+      false_positives: Inventory and management agents read hardware details; a burst of VM checks from a new program
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1497/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
+
+  - id: c9357882-cb1d-48fc-9683-e7f322cd7e8f
+    name: Virtual machine detected from sysctl hw.model (macOS)
+    description: Reads hw.model with sysctl; anything other than a Mac model means a VM.
+    source:
+      type: art
+      art_guid: 6beae646-eb4c-4730-95be-691a4094408c
+      art_name: Detect Virtualization Environment using sysctl (hw.model)
+      changes: Success checks the checks ran; whether a virtual machine is reported depends on the host.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        m=$(sysctl -n hw.model) || exit 1
+        echo "$m"
+        if [ "$(echo "$m" | grep -v 'Mac')" != "" ]; then echo 'Virtualization Environment detected'; fi
+        exit 0
+    success_criteria: sysctl returns the model.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Virtual machine and sandbox checks: systemd-detect-virt, dmidecode, ioreg, sysctl hw.model, system_profiler,
+        csrutil status, WMI queries of Win32_ComputerSystem and MSAcpi_ThermalZoneTemperature, and SetupDiGetClassDevs
+        device enumeration, early in a program''s run.'
+      false_positives: Inventory and management agents read hardware details; a burst of VM checks from a new program
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1497/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
+
+  - id: 9376ec83-4595-412a-87cd-dc2f6e1db50e
+    name: System Integrity Protection status read with csrutil (macOS)
+    description: Reads System Integrity Protection's status with csrutil status; analysts' VMs often have it off.
+    source:
+      type: art
+      art_guid: 2b73cd9b-b2fb-4357-b9d7-c73c41d9e945
+      art_name: Check if System Integrity Protection is enabled
+      changes: Success checks the checks ran; whether a virtual machine is reported depends on the host.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        s=$(csrutil status) || exit 1
+        echo "$s"
+        if [ "$(echo "$s" | grep -v 'enabled')" != "" ]; then echo 'Possible Virtualization Environment detected'; fi
+        exit 0
+    success_criteria: csrutil reports the SIP status.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Virtual machine and sandbox checks: systemd-detect-virt, dmidecode, ioreg, sysctl hw.model, system_profiler,
+        csrutil status, WMI queries of Win32_ComputerSystem and MSAcpi_ThermalZoneTemperature, and SetupDiGetClassDevs
+        device enumeration, early in a program''s run.'
+      false_positives: Inventory and management agents read hardware details; a burst of VM checks from a new program
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1497/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
+
+  - id: c8e06b1e-db8b-4747-ab1d-be3c706043bc
+    name: Virtual machine detected with system_profiler (macOS)
+    description: Reads the model identifier with system_profiler SPHardwareDataType; anything other than a Mac model
+      means a VM.
+    source:
+      type: art
+      art_guid: e04d2e89-de15-4d90-92f9-a335c7337f0f
+      art_name: Detect Virtualization Environment using system_profiler
+      changes: Success checks the checks ran; whether a virtual machine is reported depends on the host.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        id=$(system_profiler SPHardwareDataType | grep "Model Identifier") || exit 1
+        echo "$id"
+        if [ "$(echo "$id" | grep -v 'Mac')" != "" ]; then echo 'Virtualization Environment detected'; fi
+        exit 0
+    success_criteria: system_profiler returns the model identifier.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Virtual machine and sandbox checks: systemd-detect-virt, dmidecode, ioreg, sysctl hw.model, system_profiler,
+        csrutil status, WMI queries of Win32_ComputerSystem and MSAcpi_ThermalZoneTemperature, and SetupDiGetClassDevs
+        device enumeration, early in a program''s run.'
+      false_positives: Inventory and management agents read hardware details; a burst of VM checks from a new program
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1497/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml
+
+  - id: 8e312c4b-1c12-42c8-ae11-78981f67f103
+    name: Devices enumerated with SetupDiGetClassDevs (Turla Mosquito)
+    description: Calls SetupDiGetClassDevs through P/Invoke to enumerate device classes, the check Turla's Mosquito
+      backdoor uses to spot sandboxes.
+    source:
+      type: art
+      art_guid: eed8b13f-ad93-4b1e-8fa8-57cd400a0399
+      art_name: Turla Mosquito Sandbox Evasion via SetupDiGetClassDevs Check
+      changes: ART's code is used; success checks the call returned a valid handle.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Add-Type @"
+            using System;
+            using System.Runtime.InteropServices;
+            public static class MosquitoSandboxCheck {
+                [DllImport("setupapi.dll", SetLastError=true)]
+                public static extern IntPtr SetupDiGetClassDevs(IntPtr ClassGuid, IntPtr Enumerator, IntPtr hwndParent, uint Flags);
+            }
+        "@
+
+        $h = [MosquitoSandboxCheck]::SetupDiGetClassDevs([IntPtr]::Zero, [IntPtr]::Zero, [IntPtr]::Zero, 4294967295)
+        Write-Output "handle: $h"
+        if ($h -eq [IntPtr]::Zero -or $h -eq [IntPtr]::new(-1)) { exit 1 }
+        exit 0
+    success_criteria: SetupDiGetClassDevs returns a device list handle.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Virtual machine and sandbox checks: systemd-detect-virt, dmidecode, ioreg, sysctl hw.model, system_profiler,
+        csrutil status, WMI queries of Win32_ComputerSystem and MSAcpi_ThermalZoneTemperature, and SetupDiGetClassDevs
+        device enumeration, early in a program''s run. Add-Type compiling P/Invoke code for setupapi (4104).'
+      false_positives: Inventory and management agents read hardware details; a burst of VM checks from a new program
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1497/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.001/T1497.001.yaml

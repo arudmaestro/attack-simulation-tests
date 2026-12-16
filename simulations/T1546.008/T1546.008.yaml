@@ -1,0 +1,718 @@
+attack_technique: T1546.008
+display_name: 'Event Triggered Execution: Accessibility Features'
+tactics:
+  - persistence
+  - privilege-escalation
+description: |
+  Adversaries replace or redirect the accessibility programs that can be started from the Windows logon screen (Sticky Keys, Utility Manager, On-Screen Keyboard, Magnifier, Narrator and others) so that pressing their shortcut opens a SYSTEM shell without logging on. They copy cmd.exe over the binary, link it, set an IFEO debugger, or register their own assistive technology.
+
+  Every replaced binary is restored byte for byte with its original permissions and TrustedInstaller ownership, and every registry change is restored exactly.
+defenses:
+  - Network Level Authentication for RDP, so the logon screen cannot be reached before authenticating.
+  - File integrity monitoring on System32 accessibility binaries and alerting on IFEO Debugger values.
+tests:
+  - id: d22b858a-1670-4d38-aff8-cc8779715d60
+    name: cmd.exe set as the debugger of every accessibility program (IFEO)
+    description: Sets cmd.exe as the Image File Execution Options Debugger for osk, sethc, utilman, magnify, narrator,
+      DisplaySwitch and atbroker, so pressing their shortcuts at the logon screen opens a SYSTEM shell.
+    source:
+      type: art
+      art_guid: 3309f53e-b22b-4eb6-8fd2-a6cf58b355a9
+      art_name: Attaches Command Prompt as a Debugger to a List of Target Processes
+      changes: The program list is fixed so the runner can save and restore each Debugger value exactly, and IFEO
+        keys the test had to create are removed afterwards (ART deletes the values, even ones that existed before,
+        and leaves the keys); success checks every value is set; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      attached_process:
+        description: Program to attach as the debugger.
+        type: string
+        default: C:\windows\system32\cmd.exe
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\osk.exe
+        value: Debugger
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe
+        value: Debugger
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\utilman.exe
+        value: Debugger
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\magnify.exe
+        value: Debugger
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\narrator.exe
+        value: Debugger
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\DisplaySwitch.exe
+        value: Debugger
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\atbroker.exe
+        value: Debugger
+    execute:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1546.008-ifeo-created.txt" -Force -ErrorAction SilentlyContinue
+        $p = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\osk.exe"
+        if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null; Add-Content "$env:TEMP\simtest-T1546.008-ifeo-created.txt" $p }
+        New-ItemProperty -Path $p -Name "Debugger" -Value "#{attached_process}" -PropertyType String -Force | Out-Null
+        $p = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe"
+        if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null; Add-Content "$env:TEMP\simtest-T1546.008-ifeo-created.txt" $p }
+        New-ItemProperty -Path $p -Name "Debugger" -Value "#{attached_process}" -PropertyType String -Force | Out-Null
+        $p = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\utilman.exe"
+        if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null; Add-Content "$env:TEMP\simtest-T1546.008-ifeo-created.txt" $p }
+        New-ItemProperty -Path $p -Name "Debugger" -Value "#{attached_process}" -PropertyType String -Force | Out-Null
+        $p = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\magnify.exe"
+        if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null; Add-Content "$env:TEMP\simtest-T1546.008-ifeo-created.txt" $p }
+        New-ItemProperty -Path $p -Name "Debugger" -Value "#{attached_process}" -PropertyType String -Force | Out-Null
+        $p = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\narrator.exe"
+        if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null; Add-Content "$env:TEMP\simtest-T1546.008-ifeo-created.txt" $p }
+        New-ItemProperty -Path $p -Name "Debugger" -Value "#{attached_process}" -PropertyType String -Force | Out-Null
+        $p = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\DisplaySwitch.exe"
+        if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null; Add-Content "$env:TEMP\simtest-T1546.008-ifeo-created.txt" $p }
+        New-ItemProperty -Path $p -Name "Debugger" -Value "#{attached_process}" -PropertyType String -Force | Out-Null
+        $p = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\atbroker.exe"
+        if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null; Add-Content "$env:TEMP\simtest-T1546.008-ifeo-created.txt" $p }
+        New-ItemProperty -Path $p -Name "Debugger" -Value "#{attached_process}" -PropertyType String -Force | Out-Null
+        if ((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\osk.exe").Debugger -ne "#{attached_process}") { exit 1 }
+        if ((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\sethc.exe").Debugger -ne "#{attached_process}") { exit 1 }
+        if ((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\utilman.exe").Debugger -ne "#{attached_process}") { exit 1 }
+        if ((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\magnify.exe").Debugger -ne "#{attached_process}") { exit 1 }
+        if ((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\narrator.exe").Debugger -ne "#{attached_process}") { exit 1 }
+        if ((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\DisplaySwitch.exe").Debugger -ne "#{attached_process}") { exit 1 }
+        if ((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\atbroker.exe").Debugger -ne "#{attached_process}") { exit 1 }
+        exit 0
+    success_criteria: Every listed program has cmd.exe as its Debugger.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1546.008-ifeo-created.txt") { foreach ($p in Get-Content "$env:TEMP\simtest-T1546.008-ifeo-created.txt") { Remove-Item $p -Recurse -Force -ErrorAction SilentlyContinue } }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1546.008-ifeo-created.txt")) { exit 0 }
+        foreach ($p in Get-Content "$env:TEMP\simtest-T1546.008-ifeo-created.txt") { if (Test-Path $p) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1546.008-ifeo-created.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Accessibility binaries in System32 (sethc, utilman, osk, Magnify, Narrator, DisplaySwitch, AtBroker)
+        being replaced, renamed or linked, takeown and icacls on them (Sysmon 11, 23, 26; file integrity monitoring),
+        Image File Execution Options Debugger values for them (Sysmon 13), new Accessibility\ATs entries, and cmd.exe
+        or other shells started by winlogon or atbroker at the logon screen.
+      false_positives: None in normal operation; accessibility binaries are only changed by Windows updates.
+    references:
+      - https://attack.mitre.org/techniques/T1546/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.008/T1546.008.yaml
+
+  - id: d0c115a1-6aeb-4d34-99d9-eecb0f0b79a5
+    name: Sticky Keys binary (sethc.exe) replaced with cmd.exe
+    description: Replaces sethc.exe with cmd.exe, so pressing Shift five times at the logon screen opens a SYSTEM
+      shell.
+    source:
+      type: art
+      art_guid: 934e90cf-29ca-48b3-863c-411737ad44e3
+      art_name: Replace binary of sticky keys
+      changes: The original binary, its hash and its permissions are saved under ProgramData\SimTest first, and cleanup
+        puts back the exact file, permissions and TrustedInstaller ownership, then checks all three (ART copies the
+        file back but leaves Administrators as owner with full control, and keeps its backup copy in System32); the
+        replacement is checked by hash.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:ProgramData\SimTest\T1546.008\sethc") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No earlier SimTest backup of this binary is waiting to be restored
+    execute:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\sethc.exe"; $b = "$env:ProgramData\SimTest\T1546.008\sethc"
+        New-Item -ItemType Directory $b -Force | Out-Null
+        Copy-Item $f "$b\original.bin" -Force -ErrorAction Stop
+        (Get-FileHash $f).Hash | Set-Content "$b\hash"
+        (Get-Acl $f).GetSecurityDescriptorSddlForm("Access") | Set-Content "$b\sddl"
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        Copy-Item "$env:SystemRoot\System32\cmd.exe" $f -Force -ErrorAction Stop
+        if ((Get-FileHash $f).Hash -ne (Get-FileHash "$env:SystemRoot\System32\cmd.exe").Hash) { exit 1 }
+        exit 0
+    success_criteria: sethc.exe in System32 is a copy of cmd.exe.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\sethc.exe"; $b = "$env:ProgramData\SimTest\T1546.008\sethc"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        if ((Get-Item $f -Force).LinkType) { Remove-Item $f -Force }
+        Copy-Item "$b\original.bin" $f -Force
+        $acl = Get-Acl $f
+        $acl.SetSecurityDescriptorSddlForm((Get-Content "$b\sddl" -Raw).Trim(), "Access")
+        Set-Acl $f $acl
+        icacls $f /setowner "NT SERVICE\TrustedInstaller" | Out-Null
+      verify: |
+        $f = "$env:SystemRoot\System32\sethc.exe"; $b = "$env:ProgramData\SimTest\T1546.008\sethc"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        if ((Get-FileHash $f).Hash -ne (Get-Content "$b\hash").Trim()) { exit 1 }
+        if ((Get-Acl $f).Owner -ne "NT SERVICE\TrustedInstaller") { exit 1 }
+        if ((Get-Acl $f).GetSecurityDescriptorSddlForm("Access") -ne (Get-Content "$b\sddl" -Raw).Trim()) { exit 1 }
+        Remove-Item $b -Recurse -Force
+        exit 0
+    analyst_notes:
+      triage: Accessibility binaries in System32 (sethc, utilman, osk, Magnify, Narrator, DisplaySwitch, AtBroker)
+        being replaced, renamed or linked, takeown and icacls on them (Sysmon 11, 23, 26; file integrity monitoring),
+        Image File Execution Options Debugger values for them (Sysmon 13), new Accessibility\ATs entries, and cmd.exe
+        or other shells started by winlogon or atbroker at the logon screen.
+      false_positives: None in normal operation; accessibility binaries are only changed by Windows updates.
+    references:
+      - https://attack.mitre.org/techniques/T1546/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.008/T1546.008.yaml
+
+  - id: f35a0ba0-9120-44cc-8ce5-bcbf8d63d2f5
+    name: On-Screen Keyboard (osk.exe) replaced with a symbolic link to cmd.exe
+    description: Deletes osk.exe and puts a symbolic link to cmd.exe in its place, so opening the On-Screen Keyboard
+      at the logon screen opens a SYSTEM shell.
+    source:
+      type: art
+      art_guid: 51ef369c-5e87-4f33-88cd-6d61be63edf2
+      art_name: Create Symbolic Link From osk.exe to cmd.exe
+      changes: The original binary, its hash and its permissions are saved under ProgramData\SimTest first, and cleanup
+        puts back the exact file, permissions and TrustedInstaller ownership, then checks all three (ART copies the
+        file back but leaves Administrators as owner with full control, and keeps its backup copy in System32); success
+        checks osk.exe is now a link to cmd.exe.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:ProgramData\SimTest\T1546.008\osk") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No earlier SimTest backup of osk.exe is waiting to be restored
+    execute:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\osk.exe"; $b = "$env:ProgramData\SimTest\T1546.008\osk"
+        New-Item -ItemType Directory $b -Force | Out-Null
+        Copy-Item $f "$b\original.bin" -Force -ErrorAction Stop
+        (Get-FileHash $f).Hash | Set-Content "$b\hash"
+        (Get-Acl $f).GetSecurityDescriptorSddlForm("Access") | Set-Content "$b\sddl"
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        Remove-Item $f -Force -ErrorAction Stop
+        cmd.exe /c "mklink `"$f`" `"$env:SystemRoot\System32\cmd.exe`""
+        if ((Get-Item $f -Force).LinkType -ne "SymbolicLink") { exit 1 }
+        exit 0
+    success_criteria: osk.exe is a symbolic link to cmd.exe.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\osk.exe"; $b = "$env:ProgramData\SimTest\T1546.008\osk"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        if ((Get-Item $f -Force).LinkType) { Remove-Item $f -Force }
+        Copy-Item "$b\original.bin" $f -Force
+        $acl = Get-Acl $f
+        $acl.SetSecurityDescriptorSddlForm((Get-Content "$b\sddl" -Raw).Trim(), "Access")
+        Set-Acl $f $acl
+        icacls $f /setowner "NT SERVICE\TrustedInstaller" | Out-Null
+      verify: |
+        $f = "$env:SystemRoot\System32\osk.exe"; $b = "$env:ProgramData\SimTest\T1546.008\osk"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        if ((Get-FileHash $f).Hash -ne (Get-Content "$b\hash").Trim()) { exit 1 }
+        if ((Get-Acl $f).Owner -ne "NT SERVICE\TrustedInstaller") { exit 1 }
+        if ((Get-Acl $f).GetSecurityDescriptorSddlForm("Access") -ne (Get-Content "$b\sddl" -Raw).Trim()) { exit 1 }
+        Remove-Item $b -Recurse -Force
+        exit 0
+    analyst_notes:
+      triage: Accessibility binaries in System32 (sethc, utilman, osk, Magnify, Narrator, DisplaySwitch, AtBroker)
+        being replaced, renamed or linked, takeown and icacls on them (Sysmon 11, 23, 26; file integrity monitoring),
+        Image File Execution Options Debugger values for them (Sysmon 13), new Accessibility\ATs entries, and cmd.exe
+        or other shells started by winlogon or atbroker at the logon screen.
+      false_positives: None in normal operation; accessibility binaries are only changed by Windows updates.
+    references:
+      - https://attack.mitre.org/techniques/T1546/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.008/T1546.008.yaml
+
+  - id: dafb4e80-1684-4dfc-9c6f-10601c13d181
+    name: Assistive technology entry registered and started with atbroker
+    description: Registers an assistive technology entry whose StartEXE is cmd.exe and starts it with atbroker /start,
+      which runs cmd.exe through the accessibility broker.
+    source:
+      type: art
+      art_guid: 444ff124-4c83-4e28-8df6-6efd3ece6bd4
+      art_name: Atbroker.exe (AT) Executes Arbitrary Command via Registry Key
+      changes: Skipped if an entry named malware_test exists; the cmd.exe that atbroker starts is stopped (only processes
+        started after the test began); success checks the entry exists and atbroker ran; cleanup removes the entry
+        and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test")
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No assistive technology entry named malware_test exists
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name cmd -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1546.008-cmd-before.txt"
+        reg add "HKLM\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test" /f
+        reg add "HKLM\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test" /v TerminateOnDesktopSwitch /t REG_DWORD /d 0 /f
+        reg add "HKLM\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test" /v StartEXE /t REG_SZ /d C:\WINDOWS\system32\cmd.exe /f
+        atbroker.exe /start malware_test
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if (-not (Test-Path "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test")) { exit 1 }
+        exit 0
+    success_criteria: atbroker starts the registered entry.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1546.008-cmd-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name cmd -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        Remove-Item "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1546.008-cmd-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1546.008-cmd-before.txt")
+        if (@(Get-Process -Name cmd -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1546.008-cmd-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Accessibility binaries in System32 (sethc, utilman, osk, Magnify, Narrator, DisplaySwitch, AtBroker)
+        being replaced, renamed or linked, takeown and icacls on them (Sysmon 11, 23, 26; file integrity monitoring),
+        Image File Execution Options Debugger values for them (Sysmon 13), new Accessibility\ATs entries, and cmd.exe
+        or other shells started by winlogon or atbroker at the logon screen.
+      false_positives: None in normal operation; accessibility binaries are only changed by Windows updates.
+    references:
+      - https://attack.mitre.org/techniques/T1546/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.008/T1546.008.yaml
+
+  - id: db2d34b5-8be2-477f-819f-f528f01ae598
+    name: Assistive technology entry set to start at every logon
+    description: Registers an assistive technology entry whose StartEXE is cmd.exe and names it in the ATs Configuration
+      value, so it starts at every logon.
+    source:
+      type: art
+      art_guid: 7125eba8-7b30-426b-9147-781d152be6fb
+      art_name: Auto-start application on user logon
+      changes: Skipped if an entry named malware_test exists; the Configuration value is saved and restored exactly
+        by the runner (ART deletes it, even if the user had assistive technology configured); the entry is removed
+        in cleanup; success checks both are in place; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test")
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No assistive technology entry named malware_test exists
+    registry:
+      - key: HKLM\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs
+        value: Configuration
+    execute:
+      shell: powershell
+      command: |
+        reg add "HKLM\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test" /f
+        reg add "HKLM\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test" /v TerminateOnDesktopSwitch /t REG_DWORD /d 0 /f
+        reg add "HKLM\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test" /v StartEXE /t REG_SZ /d C:\WINDOWS\system32\cmd.exe /f
+        reg add "HKLM\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs" /v Configuration /t REG_SZ /d malware_test /f
+        if ((Get-ItemProperty "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs").Configuration -ne "malware_test") { exit 1 }
+        exit 0
+    success_criteria: The entry exists and Configuration names it.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Accessibility\ATs\malware_test") {
+        exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Accessibility binaries in System32 (sethc, utilman, osk, Magnify, Narrator, DisplaySwitch, AtBroker)
+        being replaced, renamed or linked, takeown and icacls on them (Sysmon 11, 23, 26; file integrity monitoring),
+        Image File Execution Options Debugger values for them (Sysmon 13), new Accessibility\ATs entries, and cmd.exe
+        or other shells started by winlogon or atbroker at the logon screen.
+      false_positives: None in normal operation; accessibility binaries are only changed by Windows updates.
+    references:
+      - https://attack.mitre.org/techniques/T1546/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.008/T1546.008.yaml
+
+  - id: 294a3f6a-1038-413d-9310-d1a6ee458f57
+    name: Ease of Access binary (utilman.exe) replaced with cmd.exe
+    description: Replaces utilman.exe with cmd.exe, so the Ease of Access button at the logon screen opens a SYSTEM
+      shell.
+    source:
+      type: art
+      art_guid: 1db380da-3422-481d-a3c8-6d5770dba580
+      art_name: Replace utilman.exe (Ease of Access Binary) with cmd.exe
+      changes: The original binary, its hash and its permissions are saved under ProgramData\SimTest first, and cleanup
+        puts back the exact file, permissions and TrustedInstaller ownership, then checks all three (ART copies the
+        file back but leaves Administrators as owner with full control, and keeps its backup copy in System32); the
+        replacement is checked by hash.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:ProgramData\SimTest\T1546.008\utilman") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No earlier SimTest backup of this binary is waiting to be restored
+    execute:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\utilman.exe"; $b = "$env:ProgramData\SimTest\T1546.008\utilman"
+        New-Item -ItemType Directory $b -Force | Out-Null
+        Copy-Item $f "$b\original.bin" -Force -ErrorAction Stop
+        (Get-FileHash $f).Hash | Set-Content "$b\hash"
+        (Get-Acl $f).GetSecurityDescriptorSddlForm("Access") | Set-Content "$b\sddl"
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        Copy-Item "$env:SystemRoot\System32\cmd.exe" $f -Force -ErrorAction Stop
+        if ((Get-FileHash $f).Hash -ne (Get-FileHash "$env:SystemRoot\System32\cmd.exe").Hash) { exit 1 }
+        exit 0
+    success_criteria: utilman.exe in System32 is a copy of cmd.exe.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\utilman.exe"; $b = "$env:ProgramData\SimTest\T1546.008\utilman"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        if ((Get-Item $f -Force).LinkType) { Remove-Item $f -Force }
+        Copy-Item "$b\original.bin" $f -Force
+        $acl = Get-Acl $f
+        $acl.SetSecurityDescriptorSddlForm((Get-Content "$b\sddl" -Raw).Trim(), "Access")
+        Set-Acl $f $acl
+        icacls $f /setowner "NT SERVICE\TrustedInstaller" | Out-Null
+      verify: |
+        $f = "$env:SystemRoot\System32\utilman.exe"; $b = "$env:ProgramData\SimTest\T1546.008\utilman"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        if ((Get-FileHash $f).Hash -ne (Get-Content "$b\hash").Trim()) { exit 1 }
+        if ((Get-Acl $f).Owner -ne "NT SERVICE\TrustedInstaller") { exit 1 }
+        if ((Get-Acl $f).GetSecurityDescriptorSddlForm("Access") -ne (Get-Content "$b\sddl" -Raw).Trim()) { exit 1 }
+        Remove-Item $b -Recurse -Force
+        exit 0
+    analyst_notes:
+      triage: Accessibility binaries in System32 (sethc, utilman, osk, Magnify, Narrator, DisplaySwitch, AtBroker)
+        being replaced, renamed or linked, takeown and icacls on them (Sysmon 11, 23, 26; file integrity monitoring),
+        Image File Execution Options Debugger values for them (Sysmon 13), new Accessibility\ATs entries, and cmd.exe
+        or other shells started by winlogon or atbroker at the logon screen.
+      false_positives: None in normal operation; accessibility binaries are only changed by Windows updates.
+    references:
+      - https://attack.mitre.org/techniques/T1546/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.008/T1546.008.yaml
+
+  - id: 13d2543d-f672-49a9-aeae-a6e7116511fc
+    name: Magnifier binary (Magnify.exe) replaced with cmd.exe
+    description: Replaces Magnify.exe with cmd.exe, so Windows+Plus at the logon screen opens a SYSTEM shell.
+    source:
+      type: art
+      art_guid: 5e4fa70d-c789-470e-85e1-6992b92bb321
+      art_name: Replace Magnify.exe (Magnifier binary) with cmd.exe
+      changes: The original binary, its hash and its permissions are saved under ProgramData\SimTest first, and cleanup
+        puts back the exact file, permissions and TrustedInstaller ownership, then checks all three (ART copies the
+        file back but leaves Administrators as owner with full control, and keeps its backup copy in System32); the
+        replacement is checked by hash.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:ProgramData\SimTest\T1546.008\Magnify") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No earlier SimTest backup of this binary is waiting to be restored
+    execute:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\Magnify.exe"; $b = "$env:ProgramData\SimTest\T1546.008\Magnify"
+        New-Item -ItemType Directory $b -Force | Out-Null
+        Copy-Item $f "$b\original.bin" -Force -ErrorAction Stop
+        (Get-FileHash $f).Hash | Set-Content "$b\hash"
+        (Get-Acl $f).GetSecurityDescriptorSddlForm("Access") | Set-Content "$b\sddl"
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        Copy-Item "$env:SystemRoot\System32\cmd.exe" $f -Force -ErrorAction Stop
+        if ((Get-FileHash $f).Hash -ne (Get-FileHash "$env:SystemRoot\System32\cmd.exe").Hash) { exit 1 }
+        exit 0
+    success_criteria: Magnify.exe in System32 is a copy of cmd.exe.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\Magnify.exe"; $b = "$env:ProgramData\SimTest\T1546.008\Magnify"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        if ((Get-Item $f -Force).LinkType) { Remove-Item $f -Force }
+        Copy-Item "$b\original.bin" $f -Force
+        $acl = Get-Acl $f
+        $acl.SetSecurityDescriptorSddlForm((Get-Content "$b\sddl" -Raw).Trim(), "Access")
+        Set-Acl $f $acl
+        icacls $f /setowner "NT SERVICE\TrustedInstaller" | Out-Null
+      verify: |
+        $f = "$env:SystemRoot\System32\Magnify.exe"; $b = "$env:ProgramData\SimTest\T1546.008\Magnify"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        if ((Get-FileHash $f).Hash -ne (Get-Content "$b\hash").Trim()) { exit 1 }
+        if ((Get-Acl $f).Owner -ne "NT SERVICE\TrustedInstaller") { exit 1 }
+        if ((Get-Acl $f).GetSecurityDescriptorSddlForm("Access") -ne (Get-Content "$b\sddl" -Raw).Trim()) { exit 1 }
+        Remove-Item $b -Recurse -Force
+        exit 0
+    analyst_notes:
+      triage: Accessibility binaries in System32 (sethc, utilman, osk, Magnify, Narrator, DisplaySwitch, AtBroker)
+        being replaced, renamed or linked, takeown and icacls on them (Sysmon 11, 23, 26; file integrity monitoring),
+        Image File Execution Options Debugger values for them (Sysmon 13), new Accessibility\ATs entries, and cmd.exe
+        or other shells started by winlogon or atbroker at the logon screen.
+      false_positives: None in normal operation; accessibility binaries are only changed by Windows updates.
+    references:
+      - https://attack.mitre.org/techniques/T1546/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.008/T1546.008.yaml
+
+  - id: be4ca944-0fc8-4684-8f20-84fbbc4630bb
+    name: Narrator binary (Narrator.exe) replaced with cmd.exe
+    description: Replaces Narrator.exe with cmd.exe, so Windows+Ctrl+Enter at the logon screen opens a SYSTEM shell.
+    source:
+      type: art
+      art_guid: 2002f5ea-cd13-4c82-bf73-e46722e5dc5e
+      art_name: Replace Narrator.exe (Narrator binary) with cmd.exe
+      changes: The original binary, its hash and its permissions are saved under ProgramData\SimTest first, and cleanup
+        puts back the exact file, permissions and TrustedInstaller ownership, then checks all three (ART copies the
+        file back but leaves Administrators as owner with full control, and keeps its backup copy in System32); the
+        replacement is checked by hash.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:ProgramData\SimTest\T1546.008\Narrator") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No earlier SimTest backup of this binary is waiting to be restored
+    execute:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\Narrator.exe"; $b = "$env:ProgramData\SimTest\T1546.008\Narrator"
+        New-Item -ItemType Directory $b -Force | Out-Null
+        Copy-Item $f "$b\original.bin" -Force -ErrorAction Stop
+        (Get-FileHash $f).Hash | Set-Content "$b\hash"
+        (Get-Acl $f).GetSecurityDescriptorSddlForm("Access") | Set-Content "$b\sddl"
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        Copy-Item "$env:SystemRoot\System32\cmd.exe" $f -Force -ErrorAction Stop
+        if ((Get-FileHash $f).Hash -ne (Get-FileHash "$env:SystemRoot\System32\cmd.exe").Hash) { exit 1 }
+        exit 0
+    success_criteria: Narrator.exe in System32 is a copy of cmd.exe.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\Narrator.exe"; $b = "$env:ProgramData\SimTest\T1546.008\Narrator"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        if ((Get-Item $f -Force).LinkType) { Remove-Item $f -Force }
+        Copy-Item "$b\original.bin" $f -Force
+        $acl = Get-Acl $f
+        $acl.SetSecurityDescriptorSddlForm((Get-Content "$b\sddl" -Raw).Trim(), "Access")
+        Set-Acl $f $acl
+        icacls $f /setowner "NT SERVICE\TrustedInstaller" | Out-Null
+      verify: |
+        $f = "$env:SystemRoot\System32\Narrator.exe"; $b = "$env:ProgramData\SimTest\T1546.008\Narrator"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        if ((Get-FileHash $f).Hash -ne (Get-Content "$b\hash").Trim()) { exit 1 }
+        if ((Get-Acl $f).Owner -ne "NT SERVICE\TrustedInstaller") { exit 1 }
+        if ((Get-Acl $f).GetSecurityDescriptorSddlForm("Access") -ne (Get-Content "$b\sddl" -Raw).Trim()) { exit 1 }
+        Remove-Item $b -Recurse -Force
+        exit 0
+    analyst_notes:
+      triage: Accessibility binaries in System32 (sethc, utilman, osk, Magnify, Narrator, DisplaySwitch, AtBroker)
+        being replaced, renamed or linked, takeown and icacls on them (Sysmon 11, 23, 26; file integrity monitoring),
+        Image File Execution Options Debugger values for them (Sysmon 13), new Accessibility\ATs entries, and cmd.exe
+        or other shells started by winlogon or atbroker at the logon screen.
+      false_positives: None in normal operation; accessibility binaries are only changed by Windows updates.
+    references:
+      - https://attack.mitre.org/techniques/T1546/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.008/T1546.008.yaml
+
+  - id: 2e831fc3-55b1-4469-993c-57f2d9ca28de
+    name: Display Switcher binary (DisplaySwitch.exe) replaced with cmd.exe
+    description: Replaces DisplaySwitch.exe with cmd.exe, so Windows+P at the logon screen opens a SYSTEM shell.
+    source:
+      type: art
+      art_guid: 825ba8ca-71cc-436b-b1dd-ea0d5e109086
+      art_name: Replace DisplaySwitch.exe (Display Switcher binary) with cmd.exe
+      changes: The original binary, its hash and its permissions are saved under ProgramData\SimTest first, and cleanup
+        puts back the exact file, permissions and TrustedInstaller ownership, then checks all three (ART copies the
+        file back but leaves Administrators as owner with full control, and keeps its backup copy in System32); the
+        replacement is checked by hash.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:ProgramData\SimTest\T1546.008\DisplaySwitch") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No earlier SimTest backup of this binary is waiting to be restored
+    execute:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\DisplaySwitch.exe"; $b = "$env:ProgramData\SimTest\T1546.008\DisplaySwitch"
+        New-Item -ItemType Directory $b -Force | Out-Null
+        Copy-Item $f "$b\original.bin" -Force -ErrorAction Stop
+        (Get-FileHash $f).Hash | Set-Content "$b\hash"
+        (Get-Acl $f).GetSecurityDescriptorSddlForm("Access") | Set-Content "$b\sddl"
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        Copy-Item "$env:SystemRoot\System32\cmd.exe" $f -Force -ErrorAction Stop
+        if ((Get-FileHash $f).Hash -ne (Get-FileHash "$env:SystemRoot\System32\cmd.exe").Hash) { exit 1 }
+        exit 0
+    success_criteria: DisplaySwitch.exe in System32 is a copy of cmd.exe.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\DisplaySwitch.exe"; $b = "$env:ProgramData\SimTest\T1546.008\DisplaySwitch"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        if ((Get-Item $f -Force).LinkType) { Remove-Item $f -Force }
+        Copy-Item "$b\original.bin" $f -Force
+        $acl = Get-Acl $f
+        $acl.SetSecurityDescriptorSddlForm((Get-Content "$b\sddl" -Raw).Trim(), "Access")
+        Set-Acl $f $acl
+        icacls $f /setowner "NT SERVICE\TrustedInstaller" | Out-Null
+      verify: |
+        $f = "$env:SystemRoot\System32\DisplaySwitch.exe"; $b = "$env:ProgramData\SimTest\T1546.008\DisplaySwitch"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        if ((Get-FileHash $f).Hash -ne (Get-Content "$b\hash").Trim()) { exit 1 }
+        if ((Get-Acl $f).Owner -ne "NT SERVICE\TrustedInstaller") { exit 1 }
+        if ((Get-Acl $f).GetSecurityDescriptorSddlForm("Access") -ne (Get-Content "$b\sddl" -Raw).Trim()) { exit 1 }
+        Remove-Item $b -Recurse -Force
+        exit 0
+    analyst_notes:
+      triage: Accessibility binaries in System32 (sethc, utilman, osk, Magnify, Narrator, DisplaySwitch, AtBroker)
+        being replaced, renamed or linked, takeown and icacls on them (Sysmon 11, 23, 26; file integrity monitoring),
+        Image File Execution Options Debugger values for them (Sysmon 13), new Accessibility\ATs entries, and cmd.exe
+        or other shells started by winlogon or atbroker at the logon screen.
+      false_positives: None in normal operation; accessibility binaries are only changed by Windows updates.
+    references:
+      - https://attack.mitre.org/techniques/T1546/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.008/T1546.008.yaml
+
+  - id: 4e307af7-10a9-4ce9-a9bb-8f23d9f9d4d8
+    name: Assistive technology broker (AtBroker.exe) replaced with cmd.exe
+    description: Replaces AtBroker.exe with cmd.exe, so starting any assistive technology at the logon screen opens
+      a SYSTEM shell.
+    source:
+      type: art
+      art_guid: 210be7ea-d841-40ec-b3e1-ff610bb62744
+      art_name: Replace AtBroker.exe (App Switcher binary) with cmd.exe
+      changes: The original binary, its hash and its permissions are saved under ProgramData\SimTest first, and cleanup
+        puts back the exact file, permissions and TrustedInstaller ownership, then checks all three (ART copies the
+        file back but leaves Administrators as owner with full control, and keeps its backup copy in System32); the
+        replacement is checked by hash.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:ProgramData\SimTest\T1546.008\AtBroker") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No earlier SimTest backup of this binary is waiting to be restored
+    execute:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\AtBroker.exe"; $b = "$env:ProgramData\SimTest\T1546.008\AtBroker"
+        New-Item -ItemType Directory $b -Force | Out-Null
+        Copy-Item $f "$b\original.bin" -Force -ErrorAction Stop
+        (Get-FileHash $f).Hash | Set-Content "$b\hash"
+        (Get-Acl $f).GetSecurityDescriptorSddlForm("Access") | Set-Content "$b\sddl"
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        Copy-Item "$env:SystemRoot\System32\cmd.exe" $f -Force -ErrorAction Stop
+        if ((Get-FileHash $f).Hash -ne (Get-FileHash "$env:SystemRoot\System32\cmd.exe").Hash) { exit 1 }
+        exit 0
+    success_criteria: AtBroker.exe in System32 is a copy of cmd.exe.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:SystemRoot\System32\AtBroker.exe"; $b = "$env:ProgramData\SimTest\T1546.008\AtBroker"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        takeown /F $f /A | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        if ((Get-Item $f -Force).LinkType) { Remove-Item $f -Force }
+        Copy-Item "$b\original.bin" $f -Force
+        $acl = Get-Acl $f
+        $acl.SetSecurityDescriptorSddlForm((Get-Content "$b\sddl" -Raw).Trim(), "Access")
+        Set-Acl $f $acl
+        icacls $f /setowner "NT SERVICE\TrustedInstaller" | Out-Null
+      verify: |
+        $f = "$env:SystemRoot\System32\AtBroker.exe"; $b = "$env:ProgramData\SimTest\T1546.008\AtBroker"
+        if (-not (Test-Path "$b\original.bin")) { exit 0 }
+        if ((Get-FileHash $f).Hash -ne (Get-Content "$b\hash").Trim()) { exit 1 }
+        if ((Get-Acl $f).Owner -ne "NT SERVICE\TrustedInstaller") { exit 1 }
+        if ((Get-Acl $f).GetSecurityDescriptorSddlForm("Access") -ne (Get-Content "$b\sddl" -Raw).Trim()) { exit 1 }
+        Remove-Item $b -Recurse -Force
+        exit 0
+    analyst_notes:
+      triage: Accessibility binaries in System32 (sethc, utilman, osk, Magnify, Narrator, DisplaySwitch, AtBroker)
+        being replaced, renamed or linked, takeown and icacls on them (Sysmon 11, 23, 26; file integrity monitoring),
+        Image File Execution Options Debugger values for them (Sysmon 13), new Accessibility\ATs entries, and cmd.exe
+        or other shells started by winlogon or atbroker at the logon screen.
+      false_positives: None in normal operation; accessibility binaries are only changed by Windows updates.
+    references:
+      - https://attack.mitre.org/techniques/T1546/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.008/T1546.008.yaml

@@ -1,0 +1,412 @@
+attack_technique: T1614.001
+display_name: 'System Location Discovery: System Language Discovery'
+tactics:
+  - discovery
+description: |
+  Adversaries check the system language, locale and keyboard layouts, often to stop before infecting machines in certain countries (many ransomware families exit on Russian or other CIS keyboard layouts) or to tailor lures.
+defenses:
+  - Alerting on language and keyboard-layout checks by new or unsigned programs early in their execution.
+tests:
+  - id: 1c844c3f-679b-41b6-a122-95076bfff0ce
+    name: System language read from the registry
+    description: Reads the installed and default language from HKLM\SYSTEM\CurrentControlSet\Control\Nls\Language.
+    source:
+      type: art
+      art_guid: 631d4cf1-42c9-4209-8fe9-6bd4de9421be
+      art_name: Discover System Language by Registry Query
+      changes: Success checks the key was read.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        reg query HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Nls\Language || exit /b 1
+    success_criteria: The language values are printed.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Language and locale queries (reg query of Nls\Language, chcp, locale, localectl, dism /Get-Intl, GetUserDefaultUILanguage
+        and keyboard layout APIs, Get-WinSystemLocale) by scripts or new programs; malware checks these to avoid infecting
+        machines in certain countries.
+      false_positives: Installers and localisation code read the language all the time; a script doing it early in
+        an intrusion is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1614/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1614.001/T1614.001.yaml
+
+  - id: 403957a1-44a4-4dec-8acc-b6d8dc8bf4c4
+    name: Code page read with chcp
+    description: Reads the console code page, which reveals the system's language, with chcp.
+    source:
+      type: art
+      art_guid: d91473ca-944e-477a-b484-0e80217cd789
+      art_name: Discover System Language with chcp
+      changes: Success checks chcp answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        chcp || exit /b 1
+    success_criteria: chcp prints the active code page.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Language and locale queries (reg query of Nls\Language, chcp, locale, localectl, dism /Get-Intl, GetUserDefaultUILanguage
+        and keyboard layout APIs, Get-WinSystemLocale) by scripts or new programs; malware checks these to avoid infecting
+        machines in certain countries.
+      false_positives: Installers and localisation code read the language all the time; a script doing it early in
+        an intrusion is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1614/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1614.001/T1614.001.yaml
+
+  - id: 6d48309a-403a-4104-9079-a469e67dbbdd
+    name: Locale read with locale
+    description: Prints the current locale settings with locale.
+    source:
+      type: art
+      art_guid: 837d609b-845e-4519-90ce-edc3b4b0e138
+      art_name: Discover System Language with locale
+      changes: Success checks locale answered.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        locale || exit 1
+    success_criteria: locale prints the settings.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Language and locale queries (reg query of Nls\Language, chcp, locale, localectl, dism /Get-Intl, GetUserDefaultUILanguage
+        and keyboard layout APIs, Get-WinSystemLocale) by scripts or new programs; malware checks these to avoid infecting
+        machines in certain countries.
+      false_positives: Installers and localisation code read the language all the time; a script doing it early in
+        an intrusion is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1614/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1614.001/T1614.001.yaml
+
+  - id: a07499a1-6933-436a-9901-b23858838184
+    name: Locale and keyboard read with localectl
+    description: Prints the system locale and keyboard layout with localectl status.
+    source:
+      type: art
+      art_guid: 07ce871a-b3c3-44a3-97fa-a20118fdc7c9
+      art_name: Discover System Language with localectl
+      changes: Skipped where systemd's localectl is missing; success checks it answered.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v localectl >/dev/null 2>&1
+        shell: sh
+        description: localectl (systemd) is installed
+    execute:
+      shell: sh
+      command: |
+        localectl status || exit 1
+    success_criteria: localectl prints the locale and keymap.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Language and locale queries (reg query of Nls\Language, chcp, locale, localectl, dism /Get-Intl, GetUserDefaultUILanguage
+        and keyboard layout APIs, Get-WinSystemLocale) by scripts or new programs; malware checks these to avoid infecting
+        machines in certain countries.
+      false_positives: Installers and localisation code read the language all the time; a script doing it early in
+        an intrusion is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1614/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1614.001/T1614.001.yaml
+
+  - id: af2db871-3c0a-496b-a28d-440866ad505a
+    name: Locale configuration file read
+    description: Reads /etc/locale.conf or /etc/default/locale.
+    source:
+      type: art
+      art_guid: 5d7057c9-2c8a-4026-91dd-13b5584daa69
+      art_name: Discover System Language by locale file
+      changes: Skipped where neither file exists; success checks one was read.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -f /etc/locale.conf ] || [ -f /etc/default/locale ]'
+        shell: sh
+        description: /etc/locale.conf or /etc/default/locale exists
+    execute:
+      shell: sh
+      command: |
+        if [ -f /etc/locale.conf ]; then cat /etc/locale.conf || exit 1; else cat /etc/default/locale || exit 1; fi
+    success_criteria: The locale file is printed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Language and locale queries (reg query of Nls\Language, chcp, locale, localectl, dism /Get-Intl, GetUserDefaultUILanguage
+        and keyboard layout APIs, Get-WinSystemLocale) by scripts or new programs; malware checks these to avoid infecting
+        machines in certain countries.
+      false_positives: Installers and localisation code read the language all the time; a script doing it early in
+        an intrusion is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1614/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1614.001/T1614.001.yaml
+
+  - id: 20a0dd66-369f-446c-917d-73599f549101
+    name: Language environment variables read
+    description: Reads LANG and related variables with env, printenv and set.
+    source:
+      type: art
+      art_guid: cb8f7cdc-36c4-4ed0-befc-7ad7d24dfd7a
+      art_name: Discover System Language by Environment Variable Query
+      changes: Success checks the variables were read (an empty LANG is still a valid answer).
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        env | grep LANG
+        printenv LANG
+        set | grep LANG
+        command -v printenv >/dev/null || exit 1
+    success_criteria: The LANG variables are printed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Language and locale queries (reg query of Nls\Language, chcp, locale, localectl, dism /Get-Intl, GetUserDefaultUILanguage
+        and keyboard layout APIs, Get-WinSystemLocale) by scripts or new programs; malware checks these to avoid infecting
+        machines in certain countries.
+      false_positives: Installers and localisation code read the language all the time; a script doing it early in
+        an intrusion is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1614/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1614.001/T1614.001.yaml
+
+  - id: eee21d83-ecac-43e4-b7e5-f8ae99e8914f
+    name: Language settings read with dism /Get-Intl
+    description: Reads the installed languages and defaults with dism.exe /online /Get-Intl.
+    source:
+      type: art
+      art_guid: 69f625ba-938f-4900-bdff-82ada3df5d9c
+      art_name: Discover System Language with dism.exe
+      changes: Success checks dism answered.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        dism.exe /online /Get-Intl || exit /b 1
+    success_criteria: dism prints the international settings.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Language and locale queries (reg query of Nls\Language, chcp, locale, localectl, dism /Get-Intl, GetUserDefaultUILanguage
+        and keyboard layout APIs, Get-WinSystemLocale) by scripts or new programs; malware checks these to avoid infecting
+        machines in certain countries.
+      false_positives: Installers and localisation code read the language all the time; a script doing it early in
+        an intrusion is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1614/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1614.001/T1614.001.yaml
+
+  - id: 2aafb263-f554-415a-aebc-9a82203d17b0
+    name: Language and keyboard layouts read through Windows APIs
+    description: Runs ART's small program that calls GetKeyboardLayoutList, GetUserDefaultUILanguage and related APIs,
+      the checks malware uses to avoid CIS countries.
+    source:
+      type: art
+      art_guid: e39b99e9-ce7f-4b24-9c88-0fbad069e6c6
+      art_name: Discover System Language by Windows API Query
+      changes: The program comes from the hash-pinned manifest (ART downloads it from master); success checks it printed
+        the layouts.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1614-001-langexe
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:art-t1614-001-langexe}" > "%TEMP%\simtest-T1614.txt" || exit /b 1
+        type "%TEMP%\simtest-T1614.txt"
+        findstr /c:"Keyboard Layout" "%TEMP%\simtest-T1614.txt" >nul || exit /b 1
+    success_criteria: The program prints the keyboard layouts and languages.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-T1614.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1614.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Language and locale queries (reg query of Nls\Language, chcp, locale, localectl, dism /Get-Intl, GetUserDefaultUILanguage
+        and keyboard layout APIs, Get-WinSystemLocale) by scripts or new programs; malware checks these to avoid infecting
+        machines in certain countries. GetKeyboardLayoutList called by a new or unsigned program.
+      false_positives: Installers and localisation code read the language all the time; a script doing it early in
+        an intrusion is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1614/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1614.001/T1614.001.yaml
+
+  - id: 51837704-7135-4005-997f-ce436cbb23ad
+    name: OS language and locale read with wmic
+    description: Reads the operating system's locale, language and installed MUI languages with wmic os get.
+    source:
+      type: art
+      art_guid: 4758003d-db14-4959-9c0f-9e87558ac69e
+      art_name: Discover System Language with WMIC
+      changes: Skipped where wmic.exe is missing; success checks wmic answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      target_host:
+        description: Computer to ask.
+        type: string
+        default: localhost
+      format_style:
+        description: wmic output format.
+        type: string
+        default: table
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present
+    execute:
+      shell: cmd
+      command: |
+        wmic /node:#{target_host} os get Locale,OSLanguage,MUILanguages /format:#{format_style} || exit /b 1
+    success_criteria: wmic prints the locale and languages.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Language and locale queries (reg query of Nls\Language, chcp, locale, localectl, dism /Get-Intl, GetUserDefaultUILanguage
+        and keyboard layout APIs, Get-WinSystemLocale) by scripts or new programs; malware checks these to avoid infecting
+        machines in certain countries.
+      false_positives: Installers and localisation code read the language all the time; a script doing it early in
+        an intrusion is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1614/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1614.001/T1614.001.yaml
+
+  - id: 60f4617d-22bd-4b02-9b2d-ad34a70a2c18
+    name: Language, locale and time zone read with PowerShell
+    description: Reads the UI language, user languages, system locale, culture and time zone with PowerShell cmdlets.
+    source:
+      type: art
+      art_guid: 1f23bfe8-36d4-49ce-903a-19a1e8c6631b
+      art_name: Discover System Language with Powershell
+      changes: Success checks the culture came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $info = @{
+          UILanguage     = Get-WinUILanguageOverride
+          UserLanguages  = (Get-WinUserLanguageList).LanguageTag -join ', '
+          SystemLocale   = Get-WinSystemLocale
+          CurrentCulture = [System.Globalization.CultureInfo]::CurrentCulture.Name
+          CurrentUICulture = [System.Globalization.CultureInfo]::CurrentUICulture.Name
+          TimeZone       = (Get-TimeZone).Id
+        }
+        $info.GetEnumerator() | ForEach-Object { "$($_.Name): $($_.Value)" }
+        if (-not [System.Globalization.CultureInfo]::CurrentCulture.Name) { exit 1 }
+        exit 0
+    success_criteria: The language settings are printed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Language and locale queries (reg query of Nls\Language, chcp, locale, localectl, dism /Get-Intl, GetUserDefaultUILanguage
+        and keyboard layout APIs, Get-WinSystemLocale) by scripts or new programs; malware checks these to avoid infecting
+        machines in certain countries.
+      false_positives: Installers and localisation code read the language all the time; a script doing it early in
+        an intrusion is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1614/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1614.001/T1614.001.yaml

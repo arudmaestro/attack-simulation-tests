@@ -1,0 +1,310 @@
+attack_technique: T1548.001
+display_name: 'Abuse Elevation Control Mechanism: Setuid and Setgid'
+tactics:
+  - privilege-escalation
+description: |
+  Adversaries set the setuid or setgid bit, or Linux capabilities such as cap_setuid, on programs so they run with root's or a group's rights, either to escalate now or to leave a way back in. They also search for existing setuid binaries they can abuse.
+defenses:
+  - File integrity monitoring and auditd rules on chmod u+s, g+s and setcap.
+  - Mounting /tmp, /var/tmp and home folders nosuid.
+tests:
+  - id: 7ac8336f-ce46-4569-a6e8-63e459dbc902
+    name: Program compiled, given to root and made setuid
+    description: Compiles a small C program, makes root its owner and sets the setuid bit, then runs it, the classic
+      way to leave a root backdoor binary.
+    source:
+      type: art
+      art_guid: 896dfe97-ae43-4101-8e96-9a7996555d80
+      art_name: Make and modify binary from C source
+      changes: Works in the test's own folder under /var/tmp (ART uses /tmp, often mounted noexec, and fixed names);
+        runs as root rather than through sudo; cleanup removes the folder and is verified; the source comes from the
+        hash-pinned manifest and is compiled with cc (ART uses make with no makefile); success checks the binary is
+        setuid root and ran.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1548-001-hello-c
+      - check: command -v cc >/dev/null 2>&1
+        shell: sh
+        description: A C compiler (cc) is installed
+    execute:
+      shell: sh
+      command: |
+        rm -rf /var/tmp/simtest-T1548.001; mkdir -p /var/tmp/simtest-T1548.001 || exit 1
+        cp "#{tool:art-t1548-001-hello-c}" /var/tmp/simtest-T1548.001/hello.c
+        cc /var/tmp/simtest-T1548.001/hello.c -o /var/tmp/simtest-T1548.001/hello || exit 1
+        chown root /var/tmp/simtest-T1548.001/hello && chmod u+s /var/tmp/simtest-T1548.001/hello || exit 1
+        [ -u /var/tmp/simtest-T1548.001/hello ] || exit 1
+        /var/tmp/simtest-T1548.001/hello | grep -q Hello || exit 1
+      timeout_seconds: 120
+    success_criteria: The binary is setuid root and runs.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-T1548.001"
+      verify: '[ ! -e "/var/tmp/simtest-T1548.001" ]'
+    analyst_notes:
+      triage: chmod u+s or g+s and setcap on files outside package installs (auditd, Endpoint Security), new setuid
+        or setgid binaries in /tmp, /var/tmp or home folders, compilation followed by setuid (cc, make), and find
+        -perm -4000 / -2000 searches.
+      false_positives: Package managers install setuid binaries; anything setuid outside system paths is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1548/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1548.001/T1548.001.yaml
+
+  - id: 201da1dd-17ac-4dfb-9b0a-0cbc4f447d24
+    name: Setuid bit set on a file
+    description: Creates a file, makes root its owner and sets the setuid bit with chmod u+xs.
+    source:
+      type: art
+      art_guid: 759055b3-3885-4582-a8ec-c00c9d64dd79
+      art_name: Set a SetUID flag on file
+      changes: Works in the test's own folder under /var/tmp (ART uses /tmp, often mounted noexec, and fixed names);
+        runs as root rather than through sudo; cleanup removes the folder and is verified; success checks the bit
+        is set.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        rm -rf /var/tmp/simtest-T1548.001; mkdir -p /var/tmp/simtest-T1548.001 && touch /var/tmp/simtest-T1548.001/evilBinary || exit 1
+        chown root /var/tmp/simtest-T1548.001/evilBinary && chmod u+xs /var/tmp/simtest-T1548.001/evilBinary || exit 1
+        [ -u /var/tmp/simtest-T1548.001/evilBinary ] || exit 1
+    success_criteria: The file is setuid root.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-T1548.001"
+      verify: '[ ! -e "/var/tmp/simtest-T1548.001" ]'
+    analyst_notes:
+      triage: chmod u+s or g+s and setcap on files outside package installs (auditd, Endpoint Security), new setuid
+        or setgid binaries in /tmp, /var/tmp or home folders, compilation followed by setuid (cc, make), and find
+        -perm -4000 / -2000 searches.
+      false_positives: Package managers install setuid binaries; anything setuid outside system paths is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1548/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1548.001/T1548.001.yaml
+
+  - id: 57a94d49-fdeb-45c4-978c-47ac170f8e9d
+    name: Setgid bit set on a file
+    description: Creates a file, makes root its owner and sets the setgid bit with chmod g+xs.
+    source:
+      type: art
+      art_guid: db55f666-7cba-46c6-9fe6-205a05c3242c
+      art_name: Set a SetGID flag on file
+      changes: Works in the test's own folder under /var/tmp (ART uses /tmp, often mounted noexec, and fixed names);
+        runs as root rather than through sudo; cleanup removes the folder and is verified; success checks the bit
+        is set.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        rm -rf /var/tmp/simtest-T1548.001; mkdir -p /var/tmp/simtest-T1548.001 && touch /var/tmp/simtest-T1548.001/evilBinary || exit 1
+        chown root /var/tmp/simtest-T1548.001/evilBinary && chmod g+xs /var/tmp/simtest-T1548.001/evilBinary || exit 1
+        [ -g /var/tmp/simtest-T1548.001/evilBinary ] || exit 1
+    success_criteria: The file is setgid.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-T1548.001"
+      verify: '[ ! -e "/var/tmp/simtest-T1548.001" ]'
+    analyst_notes:
+      triage: chmod u+s or g+s and setcap on files outside package installs (auditd, Endpoint Security), new setuid
+        or setgid binaries in /tmp, /var/tmp or home folders, compilation followed by setuid (cc, make), and find
+        -perm -4000 / -2000 searches.
+      false_positives: Package managers install setuid binaries; anything setuid outside system paths is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1548/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1548.001/T1548.001.yaml
+
+  - id: 59228674-f44b-4011-98bf-7edbf36325e2
+    name: Program given the setuid capability with setcap
+    description: Compiles a small C program that calls setuid(0), gives it cap_setuid with setcap and runs it as an
+      ordinary user, which makes it root.
+    source:
+      type: art
+      art_guid: db53959c-207d-4000-9e7a-cd8eb417e072
+      art_name: Make and modify capabilities of a binary
+      changes: Works in the test's own folder under /var/tmp (ART uses /tmp, often mounted noexec, and fixed names);
+        runs as root rather than through sudo; cleanup removes the folder and is verified; the source comes from the
+        hash-pinned manifest; the program is run as the nobody account so the capability, not root, is what makes
+        it work; success checks it reported UID 0.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1548-001-cap-c
+      - check: command -v cc >/dev/null 2>&1 && command -v setcap >/dev/null 2>&1
+        shell: sh
+        description: cc and setcap are installed
+    execute:
+      shell: sh
+      command: |
+        rm -rf /var/tmp/simtest-T1548.001; mkdir -p /var/tmp/simtest-T1548.001 && chmod 755 /var/tmp/simtest-T1548.001 || exit 1
+        cp "#{tool:art-t1548-001-cap-c}" /var/tmp/simtest-T1548.001/cap.c
+        cc /var/tmp/simtest-T1548.001/cap.c -o /var/tmp/simtest-T1548.001/cap || exit 1
+        setcap cap_setuid=ep /var/tmp/simtest-T1548.001/cap || exit 1
+        getcap /var/tmp/simtest-T1548.001/cap
+        out=$(su -s /bin/sh -c /var/tmp/simtest-T1548.001/cap nobody 2>&1)
+        echo "$out"
+        echo "$out" | grep -q "UID: 0" || exit 1
+      timeout_seconds: 120
+    success_criteria: The program, run as nobody, becomes UID 0.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-T1548.001"
+      verify: '[ ! -e "/var/tmp/simtest-T1548.001" ]'
+    analyst_notes:
+      triage: chmod u+s or g+s and setcap on files outside package installs (auditd, Endpoint Security), new setuid
+        or setgid binaries in /tmp, /var/tmp or home folders, compilation followed by setuid (cc, make), and find
+        -perm -4000 / -2000 searches. getcap -r / shows binaries with cap_setuid.
+      false_positives: Package managers install setuid binaries; anything setuid outside system paths is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1548/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1548.001/T1548.001.yaml
+
+  - id: 087002b5-8963-4faa-964e-eea120332b1b
+    name: Setuid capability given to a file with setcap
+    description: Gives a file the cap_setuid capability with setcap.
+    source:
+      type: art
+      art_guid: 1ac3272f-9bcf-443a-9888-4b1d3de785c1
+      art_name: Provide the SetUID capability to a file
+      changes: Works in the test's own folder under /var/tmp (ART uses /tmp, often mounted noexec, and fixed names);
+        runs as root rather than through sudo; cleanup removes the folder and is verified; success checks getcap shows
+        the capability.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v setcap >/dev/null 2>&1
+        shell: sh
+        description: setcap is installed
+    execute:
+      shell: sh
+      command: |
+        rm -rf /var/tmp/simtest-T1548.001; mkdir -p /var/tmp/simtest-T1548.001 && touch /var/tmp/simtest-T1548.001/evilBinary || exit 1
+        setcap cap_setuid=ep /var/tmp/simtest-T1548.001/evilBinary || exit 1
+        getcap /var/tmp/simtest-T1548.001/evilBinary | grep -q cap_setuid || exit 1
+    success_criteria: The file has cap_setuid.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-T1548.001"
+      verify: '[ ! -e "/var/tmp/simtest-T1548.001" ]'
+    analyst_notes:
+      triage: chmod u+s or g+s and setcap on files outside package installs (auditd, Endpoint Security), new setuid
+        or setgid binaries in /tmp, /var/tmp or home folders, compilation followed by setuid (cc, make), and find
+        -perm -4000 / -2000 searches.
+      false_positives: Package managers install setuid binaries; anything setuid outside system paths is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1548/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1548.001/T1548.001.yaml
+
+  - id: 2da05940-a291-496a-935c-b53d20f980a0
+    name: Setuid binaries listed with find -perm -4000
+    description: Lists setuid binaries in /usr/bin, the first step in finding a privilege escalation path.
+    source:
+      type: art
+      art_guid: 8e36da01-cd29-45fd-be72-8a0fcaad4481
+      art_name: Do reconnaissance for files that have the setuid bit set
+      changes: Success checks find answered.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        find /usr/bin -perm -4000 || exit 1
+    success_criteria: find lists the setuid binaries.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: chmod u+s or g+s and setcap on files outside package installs (auditd, Endpoint Security), new setuid
+        or setgid binaries in /tmp, /var/tmp or home folders, compilation followed by setuid (cc, make), and find
+        -perm -4000 / -2000 searches.
+      false_positives: Package managers install setuid binaries; anything setuid outside system paths is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1548/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1548.001/T1548.001.yaml
+
+  - id: 0811431d-c19b-47c8-85f2-bf1b2c0f096b
+    name: Setgid binaries listed with find -perm -2000
+    description: Lists setgid binaries in /usr/bin.
+    source:
+      type: art
+      art_guid: 3fb46e17-f337-4c14-9f9a-a471946533e2
+      art_name: Do reconnaissance for files that have the setgid bit set
+      changes: Success checks find answered.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        find /usr/bin -perm -2000 || exit 1
+    success_criteria: find lists the setgid binaries.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: chmod u+s or g+s and setcap on files outside package installs (auditd, Endpoint Security), new setuid
+        or setgid binaries in /tmp, /var/tmp or home folders, compilation followed by setuid (cc, make), and find
+        -perm -4000 / -2000 searches.
+      false_positives: Package managers install setuid binaries; anything setuid outside system paths is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1548/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1548.001/T1548.001.yaml

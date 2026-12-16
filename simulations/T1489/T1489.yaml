@@ -1,0 +1,514 @@
+attack_technique: T1489
+display_name: Service Stop
+tactics:
+  - impact
+description: |
+  Adversaries stop services to make systems or data unavailable, or before encrypting so that databases, mail stores and backups are not locked by running services. They use sc, net stop, systemctl, taskkill, kill and iisreset.
+
+  Every service a test stops is started again afterwards if it was running before; the test that terminates every process is guided, for a disposable VM.
+defenses:
+  - Alerting on many services stopped in a short time, and on backup, database and security services being stopped.
+  - Restricting service control rights to administrators.
+tests:
+  - id: 0a499915-d6f2-489f-977f-411a6b608112
+    name: Service stopped with sc stop
+    description: Stops a service with sc.exe stop.
+    source:
+      type: art
+      art_guid: 21dfb440-830d-4c86-a3e5-2a491d5a8d04
+      art_name: Windows - Stop service using Service Controller
+      changes: The service's state is recorded first and it is only started again in cleanup if it was running (ART
+        starts it regardless, which turns on a service the user had stopped); skipped unless the service is running;
+        success checks it stopped; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Service to stop.
+        type: string
+        default: spooler
+    dependencies:
+      - check: if ((Get-Service "#{service_name}" -ErrorAction SilentlyContinue).Status -eq "Running") { exit 0 }
+          else { exit 1 }
+        shell: powershell
+        description: The service exists and is running
+    execute:
+      shell: powershell
+      command: |
+        (Get-Service "#{service_name}").Status | Set-Content "$env:TEMP\simtest-T1489-sc.txt"
+        sc.exe stop #{service_name}
+        Start-Sleep -Seconds 3
+        if ((Get-Service "#{service_name}").Status -ne "Stopped") { exit 1 }
+        exit 0
+    success_criteria: The service is stopped.
+    cleanup:
+      shell: powershell
+      command: |
+        if ((Get-Content "$env:TEMP\simtest-T1489-sc.txt" -ErrorAction SilentlyContinue) -eq "Running") { Start-Service "#{service_name}" -ErrorAction SilentlyContinue }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1489-sc.txt")) { exit 0 }
+        if ((Get-Content "$env:TEMP\simtest-T1489-sc.txt") -eq "Running" -and (Get-Service "#{service_name}").Status -ne "Running") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1489-sc.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Services stopped with sc stop, net stop, systemctl stop, iisreset /stop or by killing their processes
+        (System 7036 'entered the stopped state', 7034 unexpected termination, journal entries); ransomware stops
+        backup, database and security services in bulk before encrypting.
+      false_positives: Patching and maintenance stop services; stopping many unrelated services in a short time, or
+        backup and security services, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1489/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1489/T1489.yaml
+
+  - id: 7d451951-a94a-4cef-9ff3-cccb29a31348
+    name: Service stopped with net stop
+    description: Stops a service with net.exe stop.
+    source:
+      type: art
+      art_guid: 41274289-ec9c-4213-bea4-e43c4aa57954
+      art_name: Windows - Stop service using net.exe
+      changes: The service's state is recorded first and it is only started again in cleanup if it was running (ART
+        starts it regardless, which turns on a service the user had stopped); skipped unless the service is running;
+        success checks it stopped; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Service to stop.
+        type: string
+        default: spooler
+    dependencies:
+      - check: if ((Get-Service "#{service_name}" -ErrorAction SilentlyContinue).Status -eq "Running") { exit 0 }
+          else { exit 1 }
+        shell: powershell
+        description: The service exists and is running
+    execute:
+      shell: powershell
+      command: |
+        (Get-Service "#{service_name}").Status | Set-Content "$env:TEMP\simtest-T1489-net.txt"
+        net.exe stop #{service_name}
+        Start-Sleep -Seconds 3
+        if ((Get-Service "#{service_name}").Status -ne "Stopped") { exit 1 }
+        exit 0
+    success_criteria: The service is stopped.
+    cleanup:
+      shell: powershell
+      command: |
+        if ((Get-Content "$env:TEMP\simtest-T1489-net.txt" -ErrorAction SilentlyContinue) -eq "Running") { Start-Service "#{service_name}" -ErrorAction SilentlyContinue }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1489-net.txt")) { exit 0 }
+        if ((Get-Content "$env:TEMP\simtest-T1489-net.txt") -eq "Running" -and (Get-Service "#{service_name}").Status -ne "Running") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1489-net.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Services stopped with sc stop, net stop, systemctl stop, iisreset /stop or by killing their processes
+        (System 7036 'entered the stopped state', 7034 unexpected termination, journal entries); ransomware stops
+        backup, database and security services in bulk before encrypting.
+      false_positives: Patching and maintenance stop services; stopping many unrelated services in a short time, or
+        backup and security services, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1489/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1489/T1489.yaml
+
+  - id: 708326d3-dcda-4e2f-bf18-ddf174e81995
+    name: Service stopped by killing its process with taskkill
+    description: Kills a service's process (by default the Print Spooler's spoolsv.exe) with taskkill /f.
+    source:
+      type: art
+      art_guid: f3191b84-c38b-400b-867e-3a217a27795f
+      art_name: Windows - Stop service by killing process
+      changes: The Print Spooler is started again in cleanup if it was running (ART leaves it dead); skipped unless
+        the process is running; needs admin rights to kill a service process; success checks the process is gone;
+        cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      process_name:
+        description: Process to kill.
+        type: string
+        default: spoolsv.exe
+      service_name:
+        description: Service the process belongs to.
+        type: string
+        default: spooler
+    dependencies:
+      - check: if (Get-Process -Name ("#{process_name}" -replace "\.exe$","") -ErrorAction SilentlyContinue) { exit
+          0 } else { exit 1 }
+        shell: powershell
+        description: The process is running
+    execute:
+      shell: powershell
+      command: |
+        (Get-Service "#{service_name}").Status | Set-Content "$env:TEMP\simtest-T1489-kill.txt"
+        taskkill.exe /f /im #{process_name}
+        Start-Sleep -Seconds 2
+        if (Get-Process -Name ("#{process_name}" -replace "\.exe$","") -ErrorAction SilentlyContinue) { exit 1 }
+        exit 0
+    success_criteria: The service's process is gone.
+    cleanup:
+      shell: powershell
+      command: |
+        if ((Get-Content "$env:TEMP\simtest-T1489-kill.txt" -ErrorAction SilentlyContinue) -eq "Running") { Start-Service "#{service_name}" -ErrorAction SilentlyContinue }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1489-kill.txt")) { exit 0 }
+        if ((Get-Content "$env:TEMP\simtest-T1489-kill.txt") -eq "Running" -and (Get-Service "#{service_name}").Status -ne "Running") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1489-kill.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Services stopped with sc stop, net stop, systemctl stop, iisreset /stop or by killing their processes
+        (System 7036 'entered the stopped state', 7034 unexpected termination, journal entries); ransomware stops
+        backup, database and security services in bulk before encrypting.
+      false_positives: Patching and maintenance stop services; stopping many unrelated services in a short time, or
+        backup and security services, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1489/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1489/T1489.yaml
+
+  - id: 3d6ac318-3dd6-4c39-a4df-20604028197d
+    name: Service stopped with systemctl stop
+    description: Stops a service with systemctl stop.
+    source:
+      type: art
+      art_guid: 42e3a5bd-1e45-427f-aa08-2a65fa29a820
+      art_name: Linux - Stop service using systemctl
+      changes: The service is only started again in cleanup if it was active before (ART always starts it); runs as
+        root rather than through sudo; skipped unless the service is active; success checks it is no longer active;
+        cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Service to stop (cron on Debian and Ubuntu, crond on RHEL).
+        type: string
+        default: cron
+    dependencies:
+      - check: 'systemctl is-active --quiet #{service_name}'
+        shell: sh
+        description: systemd is in use and the service is active
+    execute:
+      shell: sh
+      command: |
+        systemctl is-active --quiet #{service_name} && echo active > /var/tmp/simtest-T1489-systemctl
+        systemctl stop #{service_name}
+        sleep 2
+        systemctl is-active --quiet #{service_name} && exit 1
+        exit 0
+    success_criteria: The service is no longer active.
+    cleanup:
+      shell: sh
+      command: '[ -f /var/tmp/simtest-T1489-systemctl ] && systemctl start #{service_name}; true'
+      verify: |
+        [ -f /var/tmp/simtest-T1489-systemctl ] || exit 0
+        systemctl is-active --quiet #{service_name} || exit 1
+        rm -f /var/tmp/simtest-T1489-systemctl
+    analyst_notes:
+      triage: Services stopped with sc stop, net stop, systemctl stop, iisreset /stop or by killing their processes
+        (System 7036 'entered the stopped state', 7034 unexpected termination, journal entries); ransomware stops
+        backup, database and security services in bulk before encrypting.
+      false_positives: Patching and maintenance stop services; stopping many unrelated services in a short time, or
+        backup and security services, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1489/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1489/T1489.yaml
+
+  - id: e8bd3269-1d65-4f8f-8916-5c2599e3e556
+    name: Service stopped by killing its process with killall
+    description: Stops a service by sending SIGTERM to its process with killall.
+    source:
+      type: art
+      art_guid: e5d95be6-02ee-4ff1-aebe-cf86013b6189
+      art_name: Linux - Stop service by killing process using killall
+      changes: The service is only started again in cleanup if it was active before (ART always starts it); runs as
+        root rather than through sudo; skipped unless the service is active; success checks it is no longer active;
+        cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      process_name:
+        description: Process to signal.
+        type: string
+        default: cron
+      service_name:
+        description: Service to stop (cron on Debian and Ubuntu, crond on RHEL).
+        type: string
+        default: cron
+    dependencies:
+      - check: 'systemctl is-active --quiet #{service_name}'
+        shell: sh
+        description: systemd is in use and the service is active
+    execute:
+      shell: sh
+      command: |
+        systemctl is-active --quiet #{service_name} && echo active > /var/tmp/simtest-T1489-killall
+        killall -SIGTERM #{process_name}
+        sleep 2
+        systemctl is-active --quiet #{service_name} && exit 1
+        exit 0
+    success_criteria: The service is no longer active.
+    cleanup:
+      shell: sh
+      command: '[ -f /var/tmp/simtest-T1489-killall ] && systemctl start #{service_name}; true'
+      verify: |
+        [ -f /var/tmp/simtest-T1489-killall ] || exit 0
+        systemctl is-active --quiet #{service_name} || exit 1
+        rm -f /var/tmp/simtest-T1489-killall
+    analyst_notes:
+      triage: Services stopped with sc stop, net stop, systemctl stop, iisreset /stop or by killing their processes
+        (System 7036 'entered the stopped state', 7034 unexpected termination, journal entries); ransomware stops
+        backup, database and security services in bulk before encrypting.
+      false_positives: Patching and maintenance stop services; stopping many unrelated services in a short time, or
+        backup and security services, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1489/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1489/T1489.yaml
+
+  - id: c5b0ecec-bd50-4bf4-8fdc-7d985194eea5
+    name: Service stopped by killing its process with kill
+    description: Stops a service by sending SIGTERM to its process ID with kill.
+    source:
+      type: art
+      art_guid: 332f4c76-7e96-41a6-8cc2-7361c49db8be
+      art_name: Linux - Stop service by killing process using kill
+      changes: The service is only started again in cleanup if it was active before (ART always starts it); runs as
+        root rather than through sudo; skipped unless the service is active; success checks it is no longer active;
+        cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      process_name:
+        description: Process to signal.
+        type: string
+        default: cron
+      service_name:
+        description: Service to stop (cron on Debian and Ubuntu, crond on RHEL).
+        type: string
+        default: cron
+    dependencies:
+      - check: 'systemctl is-active --quiet #{service_name}'
+        shell: sh
+        description: systemd is in use and the service is active
+    execute:
+      shell: sh
+      command: |
+        systemctl is-active --quiet #{service_name} && echo active > /var/tmp/simtest-T1489-kill
+        kill -SIGTERM $(pgrep #{process_name})
+        sleep 2
+        systemctl is-active --quiet #{service_name} && exit 1
+        exit 0
+    success_criteria: The service is no longer active.
+    cleanup:
+      shell: sh
+      command: '[ -f /var/tmp/simtest-T1489-kill ] && systemctl start #{service_name}; true'
+      verify: |
+        [ -f /var/tmp/simtest-T1489-kill ] || exit 0
+        systemctl is-active --quiet #{service_name} || exit 1
+        rm -f /var/tmp/simtest-T1489-kill
+    analyst_notes:
+      triage: Services stopped with sc stop, net stop, systemctl stop, iisreset /stop or by killing their processes
+        (System 7036 'entered the stopped state', 7034 unexpected termination, journal entries); ransomware stops
+        backup, database and security services in bulk before encrypting.
+      false_positives: Patching and maintenance stop services; stopping many unrelated services in a short time, or
+        backup and security services, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1489/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1489/T1489.yaml
+
+  - id: 5e6e4edf-3510-4973-b233-eedf5af30735
+    name: Service stopped by killing its process with pkill
+    description: Stops a service by sending SIGTERM to processes matching a pattern with pkill.
+    source:
+      type: art
+      art_guid: 08b4718f-a8bf-4bb5-a552-294fc5178fea
+      art_name: Linux - Stop service by killing process using pkill
+      changes: The service is only started again in cleanup if it was active before (ART always starts it); runs as
+        root rather than through sudo; skipped unless the service is active; success checks it is no longer active;
+        cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      process_pattern:
+        description: Process name pattern.
+        type: string
+        default: ^cron$
+      service_name:
+        description: Service to stop (cron on Debian and Ubuntu, crond on RHEL).
+        type: string
+        default: cron
+    dependencies:
+      - check: 'systemctl is-active --quiet #{service_name}'
+        shell: sh
+        description: systemd is in use and the service is active
+    execute:
+      shell: sh
+      command: |
+        systemctl is-active --quiet #{service_name} && echo active > /var/tmp/simtest-T1489-pkill
+        pkill -SIGTERM #{process_pattern}
+        sleep 2
+        systemctl is-active --quiet #{service_name} && exit 1
+        exit 0
+    success_criteria: The service is no longer active.
+    cleanup:
+      shell: sh
+      command: '[ -f /var/tmp/simtest-T1489-pkill ] && systemctl start #{service_name}; true'
+      verify: |
+        [ -f /var/tmp/simtest-T1489-pkill ] || exit 0
+        systemctl is-active --quiet #{service_name} || exit 1
+        rm -f /var/tmp/simtest-T1489-pkill
+    analyst_notes:
+      triage: Services stopped with sc stop, net stop, systemctl stop, iisreset /stop or by killing their processes
+        (System 7036 'entered the stopped state', 7034 unexpected termination, journal entries); ransomware stops
+        backup, database and security services in bulk before encrypting.
+      false_positives: Patching and maintenance stop services; stopping many unrelated services in a short time, or
+        backup and security services, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1489/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1489/T1489.yaml
+
+  - id: e84affb3-9cb3-47fa-a031-cb9b1eafd35e
+    name: Every process terminated through /proc/sysrq-trigger (guided)
+    description: Writes e to /proc/sysrq-trigger, which sends SIGTERM to every process except init, taking down all
+      services and sessions at once.
+    source:
+      type: art
+      art_guid: 6e76f56f-2373-4a6c-a63f-98b7b72761f1
+      art_name: Abuse of linux magic system request key for Send a SIGTERM to all processes
+      changes: 'Converted to a guided test: it ends every process, including the runner and the operator''s session,
+        so it cannot be automated or cleaned up.'
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        Only on a disposable lab VM:
+        1. Note the current value: cat /proc/sys/kernel/sysrq
+        2. As root: echo 1 > /proc/sys/kernel/sysrq ; echo e > /proc/sysrq-trigger
+        3. Reboot the VM to bring services back.
+        Press Enter once the VM is back, b if it was blocked, or s to skip.
+    success_criteria: Every process except init receives SIGTERM.
+    cleanup:
+      shell: manual
+      command: Reboot the VM, then set /proc/sys/kernel/sysrq back if it differs.
+      verify: Services are running again after the reboot.
+    analyst_notes:
+      triage: Services stopped with sc stop, net stop, systemctl stop, iisreset /stop or by killing their processes
+        (System 7036 'entered the stopped state', 7034 unexpected termination, journal entries); ransomware stops
+        backup, database and security services in bulk before encrypting. Writes to /proc/sysrq-trigger (auditd).
+      false_positives: None.
+    references:
+      - https://attack.mitre.org/techniques/T1489/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1489/T1489.yaml
+
+  - id: e04d98aa-a877-4fa9-9985-f2971604236d
+    name: IIS stopped with iisreset /stop
+    description: Stops all IIS services with iisreset /stop.
+    source:
+      type: art
+      art_guid: 0f752206-61b2-4f2f-b397-e883a503968b
+      art_name: Windows - iisreset.exe to stop Internet services
+      changes: Skipped unless IIS is installed and its web service is running (ART installs IIS when it is missing);
+        IIS is only started again in cleanup if it was running; success checks W3SVC stopped; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Get-Service W3SVC -ErrorAction SilentlyContinue).Status -eq "Running") { exit 0 } else { exit
+          1 }
+        shell: powershell
+        description: IIS is installed and running
+    execute:
+      shell: powershell
+      command: |
+        (Get-Service W3SVC).Status | Set-Content "$env:TEMP\simtest-T1489-iis.txt"
+        iisreset.exe /stop
+        if ((Get-Service W3SVC).Status -ne "Stopped") { exit 1 }
+        exit 0
+    success_criteria: W3SVC is stopped.
+    cleanup:
+      shell: powershell
+      command: |
+        if ((Get-Content "$env:TEMP\simtest-T1489-iis.txt" -ErrorAction SilentlyContinue) -eq "Running") { iisreset.exe /start | Out-Null }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1489-iis.txt")) { exit 0 }
+        if ((Get-Content "$env:TEMP\simtest-T1489-iis.txt") -eq "Running" -and (Get-Service W3SVC).Status -ne "Running") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1489-iis.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Services stopped with sc stop, net stop, systemctl stop, iisreset /stop or by killing their processes
+        (System 7036 'entered the stopped state', 7034 unexpected termination, journal entries); ransomware stops
+        backup, database and security services in bulk before encrypting.
+      false_positives: Patching and maintenance stop services; stopping many unrelated services in a short time, or
+        backup and security services, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1489/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1489/T1489.yaml

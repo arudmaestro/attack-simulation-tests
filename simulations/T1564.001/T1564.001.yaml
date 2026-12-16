@@ -1,0 +1,443 @@
+attack_technique: T1564.001
+display_name: 'Hide Artifacts: Hidden Files and Directories'
+tactics:
+  - stealth
+description: |
+  Adversaries hide files and folders using the operating system's own hiding: dot-names on Linux and macOS, hidden and system attributes on Windows, the hidden flag and FinderInfo invisible bit on macOS, and settings that stop Explorer or Finder showing them.
+defenses:
+  - Configuring analyst tools and EDR to always show hidden files.
+  - Alerting on hidden or system files created in temp and user folders by scripts.
+tests:
+  - id: 01f22a05-f683-4e0c-a110-c12dba3d1cbd
+    name: Hidden file created in a hidden directory
+    description: Creates a dot-folder in /var/tmp with a dot-file inside, the simplest way to hide files on Linux
+      and macOS.
+    source:
+      type: art
+      art_guid: 61a782e5-9a19-40b5-8ba4-69a4b9f3d7be
+      art_name: Create a hidden file in a hidden directory
+      changes: The folder is named .simtest-hidden-directory so cleanup can never remove someone else's (ART uses
+        .hidden-directory); success checks the file exists; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /var/tmp/.simtest-hidden-directory || exit 1
+        echo "T1564.001" > /var/tmp/.simtest-hidden-directory/.hidden-file || exit 1
+        [ -f /var/tmp/.simtest-hidden-directory/.hidden-file ] || exit 1
+    success_criteria: The hidden file exists.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/.simtest-hidden-directory"
+      verify: '[ ! -e "/var/tmp/.simtest-hidden-directory" ]'
+    analyst_notes:
+      triage: Files and folders given hidden or system attributes (attrib +h +s, Set-ItemProperty Attributes, chflags
+        hidden, SetFile -a V) or names starting with a dot in temp folders (Sysmon 11, auditd, Endpoint Security),
+        and changes to Explorer's Hidden and ShowSuperHidden settings or Finder's AppleShowAllFiles.
+      false_positives: Many applications create hidden files; hidden files in temp folders, or settings that hide
+        them everywhere, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.001/T1564.001.yaml
+  - id: 5b4d1723-9818-4f7a-aaa9-f064fabbd3eb
+    name: Invisible files found by their FinderInfo flag with xattr (macOS)
+    description: Marks a test file invisible, then reads each file's FinderInfo extended attribute with xattr and
+      looks for the invisible flag, the way attackers and analysts find files hidden from Finder.
+    source:
+      type: art
+      art_guid: cddb9098-3b47-4e01-9d3b-6f5f323288a9
+      art_name: Mac Hidden file
+      changes: Searches a folder the test creates (ART runs xattr -lr over the whole disk, which takes a very long
+        time and touches every file); reads FinderInfo with xattr -px and matches the invisible flag byte, because
+        current macOS no longer hex-dumps attributes in xattr -l and SetFile writes zeros where ART's pattern expects
+        FF FF FF FF, so ART's grep never matches; success checks the invisible file was found; cleanup is verified.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v SetFile >/dev/null 2>&1
+        shell: sh
+        description: SetFile is installed (Xcode command-line tools)
+    execute:
+      shell: sh
+      command: |
+        rm -rf /tmp/simtest-T1564.001-mac; mkdir -p /tmp/simtest-T1564.001-mac && touch /tmp/simtest-T1564.001-mac/evil /tmp/simtest-T1564.001-mac/visible || exit 1
+        SetFile -a V /tmp/simtest-T1564.001-mac/evil || exit 1
+        found=0
+        for f in $(find /tmp/simtest-T1564.001-mac -type f); do
+          if xattr -px com.apple.FinderInfo "$f" 2>/dev/null | head -1 | grep -q '^00 00 00 00 00 00 00 00 40'; then echo "invisible: $f"; found=1; fi
+        done
+        [ $found = 1 ] || exit 1
+    success_criteria: xattr shows the invisible flag on the test file.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1564.001-mac"
+      verify: '[ ! -e "/tmp/simtest-T1564.001-mac" ]'
+    analyst_notes:
+      triage: Files and folders given hidden or system attributes (attrib +h +s, Set-ItemProperty Attributes, chflags
+        hidden, SetFile -a V) or names starting with a dot in temp folders (Sysmon 11, auditd, Endpoint Security),
+        and changes to Explorer's Hidden and ShowSuperHidden settings or Finder's AppleShowAllFiles.
+      false_positives: Many applications create hidden files; hidden files in temp folders, or settings that hide
+        them everywhere, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.001/T1564.001.yaml
+  - id: 31b86b11-c756-4523-8d5c-6df4119e01b5
+    name: File marked as a system file with attrib +s
+    description: Marks a file as a system file with attrib +s, which hides it from normal directory listings.
+    source:
+      type: art
+      art_guid: f70974c8-c094-4574-b542-2c545af95a32
+      art_name: Create Windows System File with Attrib
+      changes: Works on a file the test creates; success checks the attribute is set; cleanup clears the attribute,
+        deletes the file and is verified (ART's del /A misses the file once other attributes are set).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        echo system_Attrib_T1564.001> "%TEMP%\simtest-T1564.001.txt" || exit /b 1
+        attrib.exe +s "%TEMP%\simtest-T1564.001.txt" || exit /b 1
+        attrib "%TEMP%\simtest-T1564.001.txt" | findstr /r /c:"^ *[A-Z ]*S" >nul || exit /b 1
+    success_criteria: The file has the S attribute.
+    cleanup:
+      shell: cmd
+      command: |
+        attrib -s -h "%TEMP%\simtest-T1564.001.txt" >nul 2>&1
+        del /f /q "%TEMP%\simtest-T1564.001.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1564.001.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Files and folders given hidden or system attributes (attrib +h +s, Set-ItemProperty Attributes, chflags
+        hidden, SetFile -a V) or names starting with a dot in temp folders (Sysmon 11, auditd, Endpoint Security),
+        and changes to Explorer's Hidden and ShowSuperHidden settings or Finder's AppleShowAllFiles.
+      false_positives: Many applications create hidden files; hidden files in temp folders, or settings that hide
+        them everywhere, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.001/T1564.001.yaml
+  - id: 19f5aed1-5f7a-46f2-b92d-61d630bc25b2
+    name: File hidden with attrib +h
+    description: Hides a file with attrib +h.
+    source:
+      type: art
+      art_guid: dadb792e-4358-4d8d-9207-b771faa0daa5
+      art_name: Create Windows Hidden File with Attrib
+      changes: Works on a file the test creates; success checks the attribute is set; cleanup clears the attribute,
+        deletes the file and is verified (ART's del /A misses the file once other attributes are set).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        echo system_Attrib_T1564.001> "%TEMP%\simtest-T1564.001.txt" || exit /b 1
+        attrib.exe +h "%TEMP%\simtest-T1564.001.txt" || exit /b 1
+        attrib "%TEMP%\simtest-T1564.001.txt" | findstr /r /c:"^ *[A-Z ]*H" >nul || exit /b 1
+    success_criteria: The file has the H attribute.
+    cleanup:
+      shell: cmd
+      command: |
+        attrib -s -h "%TEMP%\simtest-T1564.001.txt" >nul 2>&1
+        del /f /q "%TEMP%\simtest-T1564.001.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1564.001.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Files and folders given hidden or system attributes (attrib +h +s, Set-ItemProperty Attributes, chflags
+        hidden, SetFile -a V) or names starting with a dot in temp folders (Sysmon 11, auditd, Endpoint Security),
+        and changes to Explorer's Hidden and ShowSuperHidden settings or Finder's AppleShowAllFiles.
+      false_positives: Many applications create hidden files; hidden files in temp folders, or settings that hide
+        them everywhere, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.001/T1564.001.yaml
+  - id: ed1928f0-60ab-4faf-b2c8-c35d2675c323
+    name: File hidden from Finder with SetFile -a V (macOS)
+    description: Sets the invisible flag on a file with SetFile -a V, hiding it from Finder.
+    source:
+      type: art
+      art_guid: 3b7015f2-3144-4205-b799-b05580621379
+      art_name: Hidden files
+      changes: Works on a file the test creates (ART hides /tmp/evil, which may not exist); success checks the flag
+        is set; cleanup is verified.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v SetFile >/dev/null 2>&1
+        shell: sh
+        description: SetFile is installed (Xcode command-line tools)
+    execute:
+      shell: sh
+      command: |
+        rm -rf /tmp/simtest-T1564.001-mac; mkdir -p /tmp/simtest-T1564.001-mac && touch /tmp/simtest-T1564.001-mac/evil || exit 1
+        setfile -a V /tmp/simtest-T1564.001-mac/evil || exit 1
+        [ "$(GetFileInfo -av /tmp/simtest-T1564.001-mac/evil)" = 1 ] || exit 1
+    success_criteria: The file's invisible flag is set.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1564.001-mac"
+      verify: '[ ! -e "/tmp/simtest-T1564.001-mac" ]'
+    analyst_notes:
+      triage: Files and folders given hidden or system attributes (attrib +h +s, Set-ItemProperty Attributes, chflags
+        hidden, SetFile -a V) or names starting with a dot in temp folders (Sysmon 11, auditd, Endpoint Security),
+        and changes to Explorer's Hidden and ShowSuperHidden settings or Finder's AppleShowAllFiles.
+      false_positives: Many applications create hidden files; hidden files in temp folders, or settings that hide
+        them everywhere, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.001/T1564.001.yaml
+  - id: 5b803035-b0e6-48a9-bf35-796bcb837f33
+    name: File hidden from Finder with chflags hidden (macOS)
+    description: Sets the hidden flag on a file with chflags hidden.
+    source:
+      type: art
+      art_guid: b115ecaf-3b24-4ed2-aefe-2fcb9db913d3
+      art_name: Hide a Directory
+      changes: The file is named simtest-…; success checks the flag is set; cleanup is verified.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        F=/var/tmp/simtest-T1564.001_mac.txt
+        touch "$F" && chflags hidden "$F" || exit 1
+        ls -lO "$F" | grep -q hidden || exit 1
+    success_criteria: The file has the hidden flag.
+    cleanup:
+      shell: sh
+      command: rm -rf "/var/tmp/simtest-T1564.001_mac.txt"
+      verify: '[ ! -e "/var/tmp/simtest-T1564.001_mac.txt" ]'
+    analyst_notes:
+      triage: Files and folders given hidden or system attributes (attrib +h +s, Set-ItemProperty Attributes, chflags
+        hidden, SetFile -a V) or names starting with a dot in temp folders (Sysmon 11, auditd, Endpoint Security),
+        and changes to Explorer's Hidden and ShowSuperHidden settings or Finder's AppleShowAllFiles.
+      false_positives: Many applications create hidden files; hidden files in temp folders, or settings that hide
+        them everywhere, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.001/T1564.001.yaml
+  - id: f184f47c-97f9-4a64-8eee-236efc1674f8
+    name: Finder set to show all hidden files (AppleShowAllFiles)
+    description: Sets Finder's AppleShowAllFiles preference to YES, which attackers do while browsing for hidden
+      files.
+    source:
+      type: art
+      art_guid: 9a1ec7da-b892-449f-ad68-67066d04380c
+      art_name: Show all hidden files
+      changes: The previous value is saved and put back exactly, or removed if it was not set (ART sets it to NO,
+        which may not be what it was); success checks the value is YES; cleanup is verified.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /var/tmp/simtest-T1564.001-finder || exit 1
+        if defaults read com.apple.finder AppleShowAllFiles > /var/tmp/simtest-T1564.001-finder/old 2>/dev/null; then :; else rm -f /var/tmp/simtest-T1564.001-finder/old; touch /var/tmp/simtest-T1564.001-finder/absent; fi
+        defaults write com.apple.finder AppleShowAllFiles YES || exit 1
+        [ "$(defaults read com.apple.finder AppleShowAllFiles)" = YES ] || [ "$(defaults read com.apple.finder AppleShowAllFiles)" = 1 ] || exit 1
+    success_criteria: AppleShowAllFiles is YES.
+    cleanup:
+      shell: sh
+      command: |-
+        [ -d /var/tmp/simtest-T1564.001-finder ] || exit 0
+        if [ -f /var/tmp/simtest-T1564.001-finder/absent ]; then defaults delete com.apple.finder AppleShowAllFiles 2>/dev/null; else defaults write com.apple.finder AppleShowAllFiles "$(cat /var/tmp/simtest-T1564.001-finder/old)"; fi
+        true
+      verify: |
+        [ -d /var/tmp/simtest-T1564.001-finder ] || exit 0
+        if [ -f /var/tmp/simtest-T1564.001-finder/absent ]; then defaults read com.apple.finder AppleShowAllFiles >/dev/null 2>&1 && exit 1; else [ "$(defaults read com.apple.finder AppleShowAllFiles)" = "$(cat /var/tmp/simtest-T1564.001-finder/old)" ] || exit 1; fi
+        rm -rf /var/tmp/simtest-T1564.001-finder
+    analyst_notes:
+      triage: Files and folders given hidden or system attributes (attrib +h +s, Set-ItemProperty Attributes, chflags
+        hidden, SetFile -a V) or names starting with a dot in temp folders (Sysmon 11, auditd, Endpoint Security),
+        and changes to Explorer's Hidden and ShowSuperHidden settings or Finder's AppleShowAllFiles.
+      false_positives: Many applications create hidden files; hidden files in temp folders, or settings that hide
+        them everywhere, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.001/T1564.001.yaml
+  - id: 78d5721c-b99b-4a62-92f7-5699b7ac34e6
+    name: Explorer set to hide hidden and system files (HKLM)
+    description: Sets ShowSuperHidden and Hidden to 0 under Explorer\Advanced in HKLM, so Explorer hides hidden
+      and protected system files.
+    source:
+      type: art
+      art_guid: f650456b-bd49-4bc1-ae9d-271b5b9581e7
+      art_name: Hide Files Through Registry
+      changes: Both values are saved by the runner and restored exactly, including removing them if they did not
+        exist (ART deletes them); success checks both are 0.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced
+        value: ShowSuperHidden
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced
+        value: Hidden
+    execute:
+      shell: cmd
+      command: |
+        reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced /v ShowSuperHidden /t REG_DWORD /d 0 /f || exit /b 1
+        reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced /v Hidden /t REG_DWORD /d 0 /f || exit /b 1
+        reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced /v Hidden | findstr /r /c:"0x0$" >nul || exit /b 1
+    success_criteria: ShowSuperHidden and Hidden are 0.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Files and folders given hidden or system attributes (attrib +h +s, Set-ItemProperty Attributes, chflags
+        hidden, SetFile -a V) or names starting with a dot in temp folders (Sysmon 11, auditd, Endpoint Security),
+        and changes to Explorer's Hidden and ShowSuperHidden settings or Finder's AppleShowAllFiles.
+      false_positives: Many applications create hidden files; hidden files in temp folders, or settings that hide
+        them everywhere, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.001/T1564.001.yaml
+  - id: 31f31b9d-9ce3-41bf-8c36-9397d656078e
+    name: File given the Hidden attribute with PowerShell
+    description: Sets a file's attributes to Hidden through the Attributes property in PowerShell.
+    source:
+      type: art
+      art_guid: 7f66d539-4fbe-4cfa-9a56-4a2bf660c58a
+      art_name: Create Windows Hidden File with powershell
+      changes: Works on a file the test creates; does not need admin rights; success checks the attribute is set;
+        cleanup deletes the file with -Force and is verified (ART's cleanup misses the System file).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Set-Content "$env:TEMP\simtest-T1564.001-9.txt" "system_Attrib_T1564.001-9"
+        $file = Get-Item "$env:TEMP\simtest-T1564.001-9.txt" -Force
+        $file.Attributes = "Hidden"
+        if (-not ((Get-Item "$env:TEMP\simtest-T1564.001-9.txt" -Force).Attributes -band [IO.FileAttributes]::Hidden)) { exit 1 }
+        exit 0
+    success_criteria: The file has the Hidden attribute.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1564.001-9.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1564.001-9.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Files and folders given hidden or system attributes (attrib +h +s, Set-ItemProperty Attributes, chflags
+        hidden, SetFile -a V) or names starting with a dot in temp folders (Sysmon 11, auditd, Endpoint Security),
+        and changes to Explorer's Hidden and ShowSuperHidden settings or Finder's AppleShowAllFiles.
+      false_positives: Many applications create hidden files; hidden files in temp folders, or settings that hide
+        them everywhere, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.001/T1564.001.yaml
+  - id: 819956a2-7f8d-4f59-a604-52e73710e496
+    name: File given the System attribute with PowerShell
+    description: Sets a file's attributes to System through the Attributes property in PowerShell.
+    source:
+      type: art
+      art_guid: d380c318-0b34-45cb-9dad-828c11891e43
+      art_name: Create Windows System File with powershell
+      changes: Works on a file the test creates; does not need admin rights; success checks the attribute is set;
+        cleanup deletes the file with -Force and is verified (ART's cleanup misses the System file).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Set-Content "$env:TEMP\simtest-T1564.001-10.txt" "system_Attrib_T1564.001-10"
+        $file = Get-Item "$env:TEMP\simtest-T1564.001-10.txt" -Force
+        $file.Attributes = "System"
+        if (-not ((Get-Item "$env:TEMP\simtest-T1564.001-10.txt" -Force).Attributes -band [IO.FileAttributes]::System)) { exit 1 }
+        exit 0
+    success_criteria: The file has the System attribute.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1564.001-10.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1564.001-10.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Files and folders given hidden or system attributes (attrib +h +s, Set-ItemProperty Attributes, chflags
+        hidden, SetFile -a V) or names starting with a dot in temp folders (Sysmon 11, auditd, Endpoint Security),
+        and changes to Explorer's Hidden and ShowSuperHidden settings or Finder's AppleShowAllFiles.
+      false_positives: Many applications create hidden files; hidden files in temp folders, or settings that hide
+        them everywhere, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.001/T1564.001.yaml

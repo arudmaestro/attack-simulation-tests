@@ -54,3 +54,25 @@ exclusions:
     reason: >-
       FreeBSD copy of "Capture Linux Desktop using Import Tool": the same import command with a FreeBSD package check.
       SimTest's port only needs import and an X display, and FreeBSD is not an ATT&CK platform.
+  e129d73b-3e03-4ae9-bf1e-67fc8921e0fd:
+    technique: T1497.001
+    art_name: Detect Virtualization Environment (FreeBSD)
+    reason: >-
+      Reads sysctl hw.hv_vendor, which exists only on FreeBSD; FreeBSD is not an ATT&CK platform and Linux has no such
+      sysctl, so the test cannot run on any platform SimTest targets. The Linux test covers hypervisor detection.
+  dd580455-d84b-481b-b8b0-ac96f3b1dc4c:
+    technique: T1548.001
+    art_name: Make and modify binary from C source (freebsd)
+    reason: >-
+      FreeBSD copy of "Make and modify binary from C source" without sudo. SimTest's port runs as root on Linux and macOS,
+      which covers the same commands, and FreeBSD is not an ATT&CK platform.
+  9be9b827-ff47-4e1b-bef8-217db6fb7283:
+    technique: T1548.001
+    art_name: Set a SetUID flag on file (freebsd)
+    reason: >-
+      FreeBSD copy of "Set a SetUID flag on file" without sudo; SimTest's port runs as root, and FreeBSD is not an ATT&CK platform.
+  1f73af33-62a8-4bf1-bd10-3bea931f2c0d:
+    technique: T1548.001
+    art_name: Set a SetGID flag on file (freebsd)
+    reason: >-
+      FreeBSD copy of "Set a SetGID flag on file" without sudo; SimTest's port runs as root, and FreeBSD is not an ATT&CK platform.

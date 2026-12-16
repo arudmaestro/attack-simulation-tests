@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 59 |
+| Curated | 69 |
 | In progress | 2 |
 | Drafted | 0 |
-| Not started | 292 |
+| Not started | 282 |
 | No ART coverage | 353 |
-| ART tests ported or excluded | 1027 / 1950 |
+| ART tests ported or excluded | 1121 / 1950 |
 | Original tests (beyond ART) | 1 |
-| Tests lab validated | 0 / 1020 |
+| Tests lab validated | 0 / 1110 |
 
 ## By tactic
 
@@ -25,17 +25,17 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | resource-development | 51 | 0 | 0 |
 | initial-access | 22 | 1 | 15 |
 | execution | 66 | 5 | 107 |
-| persistence | 113 | 7 | 184 |
-| privilege-escalation | 96 | 5 | 192 |
-| stealth | 151 | 15 | 221 |
+| persistence | 113 | 9 | 165 |
+| privilege-escalation | 96 | 8 | 163 |
+| stealth | 151 | 17 | 202 |
 | defense-impairment | 57 | 11 | 45 |
-| credential-access | 68 | 6 | 132 |
-| discovery | 49 | 13 | 124 |
+| credential-access | 68 | 8 | 114 |
+| discovery | 49 | 16 | 96 |
 | lateral-movement | 23 | 0 | 28 |
 | collection | 41 | 2 | 46 |
 | command-and-control | 45 | 3 | 42 |
 | exfiltration | 20 | 0 | 29 |
-| impact | 33 | 3 | 28 |
+| impact | 33 | 4 | 19 |
 
 ## Techniques
 
@@ -202,7 +202,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1078.004 | Valid Accounts: Cloud Accounts | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1080 | Taint Shared Content | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1082](simulations/T1082/T1082.md) | System Information Discovery | Curated | 41 | 41 | 0 | 0 | 0 | 0/41 |
-| T1083 | File and Directory Discovery | Not started | 9 | 0 | 0 | 0 | 0 | - |
+| [T1083](simulations/T1083/T1083.md) | File and Directory Discovery | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
 | T1087 | Account Discovery | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1087.001](simulations/T1087.001/T1087.001.md) | Account Discovery: Local Account | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | [T1087.002](simulations/T1087.002/T1087.002.md) | Account Discovery: Domain Account | Curated | 25 | 25 | 0 | 0 | 0 | 0/25 |
@@ -234,7 +234,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1110 | Brute Force | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1110.001 | Brute Force: Password Guessing | Not started | 8 | 0 | 0 | 0 | 0 | - |
 | T1110.002 | Brute Force: Password Cracking | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1110.003 | Brute Force: Password Spraying | Not started | 9 | 0 | 0 | 0 | 0 | - |
+| [T1110.003](simulations/T1110.003/T1110.003.md) | Brute Force: Password Spraying | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
 | T1110.004 | Brute Force: Credential Stuffing | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1111 | Multi-Factor Authentication Interception | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1112](simulations/T1112/T1112.md) | Modify Registry | Curated | 92 | 92 | 0 | 0 | 0 | 0/92 |
@@ -352,7 +352,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1485 | Data Destruction | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1485.001 | Data Destruction: Lifecycle-Triggered Deletion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1486](simulations/T1486/T1486.md) | Data Encrypted for Impact | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
-| T1489 | Service Stop | Not started | 9 | 0 | 0 | 0 | 0 | - |
+| [T1489](simulations/T1489/T1489.md) | Service Stop | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
 | [T1490](simulations/T1490/T1490.md) | Inhibit System Recovery | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
 | T1491 | Defacement | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1491.001 | Defacement: Internal Defacement | Not started | 4 | 0 | 0 | 0 | 0 | - |
@@ -364,7 +364,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1496.003 | Resource Hijacking: SMS Pumping | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1496.004 | Resource Hijacking: Cloud Service Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1497 | Virtualization/Sandbox Evasion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1497.001 | Virtualization/Sandbox Evasion: System Checks | Not started | 9 | 0 | 0 | 0 | 0 | - |
+| [T1497.001](simulations/T1497.001/T1497.001.md) | Virtualization/Sandbox Evasion: System Checks | Curated | 9 | 8 | 1 | 0 | 0 | 0/8 |
 | T1497.002 | Virtualization/Sandbox Evasion: User Activity Based Checks | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1497.003 | Virtualization/Sandbox Evasion: Time Based Checks | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1498 | Network Denial of Service | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -408,7 +408,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1543.003 | Create or Modify System Process: Windows Service | Not started | 6 | 0 | 0 | 0 | 0 | - |
 | T1543.004 | Create or Modify System Process: Launch Daemon | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1543.005 | Create or Modify System Process: Container Service | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1546 | Event Triggered Execution | Not started | 9 | 0 | 0 | 0 | 0 | - |
+| [T1546](simulations/T1546/T1546.md) | Event Triggered Execution | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
 | T1546.001 | Event Triggered Execution: Change Default File Association | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1546.002 | Event Triggered Execution: Screensaver | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1546.003 | Event Triggered Execution: Windows Management Instrumentation Event Subscription | Not started | 4 | 0 | 0 | 0 | 0 | - |
@@ -416,7 +416,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1546.005 | Event Triggered Execution: Trap | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1546.006 | Event Triggered Execution: LC_LOAD_DYLIB Addition | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1546.007 | Event Triggered Execution: Netsh Helper DLL | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1546.008 | Event Triggered Execution: Accessibility Features | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1546.008](simulations/T1546.008/T1546.008.md) | Event Triggered Execution: Accessibility Features | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1546.009 | Event Triggered Execution: AppCert DLLs | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1546.010 | Event Triggered Execution: AppInit DLLs | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1546.011 | Event Triggered Execution: Application Shimming | Not started | 3 | 0 | 0 | 0 | 0 | - |
@@ -443,7 +443,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1547.014 | Boot or Logon Autostart Execution: Active Setup | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1547.015 | Boot or Logon Autostart Execution: Login Items | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1548 | Abuse Elevation Control Mechanism | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1548.001 | Abuse Elevation Control Mechanism: Setuid and Setgid | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1548.001](simulations/T1548.001/T1548.001.md) | Abuse Elevation Control Mechanism: Setuid and Setgid | Curated | 10 | 7 | 3 | 0 | 0 | 0/7 |
 | [T1548.002](simulations/T1548.002/T1548.002.md) | Abuse Elevation Control Mechanism: Bypass User Account Control | In progress | 28 | 27 | 0 | 1 | 0 | 0/27 |
 | T1548.003 | Abuse Elevation Control Mechanism: Sudo and Sudo Caching | Not started | 6 | 0 | 0 | 0 | 0 | - |
 | T1548.004 | Abuse Elevation Control Mechanism: Elevated Execution with Prompt | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -471,7 +471,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1553.005 | Subvert Trust Controls: Mark-of-the-Web Bypass | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1553.006 | Subvert Trust Controls: Code Signing Policy Modification | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1554 | Compromise Host Software Binary | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1555 | Credentials from Password Stores | Not started | 9 | 0 | 0 | 0 | 0 | - |
+| [T1555](simulations/T1555/T1555.md) | Credentials from Password Stores | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
 | T1555.001 | Credentials from Password Stores: Keychain | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1555.002 | Credentials from Password Stores: Securityd Memory | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1555.003](simulations/T1555.003/T1555.003.md) | Credentials from Password Stores: Credentials from Web Browsers | Curated | 18 | 18 | 0 | 0 | 0 | 0/18 |
@@ -514,7 +514,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1563.001 | Remote Service Session Hijacking: SSH Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1563.002 | Remote Service Session Hijacking: RDP Hijacking | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1564 | Hide Artifacts | Not started | 5 | 0 | 0 | 0 | 0 | - |
-| T1564.001 | Hide Artifacts: Hidden Files and Directories | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1564.001](simulations/T1564.001/T1564.001.md) | Hide Artifacts: Hidden Files and Directories | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1564.002 | Hide Artifacts: Hidden Users | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1564.003 | Hide Artifacts: Hidden Window | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1564.004 | Hide Artifacts: NTFS File Attributes | Not started | 5 | 0 | 0 | 0 | 0 | - |
@@ -687,7 +687,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1612 | Build Image on Host | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1613 | Container and Resource Discovery | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1614 | System Location Discovery | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1614.001 | System Location Discovery: System Language Discovery | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1614.001](simulations/T1614.001/T1614.001.md) | System Location Discovery: System Language Discovery | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1615 | Group Policy Discovery | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1619 | Cloud Storage Object Discovery | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1620 | Reflective Code Loading | Not started | 3 | 0 | 0 | 0 | 0 | - |
