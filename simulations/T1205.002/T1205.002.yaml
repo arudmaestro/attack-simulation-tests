@@ -1,0 +1,540 @@
+attack_technique: T1205.002
+display_name: 'Traffic Signaling: Socket Filters'
+tactics:
+  - persistence
+  - command-and-control
+  - stealth
+description: |
+  Adversaries install socket filters or similar hooks that watch incoming traffic for a magic packet or knock sequence before waking a backdoor, so nothing listens openly. On Windows that means WinSock catalog entries, Windows Filtering Platform providers and callouts, packet-capture drivers and firewall rules for the trigger port; on Linux, BPF socket filters.
+
+  ART's Windows tests only write the registry footprint of such components; nothing is loaded. Every change is restored exactly afterwards.
+defenses:
+  - Monitoring the WinSock and BFE registry areas and new kernel driver services.
+  - Alerting on firewall rules for unusual high ports, and on raw sockets and BPF filters opened by unexpected processes.
+tests:
+  - id: e3ea0d8b-d06f-4356-9e0c-69916036dabf
+    name: Inbound firewall rule opened for a port-knocking listener (TCP 31337)
+    description: Adds an inbound Windows Firewall rule allowing TCP 31337, as implants that wait for a knock sequence
+      or magic packet need.
+    source:
+      type: art
+      art_guid: c33f6e7b-87f9-45be-be0e-8eaa0616034d
+      art_name: T1205.002 - Add Custom Firewall Rule for Traffic Signaling Simulation
+      changes: Skipped if a rule with that name already exists; success checks the rule exists; cleanup removes it
+        and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-NetFirewallRule -DisplayName "T1205_Signal_Knock_Rule" -ErrorAction SilentlyContinue) { exit
+          1 } else { exit 0 }
+        shell: powershell
+        description: No rule with that name exists
+    execute:
+      shell: powershell
+      command: |
+        New-NetFirewallRule -DisplayName "T1205_Signal_Knock_Rule" -Direction Inbound -Protocol TCP -LocalPort 31337 -Action Allow -Description "Simulated traffic signaling trigger rule" -ErrorAction Stop | Out-Null
+        if (-not (Get-NetFirewallRule -DisplayName "T1205_Signal_Knock_Rule" -ErrorAction SilentlyContinue)) { exit 1 }
+        exit 0
+    success_criteria: The firewall rule exists.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-NetFirewallRule -DisplayName "T1205_Signal_Knock_Rule" -ErrorAction SilentlyContinue
+      verify: if (Get-NetFirewallRule -DisplayName "T1205_Signal_Knock_Rule" -ErrorAction SilentlyContinue) { exit
+        1 } else { exit 0 }
+    analyst_notes:
+      triage: Registry writes under WinSock2\Parameters (Protocol_Catalog9, NameSpace_Catalog5), BFE\Parameters\Policy
+        (WFP providers and sublayers), Tcpip\Parameters, new driver service keys, and firewall rules for unusual high
+        ports (Sysmon 12 and 13, Security 4946); these are what socket filter and port-knocking implants register.
+      false_positives: Network security products and VPN clients register WinSock and WFP components when installed;
+        changes outside software installation are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1205/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1205.002/T1205.002.yaml
+
+  - id: e5370051-f47b-480d-a8fc-b3dd78f5d463
+    name: WinSock protocol catalog entry added (Protocol_Catalog9)
+    description: Adds an entry under the WinSock protocol catalog, where layered service providers that can see every
+      socket are registered.
+    source:
+      type: art
+      art_guid: 90fd1078-149b-4da4-b0f7-1113030dd8ae
+      art_name: T1205.002 - Register Custom WinSock Protocol Catalog Entry
+      changes: The registry change is saved and restored exactly by the runner and any key the test creates is removed
+        in cleanup, which is verified (ART deletes keys and values even if they existed before); errors are no longer
+        ignored; success checks the change is in place; the entry is numbered beyond the catalog's entry count, so
+        Windows never loads it; skipped if the key already exists, so cleanup never removes a real one.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\Protocol_Catalog9\Catalog
+          Entries\000000000099") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The key does not exist yet
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\Protocol_Catalog9\Catalog Entries\000000000099
+        value: PackedCatalogItem
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\Protocol_Catalog9\Catalog Entries\000000000099
+        value: DisplayName
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\Protocol_Catalog9\Catalog Entries\000000000099" -Force -ErrorAction Stop | Out-Null
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\Protocol_Catalog9\Catalog Entries\000000000099" -Name "PackedCatalogItem" -Value ([byte[]](0..31)) -ErrorAction Stop
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\Protocol_Catalog9\Catalog Entries\000000000099" -Name "DisplayName" -Value "Simulated Filter Provider" -ErrorAction Stop
+        if (-not (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\Protocol_Catalog9\Catalog Entries\000000000099")) { exit 1 }
+        exit 0
+    success_criteria: The key and its values exist.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\Protocol_Catalog9\Catalog Entries\000000000099" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\Protocol_Catalog9\Catalog
+        Entries\000000000099") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Registry writes under WinSock2\Parameters (Protocol_Catalog9, NameSpace_Catalog5), BFE\Parameters\Policy
+        (WFP providers and sublayers), Tcpip\Parameters, new driver service keys, and firewall rules for unusual high
+        ports (Sysmon 12 and 13, Security 4946); these are what socket filter and port-knocking implants register.
+      false_positives: Network security products and VPN clients register WinSock and WFP components when installed;
+        changes outside software installation are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1205/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1205.002/T1205.002.yaml
+
+  - id: eee96f48-8252-4b1d-aa05-8a8665be7dfd
+    name: WinSock name space provider entry added (NameSpace_Catalog5)
+    description: Adds an entry under the WinSock name space catalog pointing at a DLL, where name resolution providers
+      that see every DNS lookup are registered.
+    source:
+      type: art
+      art_guid: 4ddd4d04-e0f9-4273-9d6f-59f18f0af5f6
+      art_name: T1205.002 - Register Custom WinSock Name Space Provider (NSP) Stub
+      changes: The registry change is saved and restored exactly by the runner and any key the test creates is removed
+        in cleanup, which is verified (ART deletes keys and values even if they existed before); errors are no longer
+        ignored; success checks the change is in place; the DLL it names does not exist and the entry is numbered
+        beyond the catalog's count, so nothing is loaded; skipped if the key already exists, so cleanup never removes
+        a real one.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\NameSpace_Catalog5\Catalog
+          Entries\000000000099") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The key does not exist yet
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\NameSpace_Catalog5\Catalog Entries\000000000099
+        value: DisplayName
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\NameSpace_Catalog5\Catalog Entries\000000000099
+        value: LibraryPath
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\NameSpace_Catalog5\Catalog Entries\000000000099" -Force -ErrorAction Stop | Out-Null
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\NameSpace_Catalog5\Catalog Entries\000000000099" -Name "DisplayName" -Value "Simulated NSP Filter" -ErrorAction Stop
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\NameSpace_Catalog5\Catalog Entries\000000000099" -Name "LibraryPath" -Value "C:\Windows\System32\simulated_nsp.dll" -ErrorAction Stop
+        if (-not (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\NameSpace_Catalog5\Catalog Entries\000000000099")) { exit 1 }
+        exit 0
+    success_criteria: The key and its values exist.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\NameSpace_Catalog5\Catalog Entries\000000000099" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\NameSpace_Catalog5\Catalog
+        Entries\000000000099") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Registry writes under WinSock2\Parameters (Protocol_Catalog9, NameSpace_Catalog5), BFE\Parameters\Policy
+        (WFP providers and sublayers), Tcpip\Parameters, new driver service keys, and firewall rules for unusual high
+        ports (Sysmon 12 and 13, Security 4946); these are what socket filter and port-knocking implants register.
+      false_positives: Network security products and VPN clients register WinSock and WFP components when installed;
+        changes outside software installation are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1205/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1205.002/T1205.002.yaml
+
+  - id: 6b547c37-e927-4b34-b81b-1eae0c648d48
+    name: Packet capture driver service registered
+    description: Registers a kernel driver service (Type 1, demand start) named like a packet capture driver, as socket-filter
+      implants do.
+    source:
+      type: art
+      art_guid: 0284704c-59a0-44f2-b613-c10cc61b6b65
+      art_name: T1205.002 - Simulate Packet Capture Driver Service Registration
+      changes: The registry change is saved and restored exactly by the runner and any key the test creates is removed
+        in cleanup, which is verified (ART deletes keys and values even if they existed before); errors are no longer
+        ignored; success checks the change is in place; the driver file does not exist and the service is never started;
+        skipped if the key already exists, so cleanup never removes a real one.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\T1205PacketCapture") { exit 1 } else { exit
+          0 }
+        shell: powershell
+        description: The key does not exist yet
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\T1205PacketCapture
+        value: ImagePath
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\T1205PacketCapture
+        value: Type
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\T1205PacketCapture
+        value: Start
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\T1205PacketCapture" -Force -ErrorAction Stop | Out-Null
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\T1205PacketCapture" -Name "ImagePath" -Value "system32\drivers\simulated_capture.sys" -ErrorAction Stop
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\T1205PacketCapture" -Name "Type" -Value 1 -ErrorAction Stop
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\T1205PacketCapture" -Name "Start" -Value 3 -ErrorAction Stop
+        if (-not (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\T1205PacketCapture")) { exit 1 }
+        exit 0
+    success_criteria: The key and its values exist.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\T1205PacketCapture" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\T1205PacketCapture") { exit 1 } else { exit 0
+        }
+    analyst_notes:
+      triage: Registry writes under WinSock2\Parameters (Protocol_Catalog9, NameSpace_Catalog5), BFE\Parameters\Policy
+        (WFP providers and sublayers), Tcpip\Parameters, new driver service keys, and firewall rules for unusual high
+        ports (Sysmon 12 and 13, Security 4946); these are what socket filter and port-knocking implants register.
+      false_positives: Network security products and VPN clients register WinSock and WFP components when installed;
+        changes outside software installation are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1205/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1205.002/T1205.002.yaml
+
+  - id: 0cda4c5a-f1e9-40e6-9e90-13582b0c0e5f
+    name: Windows Filtering Platform provider key added
+    description: Adds a provider key under the Base Filtering Engine's policy store, as WFP callout drivers that filter
+      traffic register.
+    source:
+      type: art
+      art_guid: e46b7c40-2b5b-493a-a7b3-63377ae21e6c
+      art_name: T1205.002 - Register Custom WFP Callout Provider Registry Key
+      changes: The registry change is saved and restored exactly by the runner and any key the test creates is removed
+        in cleanup, which is verified (ART deletes keys and values even if they existed before); errors are no longer
+        ignored; success checks the change is in place; skipped if the key already exists, so cleanup never removes
+        a real one.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\Providers\{11111111-2222-3333-4444-555555555555}")
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The key does not exist yet
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\Providers\{11111111-2222-3333-4444-555555555555}
+        value: DisplayName
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\Providers\{11111111-2222-3333-4444-555555555555}" -Force -ErrorAction Stop | Out-Null
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\Providers\{11111111-2222-3333-4444-555555555555}" -Name "DisplayName" -Value "T1205_Simulated_Callout_Provider" -ErrorAction Stop
+        if (-not (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\Providers\{11111111-2222-3333-4444-555555555555}")) { exit 1 }
+        exit 0
+    success_criteria: The key and its values exist.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\Providers\{11111111-2222-3333-4444-555555555555}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\Providers\{11111111-2222-3333-4444-555555555555}")
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Registry writes under WinSock2\Parameters (Protocol_Catalog9, NameSpace_Catalog5), BFE\Parameters\Policy
+        (WFP providers and sublayers), Tcpip\Parameters, new driver service keys, and firewall rules for unusual high
+        ports (Sysmon 12 and 13, Security 4946); these are what socket filter and port-knocking implants register.
+      false_positives: Network security products and VPN clients register WinSock and WFP components when installed;
+        changes outside software installation are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1205/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1205.002/T1205.002.yaml
+
+  - id: 8073717c-8684-41b5-a206-67e74830c342
+    name: TCP/IP raw socket limit raised (MaxRawSockets)
+    description: Sets MaxRawSockets under the TCP/IP parameters, the kind of change made before raw-socket sniffing.
+    source:
+      type: art
+      art_guid: 254ebca5-a2d5-4831-af33-67d669b8309a
+      art_name: T1205.002 - Modify TCPIP Parameter Registry for Raw Socket Behavior
+      changes: The registry change is saved and restored exactly by the runner and any key the test creates is removed
+        in cleanup, which is verified (ART deletes keys and values even if they existed before); errors are no longer
+        ignored; success checks the change is in place.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters
+        value: MaxRawSockets
+    execute:
+      shell: powershell
+      command: |
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters" -Name "MaxRawSockets" -Value 500 -ErrorAction Stop
+        if ((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters").MaxRawSockets -ne 500) { exit 1 }
+        exit 0
+    success_criteria: MaxRawSockets is 500.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes under WinSock2\Parameters (Protocol_Catalog9, NameSpace_Catalog5), BFE\Parameters\Policy
+        (WFP providers and sublayers), Tcpip\Parameters, new driver service keys, and firewall rules for unusual high
+        ports (Sysmon 12 and 13, Security 4946); these are what socket filter and port-knocking implants register.
+      false_positives: Network security products and VPN clients register WinSock and WFP components when installed;
+        changes outside software installation are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1205/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1205.002/T1205.002.yaml
+
+  - id: 85a7b31a-facf-438a-9b5b-c7409eb4bacc
+    name: WinSock provider order changed to add a provider
+    description: Appends a provider to the WinSock ProviderOrder value, keeping a backup of the old order, as transport
+      filter providers do to get into the socket path.
+    source:
+      type: art
+      art_guid: 3bed0acb-e95a-492e-845d-adf05a0c4108
+      art_name: T1205.002 - Register Winsock Transport Filter Layer Provider
+      changes: The registry change is saved and restored exactly by the runner and any key the test creates is removed
+        in cleanup, which is verified (ART deletes keys and values even if they existed before); errors are no longer
+        ignored; success checks the change is in place; on systems where the ProviderOrder key does not exist, ART's
+        command silently does nothing, so the test creates it and removes it again in cleanup.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\ProviderOrder
+        value: ProviderOrder
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\ProviderOrder
+        value: T1205_BackupOrder
+    execute:
+      shell: powershell
+      command: |
+        $existed = Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\ProviderOrder"
+        Set-Content "$env:TEMP\simtest-T1205-po.txt" $existed
+        if (-not $existed) { New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\ProviderOrder" -Force | Out-Null }
+        $val = (Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\ProviderOrder" -Name "ProviderOrder" -ErrorAction SilentlyContinue).ProviderOrder
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\ProviderOrder" -Name "T1205_BackupOrder" -Value "$val" -ErrorAction Stop
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\ProviderOrder" -Name "ProviderOrder" -Value "$val,SimulatedProvider" -ErrorAction Stop
+        if ((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\ProviderOrder").ProviderOrder -notlike "*SimulatedProvider") { exit 1 }
+        exit 0
+    success_criteria: ProviderOrder ends with SimulatedProvider.
+    cleanup:
+      shell: powershell
+      command: |
+        if ((Get-Content "$env:TEMP\simtest-T1205-po.txt" -ErrorAction SilentlyContinue) -eq "False") { Remove-Item "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\ProviderOrder" -Recurse -Force -ErrorAction SilentlyContinue }
+      verify: |
+        $e = Get-Content "$env:TEMP\simtest-T1205-po.txt" -ErrorAction SilentlyContinue
+        if ($e -eq "False" -and (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\ProviderOrder")) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1205-po.txt" -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: Registry writes under WinSock2\Parameters (Protocol_Catalog9, NameSpace_Catalog5), BFE\Parameters\Policy
+        (WFP providers and sublayers), Tcpip\Parameters, new driver service keys, and firewall rules for unusual high
+        ports (Sysmon 12 and 13, Security 4946); these are what socket filter and port-knocking implants register.
+      false_positives: Network security products and VPN clients register WinSock and WFP components when installed;
+        changes outside software installation are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1205/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1205.002/T1205.002.yaml
+
+  - id: 471a63bc-42b4-4dbd-a773-9741634a4621
+    name: Network stack helper value added (NetworkInformation)
+    description: Adds a value under the network stack's NetworkInformation key, standing in for a socket filter's
+      state flag.
+    source:
+      type: art
+      art_guid: 58dbc799-5344-4fcd-819d-8c3713011c1f
+      art_name: T1205.002 - Inject Simulated Socket Filter Helper Key in NetworkStack
+      changes: The registry change is saved and restored exactly by the runner and any key the test creates is removed
+        in cleanup, which is verified (ART deletes keys and values even if they existed before); errors are no longer
+        ignored; success checks the change is in place; the key is created if missing and removed again in cleanup.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\NetworkInformation
+        value: SimulatedFilterState
+    execute:
+      shell: powershell
+      command: |
+        $existed = Test-Path "HKLM:\SYSTEM\CurrentControlSet\Control\NetworkInformation"
+        Set-Content "$env:TEMP\simtest-T1205-ni.txt" $existed
+        New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Control\NetworkInformation" -Force | Out-Null
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\NetworkInformation" -Name "SimulatedFilterState" -Value 1 -ErrorAction Stop
+        if ((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\NetworkInformation").SimulatedFilterState -ne 1) { exit 1 }
+        exit 0
+    success_criteria: SimulatedFilterState is 1.
+    cleanup:
+      shell: powershell
+      command: |
+        if ((Get-Content "$env:TEMP\simtest-T1205-ni.txt" -ErrorAction SilentlyContinue) -eq "False") { Remove-Item "HKLM:\SYSTEM\CurrentControlSet\Control\NetworkInformation" -Recurse -Force -ErrorAction SilentlyContinue }
+      verify: |
+        $e = Get-Content "$env:TEMP\simtest-T1205-ni.txt" -ErrorAction SilentlyContinue
+        if ($e -eq "False" -and (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Control\NetworkInformation")) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1205-ni.txt" -Force -ErrorAction SilentlyContinue
+        exit 0
+    analyst_notes:
+      triage: Registry writes under WinSock2\Parameters (Protocol_Catalog9, NameSpace_Catalog5), BFE\Parameters\Policy
+        (WFP providers and sublayers), Tcpip\Parameters, new driver service keys, and firewall rules for unusual high
+        ports (Sysmon 12 and 13, Security 4946); these are what socket filter and port-knocking implants register.
+      false_positives: Network security products and VPN clients register WinSock and WFP components when installed;
+        changes outside software installation are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1205/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1205.002/T1205.002.yaml
+
+  - id: 801a2da2-dc10-4d1f-b574-0538bfefc8e0
+    name: Windows Filtering Platform sublayer key added
+    description: Adds a sublayer key under the Base Filtering Engine's policy store, where WFP filters are grouped.
+    source:
+      type: art
+      art_guid: e631d66d-ed47-4b96-9ff9-ae7bc0d9efbf
+      art_name: T1205.002 - Register Custom WFP Sublayer Registry Key
+      changes: The registry change is saved and restored exactly by the runner and any key the test creates is removed
+        in cleanup, which is verified (ART deletes keys and values even if they existed before); errors are no longer
+        ignored; success checks the change is in place; skipped if the key already exists, so cleanup never removes
+        a real one.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\SubLayers\{99999999-8888-7777-6666-555555555555}")
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The key does not exist yet
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\SubLayers\{99999999-8888-7777-6666-555555555555}
+        value: DisplayName
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\SubLayers\{99999999-8888-7777-6666-555555555555}" -Force -ErrorAction Stop | Out-Null
+        Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\SubLayers\{99999999-8888-7777-6666-555555555555}" -Name "DisplayName" -Value "T1205_Simulated_Sublayer" -ErrorAction Stop
+        if (-not (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\SubLayers\{99999999-8888-7777-6666-555555555555}")) { exit 1 }
+        exit 0
+    success_criteria: The key and its values exist.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\SubLayers\{99999999-8888-7777-6666-555555555555}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\BFE\Parameters\Policy\SubLayers\{99999999-8888-7777-6666-555555555555}")
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Registry writes under WinSock2\Parameters (Protocol_Catalog9, NameSpace_Catalog5), BFE\Parameters\Policy
+        (WFP providers and sublayers), Tcpip\Parameters, new driver service keys, and firewall rules for unusual high
+        ports (Sysmon 12 and 13, Security 4946); these are what socket filter and port-knocking implants register.
+      false_positives: Network security products and VPN clients register WinSock and WFP components when installed;
+        changes outside software installation are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1205/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1205.002/T1205.002.yaml
+
+  - id: c3241e7d-88c9-457f-9aa6-b1cccb080205
+    name: Network card hook value added (NetworkCards)
+    description: Adds a value under the NetworkCards key, standing in for a raw-socket implant's persistence marker.
+    source:
+      type: art
+      art_guid: e69a8f7f-13d2-47fb-94cf-17471a5636a6
+      art_name: T1205.002 - Create Raw Socket Binding Persistence Hook Registry
+      changes: The registry change is saved and restored exactly by the runner and any key the test creates is removed
+        in cleanup, which is verified (ART deletes keys and values even if they existed before); errors are no longer
+        ignored; success checks the change is in place.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkCards
+        value: T1205_HookState
+    execute:
+      shell: powershell
+      command: |
+        Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkCards" -Name "T1205_HookState" -Value 1 -ErrorAction Stop
+        if ((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkCards").T1205_HookState -ne 1) { exit 1 }
+        exit 0
+    success_criteria: T1205_HookState is 1.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Registry writes under WinSock2\Parameters (Protocol_Catalog9, NameSpace_Catalog5), BFE\Parameters\Policy
+        (WFP providers and sublayers), Tcpip\Parameters, new driver service keys, and firewall rules for unusual high
+        ports (Sysmon 12 and 13, Security 4946); these are what socket filter and port-knocking implants register.
+      false_positives: Network security products and VPN clients register WinSock and WFP components when installed;
+        changes outside software installation are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1205/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1205.002/T1205.002.yaml

@@ -1,0 +1,588 @@
+attack_technique: T1027.017
+display_name: 'Obfuscated Files or Information: SVG Smuggling'
+tactics:
+  - stealth
+description: |
+  Adversaries put JavaScript inside SVG images (script elements, event handlers, foreignObject HTML, data URIs, base64 blobs assembled into downloads) because mail and web filters often treat SVG as a harmless picture. Opening the file in a browser runs the script, which can redirect to phishing or assemble and drop a payload.
+
+  These tests only write the SVG files; nothing is opened.
+defenses:
+  - Blocking or sanitising SVG attachments at the mail gateway.
+  - Opening SVG files in an image viewer rather than the browser by default.
+tests:
+  - id: a180215a-fb08-46aa-8b79-9040ae7c0b4c
+    name: SVG with inline JavaScript via Embedded SVG Script Element written
+    description: Writes an SVG file using inline JavaScript via Embedded SVG Script Element, a way phishing attachments
+      smuggle script past filters. The file is only written, never opened.
+    source:
+      type: art
+      art_guid: de3ac2f1-41e7-411a-be75-2ba35354d181
+      art_name: T1027.017 - Inline JavaScript via Embedded SVG Script Element
+      changes: The file is named simtest-… and the test is skipped if it already exists; success checks the file holds
+        its script; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:TEMP\simtest-T1027_017_script_element.svg") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The SVG file does not exist yet
+    execute:
+      shell: powershell
+      command: |
+        $svgPath = "$env:TEMP\simtest-T1027_017_script_element.svg"
+        $svgContent = @"
+        <svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">
+          <circle cx="100" cy="100" r="80" fill="blue" />
+          <script type="text/javascript">
+            var payload = "SVG_Smuggling_Test_Active";
+            console.log(payload);
+          </script>
+        </svg>
+        "@
+        [System.IO.File]::WriteAllText($svgPath,$svgContent)
+        Write-Host "[+] Generated SVG file at: $svgPath"
+        if (-not (Test-Path "$env:TEMP\simtest-T1027_017_script_element.svg")) { exit 1 }
+        if ((Get-Content "$env:TEMP\simtest-T1027_017_script_element.svg" -Raw) -notmatch "script|onload|onbegin|data:") { exit 1 }
+        exit 0
+    success_criteria: The SVG file is written with its embedded script.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1027_017_script_element.svg" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1027_017_script_element.svg")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'SVG files containing <script>, event handlers (onload, onbegin), foreignObject with HTML, data: URIs,
+        atob/eval or Blob downloads, arriving by mail or download or written to disk (gateway content inspection,
+        Sysmon 11, browser download telemetry).'
+      false_positives: SVG icons and charts rarely need script; SVG attachments with script are almost always malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1027/017/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.017/T1027.017.yaml
+
+  - id: 295f3a38-cd49-43a1-a771-893204fb354c
+    name: SVG with base64 Blob Payload Assembly via SVG JavaScript written
+    description: Writes an SVG file using base64 Blob Payload Assembly via SVG JavaScript, a way phishing attachments
+      smuggle script past filters. The file is only written, never opened.
+    source:
+      type: art
+      art_guid: f976dbcb-d75b-4db8-9bc9-0dadbed2a132
+      art_name: T1027.017 - Base64 Blob Payload Assembly via SVG JavaScript
+      changes: The file is named simtest-… and the test is skipped if it already exists; success checks the file holds
+        its script; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:TEMP\simtest-T1027_017_base64_blob.svg") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The SVG file does not exist yet
+    execute:
+      shell: powershell
+      command: |
+        $svgPath = "$env:TEMP\simtest-T1027_017_base64_blob.svg"
+        $svgContent = @"
+        <svg xmlns="http://www.w3.org/2000/svg">
+          <script type="text/javascript">
+            var b64Payload = "TVqQAAMAAAAEAAAA//8AALgAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAA==";
+            var byteCharacters = atob(b64Payload);
+            var byteNumbers = new Array(byteCharacters.length);
+            for (var i = 0; i < byteCharacters.length; i++) {
+                byteNumbers[i] = byteCharacters.charCodeAt(i);
+            }
+            var byteArray = new Uint8Array(byteNumbers);
+            var blob = new Blob([byteArray], {type: "application/octet-stream"});
+            var link = document.createElement("a");
+            link.href = window.URL.createObjectURL(blob);
+            link.download = "smuggled_payload.exe";
+          </script>
+        </svg>
+        "@
+        [System.IO.File]::WriteAllText($svgPath,$svgContent)
+        Write-Host "[+] Generated Base64 Blob SVG at: $svgPath"
+        if (-not (Test-Path "$env:TEMP\simtest-T1027_017_base64_blob.svg")) { exit 1 }
+        if ((Get-Content "$env:TEMP\simtest-T1027_017_base64_blob.svg" -Raw) -notmatch "script|onload|onbegin|data:") { exit 1 }
+        exit 0
+    success_criteria: The SVG file is written with its embedded script.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1027_017_base64_blob.svg" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1027_017_base64_blob.svg")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'SVG files containing <script>, event handlers (onload, onbegin), foreignObject with HTML, data: URIs,
+        atob/eval or Blob downloads, arriving by mail or download or written to disk (gateway content inspection,
+        Sysmon 11, browser download telemetry).'
+      false_positives: SVG icons and charts rarely need script; SVG attachments with script are almost always malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1027/017/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.017/T1027.017.yaml
+
+  - id: 988f38ca-9385-4d76-a1ee-419095480f81
+    name: SVG with xML CDATA Section Script Obfuscation written
+    description: Writes an SVG file using xML CDATA Section Script Obfuscation, a way phishing attachments smuggle
+      script past filters. The file is only written, never opened.
+    source:
+      type: art
+      art_guid: 40f594f9-7d95-4710-b516-9b33ad128ac0
+      art_name: T1027.017 - XML CDATA Section Script Obfuscation
+      changes: The file is named simtest-… and the test is skipped if it already exists; success checks the file holds
+        its script; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:TEMP\simtest-T1027_017_cdata_obfuscation.svg") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The SVG file does not exist yet
+    execute:
+      shell: powershell
+      command: |
+        $svgPath = "$env:TEMP\simtest-T1027_017_cdata_obfuscation.svg"
+        $svgContent = @"
+        <svg xmlns="http://www.w3.org/2000/svg">
+          <script type="text/javascript">
+            <![CDATA[
+              (function(){
+                var _0x1234 = ["\x53\x56\x47\x5f\x53\x6d\x75\x67\x67\x6c\x69\x6e\x67"];
+                console.log(_0x1234[0]);
+              })();
+            ]]>
+          </script>
+        </svg>
+        "@
+        [System.IO.File]::WriteAllText($svgPath,$svgContent)
+        Write-Host "[+] Generated CDATA SVG at: $svgPath"
+        if (-not (Test-Path "$env:TEMP\simtest-T1027_017_cdata_obfuscation.svg")) { exit 1 }
+        if ((Get-Content "$env:TEMP\simtest-T1027_017_cdata_obfuscation.svg" -Raw) -notmatch "script|onload|onbegin|data:") { exit 1 }
+        exit 0
+    success_criteria: The SVG file is written with its embedded script.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1027_017_cdata_obfuscation.svg" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1027_017_cdata_obfuscation.svg")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'SVG files containing <script>, event handlers (onload, onbegin), foreignObject with HTML, data: URIs,
+        atob/eval or Blob downloads, arriving by mail or download or written to disk (gateway content inspection,
+        Sysmon 11, browser download telemetry).'
+      false_positives: SVG icons and charts rarely need script; SVG attachments with script are almost always malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1027/017/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.017/T1027.017.yaml
+
+  - id: 45ad4209-f293-4ad3-aaaa-f8405a395e12
+    name: SVG with root SVG Event Handler Execution (`onload`) written
+    description: Writes an SVG file using root SVG Event Handler Execution (`onload`), a way phishing attachments
+      smuggle script past filters. The file is only written, never opened.
+    source:
+      type: art
+      art_guid: da0b0ea1-226c-4b24-a1da-dd5324284bce
+      art_name: T1027.017 - Root SVG Event Handler Execution (`onload`)
+      changes: The file is named simtest-… and the test is skipped if it already exists; success checks the file holds
+        its script; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:TEMP\simtest-T1027_017_onload_handler.svg") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The SVG file does not exist yet
+    execute:
+      shell: powershell
+      command: |
+        $svgPath = "$env:TEMP\simtest-T1027_017_onload_handler.svg"
+        $svgContent = @"
+        <svg xmlns="http://www.w3.org/2000/svg" onload="var x='SmuggledViaOnLoad';console.log(x);">
+          <rect width="100" height="100" fill="red" />
+        </svg>
+        "@
+        [System.IO.File]::WriteAllText($svgPath,$svgContent)
+        Write-Host "[+] Generated onload SVG at: $svgPath"
+        if (-not (Test-Path "$env:TEMP\simtest-T1027_017_onload_handler.svg")) { exit 1 }
+        if ((Get-Content "$env:TEMP\simtest-T1027_017_onload_handler.svg" -Raw) -notmatch "script|onload|onbegin|data:") { exit 1 }
+        exit 0
+    success_criteria: The SVG file is written with its embedded script.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1027_017_onload_handler.svg" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1027_017_onload_handler.svg")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'SVG files containing <script>, event handlers (onload, onbegin), foreignObject with HTML, data: URIs,
+        atob/eval or Blob downloads, arriving by mail or download or written to disk (gateway content inspection,
+        Sysmon 11, browser download telemetry).'
+      false_positives: SVG icons and charts rarely need script; SVG attachments with script are almost always malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1027/017/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.017/T1027.017.yaml
+
+  - id: 9307e930-77f2-4867-a32c-b14061e85023
+    name: SVG with nested HTML via SVG `<foreignObject>` Smuggling written
+    description: Writes an SVG file using nested HTML via SVG `<foreignObject>` Smuggling, a way phishing attachments
+      smuggle script past filters. The file is only written, never opened.
+    source:
+      type: art
+      art_guid: 75748cf2-99e9-4458-a4ca-da7c9170b68f
+      art_name: T1027.017 - Nested HTML via SVG `<foreignObject>` Smuggling
+      changes: The file is named simtest-… and the test is skipped if it already exists; success checks the file holds
+        its script; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:TEMP\simtest-T1027_017_foreign_object.svg") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The SVG file does not exist yet
+    execute:
+      shell: powershell
+      command: |
+        $svgPath = "$env:TEMP\simtest-T1027_017_foreign_object.svg"
+        $svgContent = @"
+        <svg xmlns="http://www.w3.org/2000/svg" width="400" height="400">
+          <foreignObject width="100%" height="100%">
+            <div xmlns="http://www.w3.org/1999/xhtml">
+              <script type="text/javascript">
+                var foreignSmuggle = "Payload_Inside_ForeignObject";
+              </script>
+            </div>
+          </foreignObject>
+        </svg>
+        "@
+        [System.IO.File]::WriteAllText($svgPath,$svgContent)
+        Write-Host "[+] Generated foreignObject SVG at: $svgPath"
+        if (-not (Test-Path "$env:TEMP\simtest-T1027_017_foreign_object.svg")) { exit 1 }
+        if ((Get-Content "$env:TEMP\simtest-T1027_017_foreign_object.svg" -Raw) -notmatch "script|onload|onbegin|data:") { exit 1 }
+        exit 0
+    success_criteria: The SVG file is written with its embedded script.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1027_017_foreign_object.svg" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1027_017_foreign_object.svg")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'SVG files containing <script>, event handlers (onload, onbegin), foreignObject with HTML, data: URIs,
+        atob/eval or Blob downloads, arriving by mail or download or written to disk (gateway content inspection,
+        Sysmon 11, browser download telemetry).'
+      false_positives: SVG icons and charts rarely need script; SVG attachments with script are almost always malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1027/017/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.017/T1027.017.yaml
+
+  - id: e9dfc324-15d0-461e-a447-73f0b269b80a
+    name: SVG with sVG Animation Element Script Execution (`<animate>`) written
+    description: Writes an SVG file using sVG Animation Element Script Execution (`<animate>`), a way phishing attachments
+      smuggle script past filters. The file is only written, never opened.
+    source:
+      type: art
+      art_guid: 3552166b-48b2-429b-8640-737cfc07e394
+      art_name: T1027.017 - SVG Animation Element Script Execution (`<animate>`)
+      changes: The file is named simtest-… and the test is skipped if it already exists; success checks the file holds
+        its script; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:TEMP\simtest-T1027_017_animate_element.svg") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The SVG file does not exist yet
+    execute:
+      shell: powershell
+      command: |
+        $svgPath = "$env:TEMP\simtest-T1027_017_animate_element.svg"
+        $svgContent = @"
+        <svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">
+          <rect width="100" height="100" fill="blue">
+            <animate attributeName="x" from="0" to="50" dur="1s" onbegin="console.log('Animate_Smuggle_Triggered')" />
+          </rect>
+        </svg>
+        "@
+        [System.IO.File]::WriteAllText($svgPath,$svgContent)
+        Write-Host "[+] Generated animate SVG at: $svgPath"
+        if (-not (Test-Path "$env:TEMP\simtest-T1027_017_animate_element.svg")) { exit 1 }
+        if ((Get-Content "$env:TEMP\simtest-T1027_017_animate_element.svg" -Raw) -notmatch "script|onload|onbegin|data:") { exit 1 }
+        exit 0
+    success_criteria: The SVG file is written with its embedded script.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1027_017_animate_element.svg" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1027_017_animate_element.svg")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'SVG files containing <script>, event handlers (onload, onbegin), foreignObject with HTML, data: URIs,
+        atob/eval or Blob downloads, arriving by mail or download or written to disk (gateway content inspection,
+        Sysmon 11, browser download telemetry).'
+      false_positives: SVG icons and charts rarely need script; SVG attachments with script are almost always malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1027/017/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.017/T1027.017.yaml
+
+  - id: 04d0f344-aff3-4ec1-887f-bd908be214b5
+    name: SVG with xLink / Data URI Script Smuggling in SVG written
+    description: Writes an SVG file using xLink / Data URI Script Smuggling in SVG, a way phishing attachments smuggle
+      script past filters. The file is only written, never opened.
+    source:
+      type: art
+      art_guid: eb1a10f8-7fdd-41c5-ad10-49dbd4a4bb99
+      art_name: T1027.017 - XLink / Data URI Script Smuggling in SVG
+      changes: The file is named simtest-… and the test is skipped if it already exists; success checks the file holds
+        its script; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:TEMP\simtest-T1027_017_xlink_data_uri.svg") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The SVG file does not exist yet
+    execute:
+      shell: powershell
+      command: |
+        $svgPath = "$env:TEMP\simtest-T1027_017_xlink_data_uri.svg"
+        $svgContent = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><script xlink:href="data:text/javascript;base64,Y29uc29sZS5sb2coJ1hMaW5rX1NtdWdnbGVfQ2FsbGJhY2snKTs=" /></svg>'
+        [System.IO.File]::WriteAllText($svgPath,$svgContent)
+        Write-Host "[+] Generated XLink SVG at: $svgPath"
+        if (-not (Test-Path "$env:TEMP\simtest-T1027_017_xlink_data_uri.svg")) { exit 1 }
+        if ((Get-Content "$env:TEMP\simtest-T1027_017_xlink_data_uri.svg" -Raw) -notmatch "script|onload|onbegin|data:") { exit 1 }
+        exit 0
+    success_criteria: The SVG file is written with its embedded script.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1027_017_xlink_data_uri.svg" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1027_017_xlink_data_uri.svg")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'SVG files containing <script>, event handlers (onload, onbegin), foreignObject with HTML, data: URIs,
+        atob/eval or Blob downloads, arriving by mail or download or written to disk (gateway content inspection,
+        Sysmon 11, browser download telemetry).'
+      false_positives: SVG icons and charts rarely need script; SVG attachments with script are almost always malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1027/017/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.017/T1027.017.yaml
+
+  - id: 313a19af-1bea-4fa4-9e2f-ab28c3eb09a6
+    name: SVG with sVG Custom Data Attribute Payload Staging (`data-*`) written
+    description: Writes an SVG file using sVG Custom Data Attribute Payload Staging (`data-*`), a way phishing attachments
+      smuggle script past filters. The file is only written, never opened.
+    source:
+      type: art
+      art_guid: 81b21afb-46c8-4a8b-8278-c50572889387
+      art_name: T1027.017 - SVG Custom Data Attribute Payload Staging (`data-*`)
+      changes: The file is named simtest-… and the test is skipped if it already exists; success checks the file holds
+        its script; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:TEMP\simtest-T1027_017_data_attribute.svg") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The SVG file does not exist yet
+    execute:
+      shell: powershell
+      command: |
+        $svgPath = "$env:TEMP\simtest-T1027_017_data_attribute.svg"
+        $svgContent = @"
+        <svg xmlns="http://www.w3.org/2000/svg" id="stage" data-payload="d2luZG93LnNtdWdnbGVkID0gdHJ1ZTs=">
+          <script type="text/javascript">
+            var encoded = document.getElementById('stage').getAttribute('data-payload');
+            var decoded = atob(encoded);
+            eval(decoded);
+          </script>
+        </svg>
+        "@
+        [System.IO.File]::WriteAllText($svgPath,$svgContent)
+        Write-Host "[+] Generated data-attribute SVG at: $svgPath"
+        if (-not (Test-Path "$env:TEMP\simtest-T1027_017_data_attribute.svg")) { exit 1 }
+        if ((Get-Content "$env:TEMP\simtest-T1027_017_data_attribute.svg" -Raw) -notmatch "script|onload|onbegin|data:") { exit 1 }
+        exit 0
+    success_criteria: The SVG file is written with its embedded script.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1027_017_data_attribute.svg" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1027_017_data_attribute.svg")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'SVG files containing <script>, event handlers (onload, onbegin), foreignObject with HTML, data: URIs,
+        atob/eval or Blob downloads, arriving by mail or download or written to disk (gateway content inspection,
+        Sysmon 11, browser download telemetry).'
+      false_positives: SVG icons and charts rarely need script; SVG attachments with script are almost always malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1027/017/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.017/T1027.017.yaml
+
+  - id: 057359b7-5a0b-432d-a8f7-397f3831619e
+    name: SVG with dynamic DOM Element Construction via SVG JavaScript written
+    description: Writes an SVG file using dynamic DOM Element Construction via SVG JavaScript, a way phishing attachments
+      smuggle script past filters. The file is only written, never opened.
+    source:
+      type: art
+      art_guid: 32e96d49-46d1-4d16-b5c0-91b7bfc77fd8
+      art_name: T1027.017 - Dynamic DOM Element Construction via SVG JavaScript
+      changes: The file is named simtest-… and the test is skipped if it already exists; success checks the file holds
+        its script; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:TEMP\simtest-T1027_017_dynamic_dom.svg") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The SVG file does not exist yet
+    execute:
+      shell: powershell
+      command: |
+        $svgPath = "$env:TEMP\simtest-T1027_017_dynamic_dom.svg"
+        $svgContent = @"
+        <svg xmlns="http://www.w3.org/2000/svg">
+          <script type="text/javascript">
+            var iframe = document.createElement("iframe");
+            iframe.style.display = "none";
+            iframe.srcdoc = "<script>console.log('Dynamic_DOM_Smuggle');<\/script>";
+            document.documentElement.appendChild(iframe);
+          </script>
+        </svg>
+        "@
+        [System.IO.File]::WriteAllText($svgPath,$svgContent)
+        Write-Host "[+] Generated dynamic DOM SVG at: $svgPath"
+        if (-not (Test-Path "$env:TEMP\simtest-T1027_017_dynamic_dom.svg")) { exit 1 }
+        if ((Get-Content "$env:TEMP\simtest-T1027_017_dynamic_dom.svg" -Raw) -notmatch "script|onload|onbegin|data:") { exit 1 }
+        exit 0
+    success_criteria: The SVG file is written with its embedded script.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1027_017_dynamic_dom.svg" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1027_017_dynamic_dom.svg")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'SVG files containing <script>, event handlers (onload, onbegin), foreignObject with HTML, data: URIs,
+        atob/eval or Blob downloads, arriving by mail or download or written to disk (gateway content inspection,
+        Sysmon 11, browser download telemetry).'
+      false_positives: SVG icons and charts rarely need script; SVG attachments with script are almost always malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1027/017/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.017/T1027.017.yaml
+
+  - id: 76c9c3b9-6335-4e55-b906-e0a8ad103b26
+    name: SVG with shadow DOM / Web Component SVG Payload Encapsulation written
+    description: Writes an SVG file using shadow DOM / Web Component SVG Payload Encapsulation, a way phishing attachments
+      smuggle script past filters. The file is only written, never opened.
+    source:
+      type: art
+      art_guid: 304da677-d590-4f25-b2c6-17139920bbe3
+      art_name: T1027.017 - Shadow DOM / Web Component SVG Payload Encapsulation
+      changes: The file is named simtest-… and the test is skipped if it already exists; success checks the file holds
+        its script; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:TEMP\simtest-T1027_017_shadow_dom.svg") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The SVG file does not exist yet
+    execute:
+      shell: powershell
+      command: |
+        $svgPath = "$env:TEMP\simtest-T1027_017_shadow_dom.svg"
+        $svgContent = @"
+        <svg xmlns="http://www.w3.org/2000/svg">
+          <foreignObject width="100%" height="100%">
+            <div xmlns="http://www.w3.org/1999/xhtml">
+              <div id="host"></div>
+              <script type="text/javascript">
+                var host = document.getElementById('host');
+                if (host && host.attachShadow) {
+                  var shadow = host.attachShadow({mode: 'closed'});
+                  shadow.innerHTML = '<script>console.log("Shadow_DOM_Smuggled");<\/script>';
+                }
+              </script>
+            </div>
+          </foreignObject>
+        </svg>
+        "@
+        [System.IO.File]::WriteAllText($svgPath,$svgContent)
+        Write-Host "[+] Generated Shadow DOM SVG at: $svgPath"
+        if (-not (Test-Path "$env:TEMP\simtest-T1027_017_shadow_dom.svg")) { exit 1 }
+        if ((Get-Content "$env:TEMP\simtest-T1027_017_shadow_dom.svg" -Raw) -notmatch "script|onload|onbegin|data:") { exit 1 }
+        exit 0
+    success_criteria: The SVG file is written with its embedded script.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1027_017_shadow_dom.svg" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1027_017_shadow_dom.svg")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'SVG files containing <script>, event handlers (onload, onbegin), foreignObject with HTML, data: URIs,
+        atob/eval or Blob downloads, arriving by mail or download or written to disk (gateway content inspection,
+        Sysmon 11, browser download telemetry).'
+      false_positives: SVG icons and charts rarely need script; SVG attachments with script are almost always malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1027/017/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.017/T1027.017.yaml

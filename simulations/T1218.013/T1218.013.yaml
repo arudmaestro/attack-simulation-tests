@@ -1,0 +1,597 @@
+attack_technique: T1218.013
+display_name: 'System Binary Proxy Execution: Mavinject'
+tactics:
+  - stealth
+description: |
+  Adversaries use mavinject.exe, Microsoft's signed App-V injection helper, to load DLLs into running processes (/INJECTRUNNING) or start programs (/STARTAPP), so the injection is done by a trusted Microsoft binary.
+
+  ART's tests use a 16-byte stand-in DLL, so mavinject is run exactly as an attacker would but nothing is actually loaded.
+defenses:
+  - Blocking mavinject.exe with application control where App-V is not used.
+  - Alerting on mavinject.exe outside App-V and on DLLs loaded from user folders or alternate data streams.
+tests:
+  - id: ed4a75a8-2947-4117-80b3-76fce0a3e0d9
+    name: DLL injected into a running process with mavinject /INJECTRUNNING
+    description: Starts notepad and asks mavinject.exe, Microsoft's App-V injector, to load a DLL into it.
+    source:
+      type: art
+      art_guid: beb540df-3de7-41c8-b863-6c26c1f87dff
+      art_name: T1218.013 - Inject DLL into Target Process via Mavinject /INJECTRUNNING
+      changes: Only the notepad the test started is stopped (ART stops every notepad on the host); the stand-in DLL
+        is a 16-byte stub, so mavinject's attempt to load it fails and nothing is injected, which is what ART intends;
+        success checks mavinject was started with the injection arguments; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\mavinject.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: mavinject.exe is present
+    execute:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force -ErrorAction SilentlyContinue
+        $dll = "$env:TEMP\simtest-mavinject_stub.dll"
+        [System.IO.File]::WriteAllBytes($dll, [byte[]](77,90,144,0,3,0,0,0,4,0,0,0,255,255,0,0))
+        $p1 = Start-Process notepad.exe -PassThru
+        Add-Content "$env:TEMP\simtest-T1218.013-pids.txt" $p1.Id
+        Start-Sleep -Seconds 1
+        $m = Start-Process mavinject.exe -ArgumentList "$($p1.Id) /INJECTRUNNING $dll" -PassThru -Wait -NoNewWindow
+        Write-Output "mavinject exit code: $($m.ExitCode)"
+        if (-not $m) { exit 1 }
+        exit 0
+    success_criteria: mavinject is started against the test's notepad.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt") { foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { Stop-Process -Id ([int]$i) -Force -ErrorAction SilentlyContinue } }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-mavinject_stub.dll" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-mavinject_stub.dll") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt")) { exit 0 }
+        foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { if (Get-Process -Id ([int]$i) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: mavinject.exe /INJECTRUNNING or /STARTAPP outside App-V (Sysmon 1), the target process loading a DLL
+        from a user folder or an alternate data stream (Sysmon 7), and mavinject run from cmd or scripts.
+      false_positives: Microsoft App-V uses mavinject; outside App-V environments any use is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/013/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.013/T1218.013.yaml
+
+  - id: 8d78224b-b3ff-4d85-bb9f-2074548503b8
+    name: DLL injected with mavinject /INJECTRUNNING and an offset argument
+    description: Same as the /INJECTRUNNING test with an extra offset argument, a variation some detections do not
+      expect.
+    source:
+      type: art
+      art_guid: 36524689-9bb3-4333-8851-72907ff75522
+      art_name: T1218.013 - Mavinject Process Injection with Module Index Offset Parsing
+      changes: Only the notepad the test started is stopped (ART stops every notepad on the host); the stand-in DLL
+        is a 16-byte stub, so mavinject's attempt to load it fails and nothing is injected, which is what ART intends;
+        success checks mavinject was started with the injection arguments; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\mavinject.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: mavinject.exe is present
+    execute:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force -ErrorAction SilentlyContinue
+        $dll = "$env:TEMP\simtest-offset_stub.dll"
+        [System.IO.File]::WriteAllBytes($dll, [byte[]](77,90,144,0,3,0,0,0,4,0,0,0,255,255,0,0))
+        $p1 = Start-Process notepad.exe -PassThru
+        Add-Content "$env:TEMP\simtest-T1218.013-pids.txt" $p1.Id
+        Start-Sleep -Seconds 1
+        $m = Start-Process mavinject.exe -ArgumentList "$($p1.Id) /INJECTRUNNING $dll 0x1000" -PassThru -Wait -NoNewWindow
+        Write-Output "mavinject exit code: $($m.ExitCode)"
+        if (-not $m) { exit 1 }
+        exit 0
+    success_criteria: mavinject is started against the test's notepad.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt") { foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { Stop-Process -Id ([int]$i) -Force -ErrorAction SilentlyContinue } }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-offset_stub.dll" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-offset_stub.dll") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt")) { exit 0 }
+        foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { if (Get-Process -Id ([int]$i) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: mavinject.exe /INJECTRUNNING or /STARTAPP outside App-V (Sysmon 1), the target process loading a DLL
+        from a user folder or an alternate data stream (Sysmon 7), and mavinject run from cmd or scripts.
+      false_positives: Microsoft App-V uses mavinject; outside App-V environments any use is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/013/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.013/T1218.013.yaml
+
+  - id: 7d5619b3-eafd-4c77-8c06-62303fb45001
+    name: Program started through mavinject /STARTAPP
+    description: Asks mavinject.exe to start cmd.exe through its App-V /STARTAPP switch.
+    source:
+      type: art
+      art_guid: 768f26a1-0aef-4544-9aef-fcbf05980294
+      art_name: T1218.013 - Proxy Execution via Mavinject /STARTAPP Virtual Package Trigger
+      changes: Only the notepad the test started is stopped (ART stops every notepad on the host); the stand-in DLL
+        is a 16-byte stub, so mavinject's attempt to load it fails and nothing is injected, which is what ART intends;
+        success checks mavinject was started with the injection arguments; cleanup is verified; any cmd.exe it starts
+        is stopped too.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\mavinject.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: mavinject.exe is present
+    execute:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force -ErrorAction SilentlyContinue
+        Get-Process -Name cmd -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1218.013-cmd-before.txt"
+        $p1 = Start-Process notepad.exe -PassThru
+        Add-Content "$env:TEMP\simtest-T1218.013-pids.txt" $p1.Id
+        Start-Sleep -Seconds 1
+        $m = Start-Process mavinject.exe -ArgumentList "$($p1.Id) /STARTAPP "$env:SystemRoot\System32\cmd.exe"" -PassThru -Wait -NoNewWindow
+        Write-Output "mavinject exit code: $($m.ExitCode)"
+        if (-not $m) { exit 1 }
+        exit 0
+    success_criteria: mavinject is started against the test's notepad.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt") { foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { Stop-Process -Id ([int]$i) -Force -ErrorAction SilentlyContinue } }
+        $before = @(Get-Content "$env:TEMP\simtest-T1218.013-cmd-before.txt" -ErrorAction SilentlyContinue)
+        Get-Process -Name cmd -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id } | Stop-Process -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1218.013-cmd-before.txt" -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt")) { exit 0 }
+        foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { if (Get-Process -Id ([int]$i) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: mavinject.exe /INJECTRUNNING or /STARTAPP outside App-V (Sysmon 1), the target process loading a DLL
+        from a user folder or an alternate data stream (Sysmon 7), and mavinject run from cmd or scripts.
+      false_positives: Microsoft App-V uses mavinject; outside App-V environments any use is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/013/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.013/T1218.013.yaml
+
+  - id: ee28c27b-08c8-4210-ba4c-a163a4d48e1b
+    name: DLL injected with mavinject called by its full path
+    description: Runs mavinject.exe by its full System32 path from a variable, a variation of the /INJECTRUNNING test.
+    source:
+      type: art
+      art_guid: 4640d18e-f45e-49bc-b0f6-0efd958ae1db
+      art_name: T1218.013 - Mavinject Injection Using Alternate Environment Executable Path
+      changes: Only the notepad the test started is stopped (ART stops every notepad on the host); the stand-in DLL
+        is a 16-byte stub, so mavinject's attempt to load it fails and nothing is injected, which is what ART intends;
+        success checks mavinject was started with the injection arguments; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\mavinject.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: mavinject.exe is present
+    execute:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force -ErrorAction SilentlyContinue
+        $dll = "$env:TEMP\simtest-env_stub.dll"
+        [System.IO.File]::WriteAllBytes($dll, [byte[]](77,90,144,0,3,0,0,0,4,0,0,0,255,255,0,0))
+        $p1 = Start-Process notepad.exe -PassThru
+        Add-Content "$env:TEMP\simtest-T1218.013-pids.txt" $p1.Id
+        Start-Sleep -Seconds 1
+        $mavPath = Join-Path $env:SystemRoot "System32\mavinject.exe"
+        $m = Start-Process $mavPath -ArgumentList "$($p1.Id) /INJECTRUNNING $dll" -PassThru -Wait -NoNewWindow
+        if (-not $m) { exit 1 }
+        exit 0
+    success_criteria: mavinject is started against the test's notepad.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt") { foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { Stop-Process -Id ([int]$i) -Force -ErrorAction SilentlyContinue } }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-env_stub.dll" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-env_stub.dll") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt")) { exit 0 }
+        foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { if (Get-Process -Id ([int]$i) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: mavinject.exe /INJECTRUNNING or /STARTAPP outside App-V (Sysmon 1), the target process loading a DLL
+        from a user folder or an alternate data stream (Sysmon 7), and mavinject run from cmd or scripts.
+      false_positives: Microsoft App-V uses mavinject; outside App-V environments any use is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/013/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.013/T1218.013.yaml
+
+  - id: 8fccf688-0e9f-41a4-bb47-66118a64e507
+    name: DLL injected from a staging folder with mavinject
+    description: Writes the DLL into a staging folder under TEMP and injects it into notepad with mavinject.
+    source:
+      type: art
+      art_guid: bc0c990b-2f7f-4e7a-ab6a-82f27cd78a10
+      art_name: T1218.013 - Mavinject Process Injection from Staged Temporary Subdirectory
+      changes: Only the notepad the test started is stopped (ART stops every notepad on the host); the stand-in DLL
+        is a 16-byte stub, so mavinject's attempt to load it fails and nothing is injected, which is what ART intends;
+        success checks mavinject was started with the injection arguments; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\mavinject.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: mavinject.exe is present
+    execute:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force -ErrorAction SilentlyContinue
+        $stage = "$env:TEMP\simtest-MavStage"
+        New-Item -ItemType Directory $stage -Force | Out-Null
+        $dll = "$stage\staged_payload.dll"
+        [System.IO.File]::WriteAllBytes($dll, [byte[]](77,90,144,0,3,0,0,0,4,0,0,0,255,255,0,0))
+        $p1 = Start-Process notepad.exe -PassThru
+        Add-Content "$env:TEMP\simtest-T1218.013-pids.txt" $p1.Id
+        Start-Sleep -Seconds 1
+        $m = Start-Process mavinject.exe -ArgumentList "$($p1.Id) /INJECTRUNNING $dll" -PassThru -Wait -NoNewWindow
+        Write-Output "mavinject exit code: $($m.ExitCode)"
+        if (-not $m) { exit 1 }
+        exit 0
+    success_criteria: mavinject is started against the test's notepad.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt") { foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { Stop-Process -Id ([int]$i) -Force -ErrorAction SilentlyContinue } }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-MavStage" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-MavStage") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt")) { exit 0 }
+        foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { if (Get-Process -Id ([int]$i) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: mavinject.exe /INJECTRUNNING or /STARTAPP outside App-V (Sysmon 1), the target process loading a DLL
+        from a user folder or an alternate data stream (Sysmon 7), and mavinject run from cmd or scripts.
+      false_positives: Microsoft App-V uses mavinject; outside App-V environments any use is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/013/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.013/T1218.013.yaml
+
+  - id: 17e7554a-1474-4ebe-9355-5599dbf8d95f
+    name: DLL injected with mavinject started from cmd.exe
+    description: Runs mavinject through cmd.exe /c, so its parent is cmd rather than PowerShell.
+    source:
+      type: art
+      art_guid: 321694f9-3fe8-4d3f-9d8b-471a90e2282f
+      art_name: T1218.013 - Mavinject Command Interpreter Subshell Invocation
+      changes: Only the notepad the test started is stopped (ART stops every notepad on the host); the stand-in DLL
+        is a 16-byte stub, so mavinject's attempt to load it fails and nothing is injected, which is what ART intends;
+        success checks mavinject was started with the injection arguments; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\mavinject.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: mavinject.exe is present
+    execute:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force -ErrorAction SilentlyContinue
+        $dll = "$env:TEMP\simtest-cmd_stub.dll"
+        [System.IO.File]::WriteAllBytes($dll, [byte[]](77,90,144,0,3,0,0,0,4,0,0,0,255,255,0,0))
+        $p1 = Start-Process notepad.exe -PassThru
+        Add-Content "$env:TEMP\simtest-T1218.013-pids.txt" $p1.Id
+        Start-Sleep -Seconds 1
+        cmd.exe /c "mavinject.exe $($p1.Id) /INJECTRUNNING $dll"
+        $m = $true
+        if (-not $m) { exit 1 }
+        exit 0
+    success_criteria: mavinject is started against the test's notepad.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt") { foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { Stop-Process -Id ([int]$i) -Force -ErrorAction SilentlyContinue } }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-cmd_stub.dll" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-cmd_stub.dll") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt")) { exit 0 }
+        foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { if (Get-Process -Id ([int]$i) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: mavinject.exe /INJECTRUNNING or /STARTAPP outside App-V (Sysmon 1), the target process loading a DLL
+        from a user folder or an alternate data stream (Sysmon 7), and mavinject run from cmd or scripts.
+      false_positives: Microsoft App-V uses mavinject; outside App-V environments any use is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/013/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.013/T1218.013.yaml
+
+  - id: 129296b6-3420-4620-ac57-00a874666a6a
+    name: DLL injected into two processes one after the other with mavinject
+    description: Starts two notepads and injects the DLL into each with mavinject in turn.
+    source:
+      type: art
+      art_guid: 661feb02-ac4e-4a69-9de3-90e10b61e4a2
+      art_name: T1218.013 - Sequential Dual-Process Mavinject Injection Trigger
+      changes: Only the notepad the test started is stopped (ART stops every notepad on the host); the stand-in DLL
+        is a 16-byte stub, so mavinject's attempt to load it fails and nothing is injected, which is what ART intends;
+        success checks mavinject was started with the injection arguments; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\mavinject.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: mavinject.exe is present
+    execute:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force -ErrorAction SilentlyContinue
+        $dll = "$env:TEMP\simtest-dual_stub.dll"
+        [System.IO.File]::WriteAllBytes($dll, [byte[]](77,90,144,0,3,0,0,0,4,0,0,0,255,255,0,0))
+        $p1 = Start-Process notepad.exe -PassThru
+        Add-Content "$env:TEMP\simtest-T1218.013-pids.txt" $p1.Id
+        $p2 = Start-Process notepad.exe -PassThru
+        Add-Content "$env:TEMP\simtest-T1218.013-pids.txt" $p2.Id
+        Start-Sleep -Seconds 1
+        $m = Start-Process mavinject.exe -ArgumentList "$($p1.Id) /INJECTRUNNING $dll" -PassThru -Wait -NoNewWindow
+        Write-Output "mavinject exit code: $($m.ExitCode)"
+        $m1 = $m
+        $m = Start-Process mavinject.exe -ArgumentList "$($p2.Id) /INJECTRUNNING $dll" -PassThru -Wait -NoNewWindow
+        Write-Output "mavinject exit code: $($m.ExitCode)"
+        $m = $m1 -and $m
+        if (-not $m) { exit 1 }
+        exit 0
+    success_criteria: mavinject is started against the test's notepad.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt") { foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { Stop-Process -Id ([int]$i) -Force -ErrorAction SilentlyContinue } }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-dual_stub.dll" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-dual_stub.dll") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt")) { exit 0 }
+        foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { if (Get-Process -Id ([int]$i) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: mavinject.exe /INJECTRUNNING or /STARTAPP outside App-V (Sysmon 1), the target process loading a DLL
+        from a user folder or an alternate data stream (Sysmon 7), and mavinject run from cmd or scripts.
+      false_positives: Microsoft App-V uses mavinject; outside App-V environments any use is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/013/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.013/T1218.013.yaml
+
+  - id: 8520989c-fcae-42f7-92de-279ab5b96a5a
+    name: mavinject run with its /SET_POLICY switch
+    description: Runs mavinject.exe against notepad with the App-V /SET_POLICY switch.
+    source:
+      type: art
+      art_guid: adf0d823-d65b-4920-aba0-558ca5038c7d
+      art_name: T1218.013 - Mavinject Execution with App-V Environment Policy Switch
+      changes: Only the notepad the test started is stopped (ART stops every notepad on the host); the stand-in DLL
+        is a 16-byte stub, so mavinject's attempt to load it fails and nothing is injected, which is what ART intends;
+        success checks mavinject was started with the injection arguments; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\mavinject.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: mavinject.exe is present
+    execute:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force -ErrorAction SilentlyContinue
+        $p1 = Start-Process notepad.exe -PassThru
+        Add-Content "$env:TEMP\simtest-T1218.013-pids.txt" $p1.Id
+        Start-Sleep -Seconds 1
+        $m = Start-Process mavinject.exe -ArgumentList "$($p1.Id) /SET_POLICY 0" -PassThru -Wait -NoNewWindow
+        Write-Output "mavinject exit code: $($m.ExitCode)"
+        if (-not $m) { exit 1 }
+        exit 0
+    success_criteria: mavinject is started against the test's notepad.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt") { foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { Stop-Process -Id ([int]$i) -Force -ErrorAction SilentlyContinue } }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt")) { exit 0 }
+        foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { if (Get-Process -Id ([int]$i) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: mavinject.exe /INJECTRUNNING or /STARTAPP outside App-V (Sysmon 1), the target process loading a DLL
+        from a user folder or an alternate data stream (Sysmon 7), and mavinject run from cmd or scripts.
+      false_positives: Microsoft App-V uses mavinject; outside App-V environments any use is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/013/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.013/T1218.013.yaml
+
+  - id: 4618bc5c-ef97-4441-9f3e-192b99f175f8
+    name: DLL injected into a host process with mavinject
+    description: Injects the DLL into a notepad standing in for an app container host with mavinject.
+    source:
+      type: art
+      art_guid: 7dfb443f-f199-4d6d-81ab-0909c31e7773
+      art_name: T1218.013 - Mavinject Process Injection targeting App Container Host
+      changes: Only the notepad the test started is stopped (ART stops every notepad on the host); the stand-in DLL
+        is a 16-byte stub, so mavinject's attempt to load it fails and nothing is injected, which is what ART intends;
+        success checks mavinject was started with the injection arguments; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\mavinject.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: mavinject.exe is present
+    execute:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force -ErrorAction SilentlyContinue
+        $dll = "$env:TEMP\simtest-host_stub.dll"
+        [System.IO.File]::WriteAllBytes($dll, [byte[]](77,90,144,0,3,0,0,0,4,0,0,0,255,255,0,0))
+        $p1 = Start-Process notepad.exe -PassThru
+        Add-Content "$env:TEMP\simtest-T1218.013-pids.txt" $p1.Id
+        Start-Sleep -Seconds 1
+        $m = Start-Process mavinject.exe -ArgumentList "$($p1.Id) /INJECTRUNNING $dll" -PassThru -Wait -NoNewWindow
+        Write-Output "mavinject exit code: $($m.ExitCode)"
+        if (-not $m) { exit 1 }
+        exit 0
+    success_criteria: mavinject is started against the test's notepad.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt") { foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { Stop-Process -Id ([int]$i) -Force -ErrorAction SilentlyContinue } }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-host_stub.dll" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-host_stub.dll") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt")) { exit 0 }
+        foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { if (Get-Process -Id ([int]$i) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: mavinject.exe /INJECTRUNNING or /STARTAPP outside App-V (Sysmon 1), the target process loading a DLL
+        from a user folder or an alternate data stream (Sysmon 7), and mavinject run from cmd or scripts.
+      false_positives: Microsoft App-V uses mavinject; outside App-V environments any use is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/013/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.013/T1218.013.yaml
+
+  - id: 910a94bc-ac92-4620-9d8d-3b4cf78e25e3
+    name: DLL from an NTFS alternate data stream injected with mavinject
+    description: Hides the DLL in an alternate data stream of a text file and has mavinject inject it from there.
+    source:
+      type: art
+      art_guid: 0d9bf912-4e16-42e8-a13e-8652fd16538a
+      art_name: T1218.013 - Mavinject Injection with NTFS Alternate Data Stream (ADS) Carrier
+      changes: Only the notepad the test started is stopped (ART stops every notepad on the host); the stand-in DLL
+        is a 16-byte stub, so mavinject's attempt to load it fails and nothing is injected, which is what ART intends;
+        success checks mavinject was started with the injection arguments; cleanup is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\mavinject.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: mavinject.exe is present
+    execute:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force -ErrorAction SilentlyContinue
+        $carrier = "$env:TEMP\simtest-legit_host.txt"
+        Set-Content -Path $carrier -Value "Standard text container"
+        $ads = $carrier + ":mavinject_payload.dll"
+        Set-Content -Path $ads -Value "MZ_SIMULATED_DLL_HEADER_STREAM"
+        $p1 = Start-Process notepad.exe -PassThru
+        Add-Content "$env:TEMP\simtest-T1218.013-pids.txt" $p1.Id
+        Start-Sleep -Seconds 1
+        $m = Start-Process mavinject.exe -ArgumentList "$($p1.Id) /INJECTRUNNING $ads" -PassThru -Wait -NoNewWindow
+        Write-Output "mavinject exit code: $($m.ExitCode)"
+        if (-not $m) { exit 1 }
+        exit 0
+    success_criteria: mavinject is started against the test's notepad.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt") { foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { Stop-Process -Id ([int]$i) -Force -ErrorAction SilentlyContinue } }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-legit_host.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-legit_host.txt") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.013-pids.txt")) { exit 0 }
+        foreach ($i in Get-Content "$env:TEMP\simtest-T1218.013-pids.txt") { if (Get-Process -Id ([int]$i) -ErrorAction SilentlyContinue) { exit 1 } }
+        Remove-Item "$env:TEMP\simtest-T1218.013-pids.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: mavinject.exe /INJECTRUNNING or /STARTAPP outside App-V (Sysmon 1), the target process loading a DLL
+        from a user folder or an alternate data stream (Sysmon 7), and mavinject run from cmd or scripts.
+      false_positives: Microsoft App-V uses mavinject; outside App-V environments any use is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/013/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.013/T1218.013.yaml

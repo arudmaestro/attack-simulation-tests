@@ -39,6 +39,9 @@ class _Dumper(yaml.SafeDumper):
     def increase_indent(self, flow=False, indentless=False):  # indent lists under their key
         return super().increase_indent(flow, False)
 
+    def ignore_aliases(self, data):  # write repeated values out in full: test files are read by people
+        return True
+
 
 def _str_presenter(dumper, data):
     if "\n" in data:

@@ -1,0 +1,599 @@
+attack_technique: T1486
+display_name: Data Encrypted for Impact
+tactics:
+  - impact
+description: |
+  Adversaries encrypt data to make it unusable and demand a ransom. Ransomware encrypts files with fast symmetric ciphers and protects the keys with an asymmetric public key, renames files with its own extension and leaves ransom notes; some groups use legitimate tools such as gpg, 7-Zip or DiskCryptor instead.
+
+  These tests only encrypt copies or files they create, in their own folders, and remove everything afterwards.
+defenses:
+  - EDR ransomware protection and canary files that stop processes rewriting many files quickly.
+  - Controlled folder access on Windows and offline, immutable backups.
+tests:
+  - id: 0ed29d53-a8ef-4e37-b1a8-2fc321b3b5ee
+    name: File encrypted with gpg symmetric AES-256
+    description: Encrypts a file with gpg -c and AES-256, as Linux ransomware scripts do.
+    source:
+      type: art
+      art_guid: 7b8ce084-3922-4618-8d22-95f996173765
+      art_name: Encrypt files using gpg (FreeBSD/Linux)
+      changes: Encrypts a copy of the input file in the test's own folder (ART writes to shared paths in /tmp); uses
+        its own GnuPG home and stops the agent it starts; gpg must already be installed (ART installs it); success
+        checks the encrypted file was written; cleanup removes the folder and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      input_file_path:
+        description: File to encrypt a copy of.
+        type: string
+        default: /etc/passwd
+      pwd_for_encrypted_file:
+        description: Password (test value).
+        type: string
+        default: passwd
+      encryption_alg:
+        description: Cipher.
+        type: string
+        default: AES-256
+    dependencies:
+      - check: command -v gpg >/dev/null 2>&1
+        shell: sh
+        description: gpg is installed
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-T1486-gpg
+        rm -rf "$D"; mkdir -p "$D" && chmod 700 "$D" || exit 1
+        cp "#{input_file_path}" "$D/data" || exit 1
+        export GNUPGHOME="$D/gnupg"; mkdir -m 700 "$GNUPGHOME"
+        LB=""; gpg --help 2>/dev/null | grep -q pinentry-mode && LB="--pinentry-mode loopback"
+        echo "#{pwd_for_encrypted_file}" | gpg --batch --yes $LB --passphrase-fd 0 --cipher-algo #{encryption_alg} -o "$D/data.gpg" -c "$D/data" || exit 1
+        gpgconf --homedir "$GNUPGHOME" --kill gpg-agent 2>/dev/null
+        [ -s "$D/data.gpg" ] || exit 1
+    success_criteria: The encrypted copy is written.
+    cleanup:
+      shell: sh
+      command: gpgconf --homedir "/tmp/simtest-T1486-gpg/gnupg" --kill gpg-agent 2>/dev/null; rm -rf "/tmp/simtest-T1486-gpg"
+      verify: '[ ! -e "/tmp/simtest-T1486-gpg" ]'
+    analyst_notes:
+      triage: Bulk file writes with new extensions and high entropy (EDR ransomware behaviour detection, Sysmon 11),
+        ransom notes appearing in many folders or on the Desktop, encryption tools (gpg, 7z, ccrypt, openssl, DiskCryptor)
+        run over user data or system files, and canary files being modified.
+      false_positives: Users encrypt their own archives and backups; mass encryption of many files in a short time
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1486/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1486/T1486.yaml
+
+  - id: 0ce8edb3-70cc-4e22-a1d2-8ee0c3d5ce1b
+    name: File encrypted into a password-protected 7z archive
+    description: Encrypts a file into a password-protected 7z archive.
+    source:
+      type: art
+      art_guid: 53e6735a-4727-44cc-b35b-237682a151ad
+      art_name: Encrypt files using 7z (FreeBSD/Linux)
+      changes: Encrypts a copy of the input file in the test's own folder (ART writes to shared paths in /tmp); 7z
+        must already be installed; cleanup no longer extracts the archive into the current folder as ART's does; success
+        checks the encrypted file was written; cleanup removes the folder and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      input_file_path:
+        description: File to encrypt a copy of.
+        type: string
+        default: /etc/passwd
+      pwd_for_encrypted_file:
+        description: Password (test value).
+        type: string
+        default: passwd
+    dependencies:
+      - check: command -v 7z >/dev/null 2>&1
+        shell: sh
+        description: 7z is installed
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-T1486-7z
+        rm -rf "$D"; mkdir -p "$D" && chmod 700 "$D" || exit 1
+        cp "#{input_file_path}" "$D/data" || exit 1
+        7z a -p#{pwd_for_encrypted_file} "$D/data.7z" "$D/data" || exit 1
+        [ -s "$D/data.7z" ] || exit 1
+    success_criteria: The encrypted copy is written.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1486-7z"
+      verify: '[ ! -e "/tmp/simtest-T1486-7z" ]'
+    analyst_notes:
+      triage: Bulk file writes with new extensions and high entropy (EDR ransomware behaviour detection, Sysmon 11),
+        ransom notes appearing in many folders or on the Desktop, encryption tools (gpg, 7z, ccrypt, openssl, DiskCryptor)
+        run over user data or system files, and canary files being modified.
+      false_positives: Users encrypt their own archives and backups; mass encryption of many files in a short time
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1486/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1486/T1486.yaml
+
+  - id: 97db0aca-9cdc-43dd-964e-a277808acc68
+    name: File encrypted in place with ccencrypt
+    description: Encrypts a file in place with ccencrypt, which replaces it with a .cpt file.
+    source:
+      type: art
+      art_guid: 08cbf59f-85da-4369-a5f4-049cffd7709f
+      art_name: Encrypt files using ccrypt (FreeBSD/Linux)
+      changes: Encrypts a copy of the input file in the test's own folder (ART writes to shared paths in /tmp); ccrypt
+        must already be installed; success checks the encrypted file was written; cleanup removes the folder and is
+        verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      input_file_path:
+        description: File to encrypt a copy of.
+        type: string
+        default: /etc/passwd
+      pwd_for_encrypted_file:
+        description: Password (test value).
+        type: string
+        default: passwd
+    dependencies:
+      - check: command -v ccencrypt >/dev/null 2>&1
+        shell: sh
+        description: ccrypt is installed
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-T1486-ccrypt
+        rm -rf "$D"; mkdir -p "$D" && chmod 700 "$D" || exit 1
+        cp "#{input_file_path}" "$D/data" || exit 1
+        ccencrypt -T -K #{pwd_for_encrypted_file} "$D/data" || exit 1
+        [ -s "$D/data.cpt" ] && [ ! -e "$D/data" ] || exit 1
+    success_criteria: The encrypted copy is written.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1486-ccrypt"
+      verify: '[ ! -e "/tmp/simtest-T1486-ccrypt" ]'
+    analyst_notes:
+      triage: Bulk file writes with new extensions and high entropy (EDR ransomware behaviour detection, Sysmon 11),
+        ransom notes appearing in many folders or on the Desktop, encryption tools (gpg, 7z, ccrypt, openssl, DiskCryptor)
+        run over user data or system files, and canary files being modified.
+      false_positives: Users encrypt their own archives and backups; mass encryption of many files in a short time
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1486/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1486/T1486.yaml
+
+  - id: f09f7b4c-a549-4b41-9ccb-721bbe9b7d56
+    name: File encrypted with an AES key wrapped by an RSA public key (openssl)
+    description: Generates an RSA key pair, encrypts a file with a random AES-256 key and encrypts that key with the
+      RSA public key, the hybrid scheme ransomware uses.
+    source:
+      type: art
+      art_guid: 142752dc-ca71-443b-9359-cf6f497315f1
+      art_name: Encrypt files using openssl (FreeBSD/Linux)
+      changes: Encrypts a copy of the input file in the test's own folder (ART writes to shared paths in /tmp); ART
+        encrypts the whole file directly with RSA (rsautl), which fails for anything over about 245 bytes, so /etc/passwd
+        never encrypts; this uses the hybrid scheme real ransomware uses (AES for the file, RSA for the key) with
+        the current pkeyutl command; success checks the encrypted file was written; cleanup removes the folder and
+        is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      input_file_path:
+        description: File to encrypt a copy of.
+        type: string
+        default: /etc/passwd
+      encryption_bit_size:
+        description: RSA key size.
+        type: integer
+        default: 2048
+    dependencies:
+      - check: command -v openssl >/dev/null 2>&1
+        shell: sh
+        description: openssl is installed
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-T1486-openssl
+        rm -rf "$D"; mkdir -p "$D" && chmod 700 "$D" || exit 1
+        cp "#{input_file_path}" "$D/data" || exit 1
+        openssl genrsa -out "$D/key.pem" #{encryption_bit_size} 2>/dev/null || exit 1
+        openssl rsa -in "$D/key.pem" -pubout -out "$D/pub.pem" 2>/dev/null || exit 1
+        openssl rand -hex 32 > "$D/aes.key" || exit 1
+        openssl enc -aes-256-cbc -pbkdf2 -pass file:"$D/aes.key" -in "$D/data" -out "$D/data.enc" || exit 1
+        openssl pkeyutl -encrypt -pubin -inkey "$D/pub.pem" -in "$D/aes.key" -out "$D/aes.key.enc" || exit 1
+        rm -f "$D/aes.key"
+        [ -s "$D/data.enc" ] && [ -s "$D/aes.key.enc" ] || exit 1
+    success_criteria: The encrypted copy is written.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1486-openssl"
+      verify: '[ ! -e "/tmp/simtest-T1486-openssl" ]'
+    analyst_notes:
+      triage: Bulk file writes with new extensions and high entropy (EDR ransomware behaviour detection, Sysmon 11),
+        ransom notes appearing in many folders or on the Desktop, encryption tools (gpg, 7z, ccrypt, openssl, DiskCryptor)
+        run over user data or system files, and canary files being modified.
+      false_positives: Users encrypt their own archives and backups; mass encryption of many files in a short time
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1486/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1486/T1486.yaml
+
+  - id: e29c084e-3e39-48b3-be77-dba3dd0c8b47
+    name: PureLocker ransom note dropped on the Desktop
+    description: Writes a PureLocker-style ransom note, YOUR_FILES.txt, to the user's Desktop.
+    source:
+      type: art
+      art_guid: 649349c7-9abf-493b-a7a2-b1aa4d141528
+      art_name: PureLocker Ransom Note
+      changes: Skipped if the file already exists, so cleanup never deletes a real one; does not need admin rights
+        (ART asks for them); success checks the note exists; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if exist "%USERPROFILE%\Desktop\YOUR_FILES.txt" (exit /b 1) else (exit /b 0)
+        shell: cmd
+        description: YOUR_FILES.txt does not already exist on the Desktop
+    execute:
+      shell: cmd
+      command: |
+        echo T1486 - Purelocker Ransom Note > "%USERPROFILE%\Desktop\YOUR_FILES.txt" || exit /b 1
+        if not exist "%USERPROFILE%\Desktop\YOUR_FILES.txt" exit /b 1
+    success_criteria: YOUR_FILES.txt is on the Desktop.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%USERPROFILE%\Desktop\YOUR_FILES.txt" >nul 2>&1
+      verify: |
+        if exist "%USERPROFILE%\Desktop\YOUR_FILES.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Bulk file writes with new extensions and high entropy (EDR ransomware behaviour detection, Sysmon 11),
+        ransom notes appearing in many folders or on the Desktop, encryption tools (gpg, 7z, ccrypt, openssl, DiskCryptor)
+        run over user data or system files, and canary files being modified. Text files named like ransom notes (YOUR_FILES,
+        README, HOW_TO_DECRYPT) appearing on Desktops.
+      false_positives: Users encrypt their own archives and backups; mass encryption of many files in a short time
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1486/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1486/T1486.yaml
+
+  - id: 20d40696-fd52-4547-9f9d-24116f947472
+    name: File encrypted with 7z and header encryption (macOS)
+    description: Encrypts a file into a 7z archive with a password and encrypted headers (-mhe=on), so even file names
+      are hidden.
+    source:
+      type: art
+      art_guid: 645f0f5a-ef09-48d8-b9bc-f0e24c642d72
+      art_name: Encrypt files using 7z utility - macOS
+      changes: The password is attached to -p (ART writes '-p ARTPass', which makes 7z prompt for a password and treat
+        ARTPass as the archive name); the test encrypts a file it creates in its own folder (ART uses ~/test.txt);
+        7z must already be installed (ART installs Homebrew with curl | bash); success checks the archive was written;
+        cleanup is verified.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_password:
+        description: Password (test value).
+        type: string
+        default: ARTPass
+      encrypted_file_name:
+        description: Archive name.
+        type: string
+        default: ARTArchive.7z
+    dependencies:
+      - check: command -v 7z >/dev/null 2>&1
+        shell: sh
+        description: 7z is installed
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-T1486-mac-7z
+        rm -rf "$D"; mkdir -p "$D" || exit 1
+        echo simtest > "$D/test.txt"
+        7z a -p#{file_password} -mhe=on "$D/#{encrypted_file_name}" "$D/test.txt" || exit 1
+        [ -s "$D/#{encrypted_file_name}" ] || exit 1
+    success_criteria: The encrypted archive is written.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1486-mac-7z"
+      verify: '[ ! -e "/tmp/simtest-T1486-mac-7z" ]'
+    analyst_notes:
+      triage: Bulk file writes with new extensions and high entropy (EDR ransomware behaviour detection, Sysmon 11),
+        ransom notes appearing in many folders or on the Desktop, encryption tools (gpg, 7z, ccrypt, openssl, DiskCryptor)
+        run over user data or system files, and canary files being modified.
+      false_positives: Users encrypt their own archives and backups; mass encryption of many files in a short time
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1486/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1486/T1486.yaml
+
+  - id: b76b9e8d-5523-4dc4-8cba-1fcc3d280777
+    name: File encrypted with openssl enc AES-256 (macOS)
+    description: Encrypts a file with openssl enc -aes-256-cbc -pbkdf2.
+    source:
+      type: art
+      art_guid: 1a01f6b8-b1e8-418e-bbe3-78a6f822759e
+      art_name: Encrypt files using openssl utility - macOS
+      changes: A cipher and a password are given (ART names neither, so openssl copies the file unencrypted or waits
+        for a password); the test encrypts a file it creates in its own folder; success checks the output differs
+        from the input; cleanup is verified.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      encryption_option:
+        description: Key derivation option.
+        type: string
+        default: -pbkdf2
+      password:
+        description: Password (test value).
+        type: string
+        default: ARTPass
+      output_file_name:
+        description: Output name.
+        type: string
+        default: ARTFile
+    execute:
+      shell: sh
+      command: |
+        D=/tmp/simtest-T1486-mac-openssl
+        rm -rf "$D"; mkdir -p "$D" || exit 1
+        echo simtest > "$D/test.txt"
+        openssl enc -aes-256-cbc #{encryption_option} -pass pass:#{password} -in "$D/test.txt" -out "$D/#{output_file_name}" || exit 1
+        cmp -s "$D/test.txt" "$D/#{output_file_name}" && exit 1
+        exit 0
+    success_criteria: The file is encrypted.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1486-mac-openssl"
+      verify: '[ ! -e "/tmp/simtest-T1486-mac-openssl" ]'
+    analyst_notes:
+      triage: Bulk file writes with new extensions and high entropy (EDR ransomware behaviour detection, Sysmon 11),
+        ransom notes appearing in many folders or on the Desktop, encryption tools (gpg, 7z, ccrypt, openssl, DiskCryptor)
+        run over user data or system files, and canary files being modified.
+      false_positives: Users encrypt their own archives and backups; mass encryption of many files in a short time
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1486/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1486/T1486.yaml
+
+  - id: d6b5d200-ad70-49b9-8320-0d94c870bf63
+    name: File encrypted with Gpg4win
+    description: Encrypts a file with Gpg4win's gpg.exe -c, as some ransomware does with legitimate tools.
+    source:
+      type: art
+      art_guid: 4541e2c2-33c8-44b1-be79-9161440f1718
+      art_name: Data Encrypted with GPG4Win
+      changes: Gpg4win must already be installed (ART downloads and installs it); the file is the test's own; success
+        checks the .gpg file was written; cleanup removes both and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      GPG_Exe_Location:
+        description: Path to gpg.exe.
+        type: string
+        default: C:\Program Files (x86)\GnuPG\bin\gpg.exe
+    dependencies:
+      - check: if (Test-Path "#{GPG_Exe_Location}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Gpg4win is installed
+    execute:
+      shell: powershell
+      command: |
+        Set-Content -Path "$env:TEMP\simtest-T1486-gpg4win.txt" -Value "populating this file with some text"
+        & "#{GPG_Exe_Location}" --passphrase "SomeParaphraseBlah" --batch --yes --pinentry-mode loopback -c "$env:TEMP\simtest-T1486-gpg4win.txt"
+        if (-not (Test-Path "$env:TEMP\simtest-T1486-gpg4win.txt.gpg")) { exit 1 }
+        exit 0
+    success_criteria: The .gpg file is written.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1486-gpg4win.txt" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1486-gpg4win.txt.gpg" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1486-gpg4win.txt") -or (Test-Path "$env:TEMP\simtest-T1486-gpg4win.txt.gpg"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Bulk file writes with new extensions and high entropy (EDR ransomware behaviour detection, Sysmon 11),
+        ransom notes appearing in many folders or on the Desktop, encryption tools (gpg, 7z, ccrypt, openssl, DiskCryptor)
+        run over user data or system files, and canary files being modified.
+      false_positives: Users encrypt their own archives and backups; mass encryption of many files in a short time
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1486/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1486/T1486.yaml
+
+  - id: 139d36ca-65e3-4803-8af3-ba75cb8fdffe
+    name: DiskCryptor started
+    description: Starts DiskCryptor, an open-source full-disk encryption tool ransomware groups (Mamba) have used
+      to encrypt whole disks. Nothing is encrypted.
+    source:
+      type: art
+      art_guid: 44b68e11-9da2-4d45-a0d9-893dabd60f30
+      art_name: Data Encrypt Using DiskCryptor
+      changes: DiskCryptor must already be installed (ART installs it, which adds a disk driver that needs a reboot);
+        only the window the test opened is closed; success checks it started.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      dcrypt_exe:
+        description: DiskCryptor program.
+        type: string
+        default: dcrypt.exe
+    dependencies:
+      - check: if (Test-Path "$env:ProgramFiles\dcrypt\#{dcrypt_exe}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: DiskCryptor is installed
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name dcrypt -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1486-dcrypt-before.txt"
+        $p = Start-Process -FilePath "$env:ProgramFiles\dcrypt\#{dcrypt_exe}" -PassThru
+        Start-Sleep -Seconds 3
+        if (-not $p.Id) { exit 1 }
+        exit 0
+    success_criteria: DiskCryptor starts.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1486-dcrypt-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name dcrypt -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1486-dcrypt-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1486-dcrypt-before.txt")
+        if (@(Get-Process -Name dcrypt -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1486-dcrypt-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Bulk file writes with new extensions and high entropy (EDR ransomware behaviour detection, Sysmon 11),
+        ransom notes appearing in many folders or on the Desktop, encryption tools (gpg, 7z, ccrypt, openssl, DiskCryptor)
+        run over user data or system files, and canary files being modified. DiskCryptor's dcrypt.sys driver on a
+        host where it is not approved.
+      false_positives: Users encrypt their own archives and backups; mass encryption of many files in a short time
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1486/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1486/T1486.yaml
+
+  - id: 16df96dc-f3b4-402d-8bda-acb81bcea81a
+    name: Files with the .akira extension and an Akira ransom note written
+    description: Writes 100 files of random data (1 MB each) with the .akira extension and drops Akira's ransom note
+      on the Desktop, the file-system footprint of an Akira encryption run. No existing files are touched.
+    source:
+      type: art
+      art_guid: ab3f793f-2dcc-4da5-9c71-34988307263f
+      art_name: Akira Ransomware drop Files with .akira Extension and Ransomnote
+      changes: 'The .akira files go into a dedicated folder, C:\SimTest-Akira, instead of the root of C: (ART also
+        deletes c:\test.*.akira, which could match other files); the addresses in the note are defanged (hxxp://)
+        so it holds no live links; skipped if the note already exists on the Desktop; success checks all 100 files
+        and the note exist; cleanup removes them and is verified.'
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:USERPROFILE\Desktop\akira_readme.txt") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: akira_readme.txt does not already exist on the Desktop
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory "C:\SimTest-Akira" -Force | Out-Null
+        1..100 | ForEach-Object { $out = New-Object byte[] 1073741; (New-Object Random).NextBytes($out); [IO.File]::WriteAllBytes("C:\SimTest-Akira\test.$_.akira", $out) }
+        echo "Hi friends" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "Whatever who you are and what your title is if you' re reading this it means the internal infrastructure of your company is fully or partially dead, all your backups - virtual, physical - everything that we managed to reach - are completely removed. Moreover, we have taken a great amount of your corporate data prior to encryption  Well, for now let's keep all the tears and resentment to ourselves and try to build a constructive dialogue. We're fully aware of what damage we caused by locking your internal sources. At the moment. you have to know: " >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "1. Dealing with us you will save A LOT due to we are not interested in ruining your financially. We will study in depth your finance, bank income statements, your savings, investments etc. and present our reasonable demand to you. If you have an active cyber insurance, let us know and we will guide you how to properly use it. Also, dragging out the negotiation process will lead to failing of a deal" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "2. Paying us you save your TIME, MONEY, EFFORTS and be back on track within 24 hours approximately. Our decryptor works properly on any files or systems, so you will be able to check it by requesting a test decryption service from the beginning of our conversation. [f you decide to recover on your own, keep in mind that you can permanently lose access to some files or accidently corrupt them — in this case we won't be able to help.  " >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "3. The security report or the exclusive first-hand information that you will receive upon reaching an agreement is of a great value, since NO full audit of your network will show you the vulnerabilities that we' ve managed to detect and used in order to get into. identify backup solutions and upload your data." >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "4. As for your data, if we fail to agree, we will try to sell personal information/trade secrets/databases/source codes — generally speaking, everything that has a value on the darkmarket - to multiple threat actors at ones." >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "Then all of this will be published in our blog -" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "hxxp://akira.onion" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "5. We're more than negotiable and will definitely find the way to settle this quickly and reach an agreement which will satisfy both of us" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "If you' re indeed interested in our assistance and the services we provide you can reach out to us following simple instructions:" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "1. Install TOR Browser to get access to our chat room - hxxp://www.torproject.org/download/." >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "2. Paste this link - hxxp://akira.onion" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "3. Use this code - - to log into our chat." >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        echo "Keep in mind that the faster you will get in touch, the less damage we cause" >> "$env:USERPROFILE\Desktop\akira_readme.txt"
+        if (@(Get-ChildItem "C:\SimTest-Akira" -Filter *.akira).Count -ne 100 -or -not (Test-Path "$env:USERPROFILE\Desktop\akira_readme.txt")) { exit 1 }
+        exit 0
+    success_criteria: 100 .akira files and akira_readme.txt exist.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "C:\SimTest-Akira" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:USERPROFILE\Desktop\akira_readme.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "C:\SimTest-Akira") -or (Test-Path "$env:USERPROFILE\Desktop\akira_readme.txt")) { exit
+        1 } else { exit 0 }
+    analyst_notes:
+      triage: Bulk file writes with new extensions and high entropy (EDR ransomware behaviour detection, Sysmon 11),
+        ransom notes appearing in many folders or on the Desktop, encryption tools (gpg, 7z, ccrypt, openssl, DiskCryptor)
+        run over user data or system files, and canary files being modified.
+      false_positives: Users encrypt their own archives and backups; mass encryption of many files in a short time
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1486/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1486/T1486.yaml

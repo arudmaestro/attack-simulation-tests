@@ -1,0 +1,518 @@
+attack_technique: T1070.006
+display_name: 'Indicator Removal: Timestomp'
+tactics:
+  - stealth
+description: |
+  Adversaries change file timestamps so their files blend in with the operating system's and fall outside the time window investigators search. They set times directly (touch, SetFile, PowerShell), copy them from system files, change the system clock while creating files, or move the clock to confuse event logs.
+
+  The tests that change the system clock restore it to the second and resynchronise with the time service; run them on lab hosts.
+defenses:
+  - File integrity monitoring that records timestamp changes (Sysmon 2) and forensic comparison of $STANDARD_INFORMATION
+    with $FILE_NAME times.
+  - Restricting the right to change the system time and alerting on time changes (Security 4616).
+tests:
+  - id: 33576ada-1486-4bb3-858a-995b1ea68964
+    name: File access time set to 1970 with touch -a
+    description: Sets a file's last access time to 1 January 1970 with touch -a -t.
+    source:
+      type: art
+      art_guid: 5f9113d5-ed75-47ed-ba23-ea3573d05810
+      art_name: Set a file's access timestamp
+      changes: Works on a file the test creates (ART's prerequisite only creates it if missing); success checks
+        the timestamp really changed; cleanup removes the folder and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        F=/tmp/simtest-T1070.006/access.txt
+        mkdir -p /tmp/simtest-T1070.006 && echo "T1070.006 access timestomp test" > "$F" || exit 1
+        touch -a -t 197001010000.00 "$F" || exit 1
+        a=$(stat -c %X "$F" 2>/dev/null || stat -f %a "$F")
+        echo "atime: $a"
+        [ "$a" -lt 86400 ] || exit 1
+    success_criteria: The file's access time is in January 1970.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1070.006"
+      verify: '[ ! -e "/tmp/simtest-T1070.006" ]'
+    analyst_notes:
+      triage: touch -t, -a, -m or -r and SetFile -m on Linux and macOS; PowerShell setting CreationTime, LastWriteTime
+        or LastAccessTime, and timestomp scripts on Windows (Sysmon 2 'file creation time changed'); MFT $STANDARD_INFORMATION
+        times older than $FILE_NAME times in forensics; system clock changes (Security 4616, Linux and macOS time-change
+        logs).
+      false_positives: Archive extraction, backup restore and build tools set file times legitimately; times set
+        to 1970 or copied from system files are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1070/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.006/T1070.006.yaml
+  - id: 40b189ee-31ee-4027-b140-348a96b4f582
+    name: File modification time set to 1970 with touch -m
+    description: Sets a file's last modification time to 1 January 1970 with touch -m -t.
+    source:
+      type: art
+      art_guid: 20ef1523-8758-4898-b5a2-d026cc3d2c52
+      art_name: Set a file's modification timestamp
+      changes: Works on a file the test creates (ART's prerequisite only creates it if missing); success checks
+        the timestamp really changed; cleanup removes the folder and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        F=/tmp/simtest-T1070.006/modification.txt
+        mkdir -p /tmp/simtest-T1070.006 && echo "T1070.006 modification timestomp test" > "$F" || exit 1
+        touch -m -t 197001010000.00 "$F" || exit 1
+        m=$(stat -c %Y "$F" 2>/dev/null || stat -f %m "$F")
+        echo "mtime: $m"
+        [ "$m" -lt 86400 ] || exit 1
+    success_criteria: The file's modification time is in January 1970.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1070.006"
+      verify: '[ ! -e "/tmp/simtest-T1070.006" ]'
+    analyst_notes:
+      triage: touch -t, -a, -m or -r and SetFile -m on Linux and macOS; PowerShell setting CreationTime, LastWriteTime
+        or LastAccessTime, and timestomp scripts on Windows (Sysmon 2 'file creation time changed'); MFT $STANDARD_INFORMATION
+        times older than $FILE_NAME times in forensics; system clock changes (Security 4616, Linux and macOS time-change
+        logs).
+      false_positives: Archive extraction, backup restore and build tools set file times legitimately; times set
+        to 1970 or copied from system files are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1070/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.006/T1070.006.yaml
+  - id: 1467fa80-4a2f-48ec-a66b-405d35e63338
+    name: File created with a 1971 creation time by changing the system clock
+    description: Sets the system clock back to 1971, creates a file so its creation (birth) time is in 1971, then
+      sets the clock back, the only way to fake a file's birth time on Linux.
+    source:
+      type: art
+      art_guid: 8164a4a6-f99c-4661-ac4f-80f5e4e78d2b
+      art_name: Set a file's creation timestamp
+      changes: The real time is saved to the second and restored by adding the time the test took (ART restores
+        to the minute, so the clock is left slightly wrong); cleanup also asks the time service to resync where
+        one is running and checks the clock is back in the present; the clock is only wrong for about a second,
+        but anything time-sensitive on the host (Kerberos, TLS, scheduled jobs) can notice, so run it on a lab host;
+        success checks the file's birth or change time is in 1971.
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /tmp/simtest-T1070.006 /var/tmp/simtest-T1070.006-clock || exit 1
+        F=/tmp/simtest-T1070.006/creation.txt
+        now=$(date +%s)
+        echo "$now" > /var/tmp/simtest-T1070.006-clock/saved
+        start=$(date +%s)
+        if date --version >/dev/null 2>&1; then date -s @31536000 >/dev/null || exit 1; else date -u 010100001971.00 >/dev/null || exit 1; fi
+        touch "$F"
+        new=$(( now + 1 ))
+        if date --version >/dev/null 2>&1; then date -s @$new >/dev/null; else date -u -r $new +%m%d%H%M%Y.%S | xargs date -u >/dev/null; fi
+        rm -f /var/tmp/simtest-T1070.006-clock/saved
+        stat "$F"
+        b=$(stat -c %W "$F" 2>/dev/null || stat -f %B "$F")
+        [ "$b" = 0 ] && b=$(stat -c %Z "$F" 2>/dev/null)
+        [ "$b" -lt 63072000 ] || exit 1
+    success_criteria: The file's creation time is in 1971 and the clock is back to the present.
+    cleanup:
+      shell: sh
+      command: |
+        if [ -f /var/tmp/simtest-T1070.006-clock/saved ]; then t=$(cat /var/tmp/simtest-T1070.006-clock/saved); if date --version >/dev/null 2>&1; then date -s @$t; else date -u -r $t +%m%d%H%M%Y.%S | xargs date -u; fi; fi
+        (command -v chronyc >/dev/null && chronyc makestep) || (command -v timedatectl >/dev/null && timedatectl set-ntp true) || (command -v sntp >/dev/null && sntp -sS time.apple.com) || true
+        rm -rf /tmp/simtest-T1070.006 /var/tmp/simtest-T1070.006-clock
+      verify: '[ ! -e /tmp/simtest-T1070.006 ] && [ ! -e /var/tmp/simtest-T1070.006-clock ] && [ "$(date +%Y)" -ge
+        2025 ]'
+    analyst_notes:
+      triage: touch -t, -a, -m or -r and SetFile -m on Linux and macOS; PowerShell setting CreationTime, LastWriteTime
+        or LastAccessTime, and timestomp scripts on Windows (Sysmon 2 'file creation time changed'); MFT $STANDARD_INFORMATION
+        times older than $FILE_NAME times in forensics; system clock changes (Security 4616, Linux and macOS time-change
+        logs).
+      false_positives: Archive extraction, backup restore and build tools set file times legitimately; times set
+        to 1970 or copied from system files are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1070/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.006/T1070.006.yaml
+  - id: d9cedbcc-a594-435c-a0bf-18617105ce73
+    name: File times copied from a system binary with touch -r
+    description: Copies the access and modification times of /bin/sh onto a file with touch -acmr, so a dropped
+      file looks as old as the operating system.
+    source:
+      type: art
+      art_guid: 631ea661-d661-44b0-abdb-7a7f3fc08e50
+      art_name: Modify file timestamps using reference file
+      changes: Works on a file the test creates (ART's prerequisite only creates it if missing); success checks
+        the timestamp really changed; cleanup removes the folder and is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      reference_file_path:
+        description: File whose times are copied.
+        type: string
+        default: /bin/sh
+    execute:
+      shell: sh
+      command: |
+        F=/tmp/simtest-T1070.006/reference.txt
+        mkdir -p /tmp/simtest-T1070.006 && touch "$F" || exit 1
+        touch -acmr #{reference_file_path} "$F" || exit 1
+        m=$(stat -c %Y "$F" 2>/dev/null || stat -f %m "$F")
+        r=$(stat -c %Y #{reference_file_path} 2>/dev/null || stat -f %m #{reference_file_path})
+        [ "$m" = "$r" ] || exit 1
+    success_criteria: The file's modification time matches the reference file's.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1070.006"
+      verify: '[ ! -e "/tmp/simtest-T1070.006" ]'
+    analyst_notes:
+      triage: touch -t, -a, -m or -r and SetFile -m on Linux and macOS; PowerShell setting CreationTime, LastWriteTime
+        or LastAccessTime, and timestomp scripts on Windows (Sysmon 2 'file creation time changed'); MFT $STANDARD_INFORMATION
+        times older than $FILE_NAME times in forensics; system clock changes (Security 4616, Linux and macOS time-change
+        logs).
+      false_positives: Archive extraction, backup restore and build tools set file times legitimately; times set
+        to 1970 or copied from system files are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1070/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.006/T1070.006.yaml
+  - id: 3ce3dcf4-4943-453a-b201-977d5e420a6a
+    name: File creation time set to 1970 with PowerShell
+    description: Sets a file's creation time to 1 January 1970 by assigning CreationTime in PowerShell.
+    source:
+      type: art
+      art_guid: b3b2c408-2ff0-4a33-b89b-1cb46a9e6a9c
+      art_name: Windows - Modify file creation timestamp with PowerShell
+      changes: Works on a file the test creates (ART's prerequisite only creates it if missing); success checks
+        the timestamp really changed; cleanup removes the folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      target_date_time:
+        description: Time to set.
+        type: string
+        default: 01/01/1970 00:00:00
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "$env:TEMP\simtest-T1070.006\timestomp.txt" -Force | Out-Null
+        Set-Content "$env:TEMP\simtest-T1070.006\timestomp.txt" -Value "T1070.006 Timestomp"
+        Get-ChildItem "$env:TEMP\simtest-T1070.006\timestomp.txt" | ForEach-Object { $_.CreationTime = "#{target_date_time}" }
+        if ((Get-Item "$env:TEMP\simtest-T1070.006\timestomp.txt").CreationTime.Year -ne 1970) { exit 1 }
+        exit 0
+    success_criteria: The file's creation time is in 1970.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1070.006" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1070.006")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: touch -t, -a, -m or -r and SetFile -m on Linux and macOS; PowerShell setting CreationTime, LastWriteTime
+        or LastAccessTime, and timestomp scripts on Windows (Sysmon 2 'file creation time changed'); MFT $STANDARD_INFORMATION
+        times older than $FILE_NAME times in forensics; system clock changes (Security 4616, Linux and macOS time-change
+        logs).
+      false_positives: Archive extraction, backup restore and build tools set file times legitimately; times set
+        to 1970 or copied from system files are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1070/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.006/T1070.006.yaml
+  - id: b1b0c864-a980-4b1a-86f5-86fe02dbe9d4
+    name: File last modified time set to 1970 with PowerShell
+    description: Sets a file's last modified time to 1 January 1970 by assigning LastWriteTime in PowerShell.
+    source:
+      type: art
+      art_guid: f8f6634d-93e1-4238-8510-f8a90a20dcf2
+      art_name: Windows - Modify file last modified timestamp with PowerShell
+      changes: Works on a file the test creates (ART's prerequisite only creates it if missing); success checks
+        the timestamp really changed; cleanup removes the folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      target_date_time:
+        description: Time to set.
+        type: string
+        default: 01/01/1970 00:00:00
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "$env:TEMP\simtest-T1070.006\timestomp.txt" -Force | Out-Null
+        Set-Content "$env:TEMP\simtest-T1070.006\timestomp.txt" -Value "T1070.006 Timestomp"
+        Get-ChildItem "$env:TEMP\simtest-T1070.006\timestomp.txt" | ForEach-Object { $_.LastWriteTime = "#{target_date_time}" }
+        if ((Get-Item "$env:TEMP\simtest-T1070.006\timestomp.txt").LastWriteTime.Year -ne 1970) { exit 1 }
+        exit 0
+    success_criteria: The file's last modified time is in 1970.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1070.006" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1070.006")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: touch -t, -a, -m or -r and SetFile -m on Linux and macOS; PowerShell setting CreationTime, LastWriteTime
+        or LastAccessTime, and timestomp scripts on Windows (Sysmon 2 'file creation time changed'); MFT $STANDARD_INFORMATION
+        times older than $FILE_NAME times in forensics; system clock changes (Security 4616, Linux and macOS time-change
+        logs).
+      false_positives: Archive extraction, backup restore and build tools set file times legitimately; times set
+        to 1970 or copied from system files are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1070/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.006/T1070.006.yaml
+  - id: 8920b130-a6af-465e-b6d1-62a16dddd435
+    name: File last access time set to 1970 with PowerShell
+    description: Sets a file's last access time to 1 January 1970 by assigning LastAccessTime in PowerShell.
+    source:
+      type: art
+      art_guid: da627f63-b9bd-4431-b6f8-c5b44d061a62
+      art_name: Windows - Modify file last access timestamp with PowerShell
+      changes: Works on a file the test creates (ART's prerequisite only creates it if missing); success checks
+        the timestamp really changed; cleanup removes the folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      target_date_time:
+        description: Time to set.
+        type: string
+        default: 01/01/1970 00:00:00
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "$env:TEMP\simtest-T1070.006\timestomp.txt" -Force | Out-Null
+        Set-Content "$env:TEMP\simtest-T1070.006\timestomp.txt" -Value "T1070.006 Timestomp"
+        Get-ChildItem "$env:TEMP\simtest-T1070.006\timestomp.txt" | ForEach-Object { $_.LastAccessTime = "#{target_date_time}" }
+        if ((Get-Item "$env:TEMP\simtest-T1070.006\timestomp.txt").LastAccessTime.Year -ne 1970) { exit 1 }
+        exit 0
+    success_criteria: The file's last access time is in 1970.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1070.006" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1070.006")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: touch -t, -a, -m or -r and SetFile -m on Linux and macOS; PowerShell setting CreationTime, LastWriteTime
+        or LastAccessTime, and timestomp scripts on Windows (Sysmon 2 'file creation time changed'); MFT $STANDARD_INFORMATION
+        times older than $FILE_NAME times in forensics; system clock changes (Security 4616, Linux and macOS time-change
+        logs).
+      false_positives: Archive extraction, backup restore and build tools set file times legitimately; times set
+        to 1970 or copied from system files are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1070/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.006/T1070.006.yaml
+  - id: bc34dac4-359f-4673-a47d-a12b27e7e7c5
+    name: File times copied from a random System32 file (APT29 timestomp.ps1)
+    description: Loads the timestomp function used in MITRE's APT29 emulation and runs it on a file, copying the
+      creation, write and access times of a random file in System32.
+    source:
+      type: art
+      art_guid: d7512c33-3a75-4806-9893-69abc3ccdd43
+      art_name: Windows - Timestomp a File
+      changes: timestomp.ps1 comes from the hash-pinned manifest (ART downloads it at run time); the target kxwn.lock
+        is created in the test's own folder; success checks the file's creation time changed; cleanup removes the
+        folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: apt29-timestomp
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory "$env:TEMP\simtest-T1070.006" -Force | Out-Null
+        $f = "$env:TEMP\simtest-T1070.006\kxwn.lock"
+        New-Item -Path $f -ItemType File -Force | Out-Null
+        $before = (Get-Item $f).CreationTime
+        Import-Module "#{tool:apt29-timestomp}" -Force
+        timestomp -dest $f
+        if ((Get-Item $f).CreationTime -eq $before) { exit 1 }
+        exit 0
+    success_criteria: kxwn.lock takes on the times of a System32 file.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1070.006" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1070.006")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: touch -t, -a, -m or -r and SetFile -m on Linux and macOS; PowerShell setting CreationTime, LastWriteTime
+        or LastAccessTime, and timestomp scripts on Windows (Sysmon 2 'file creation time changed'); MFT $STANDARD_INFORMATION
+        times older than $FILE_NAME times in forensics; system clock changes (Security 4616, Linux and macOS time-change
+        logs).
+      false_positives: Archive extraction, backup restore and build tools set file times legitimately; times set
+        to 1970 or copied from system files are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1070/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.006/T1070.006.yaml
+      - https://github.com/mitre-attack/attack-arsenal/tree/master/adversary_emulation/APT29
+  - id: c92a7be0-f4bb-419f-81d2-9b5c22c493f7
+    name: File modification date set with SetFile -m (macOS)
+    description: Sets a file's modification date to 2 January 1970 with Apple's SetFile -m.
+    source:
+      type: art
+      art_guid: 87fffff4-d371-4057-a539-e3b24c37e564
+      art_name: MacOS - Timestomp Date Modified
+      changes: 'Works on a file the test creates (ART''s prerequisite only creates it if missing); success checks
+        the timestamp really changed; cleanup removes the folder and is verified; SetFile comes with the Xcode command-line
+        tools. The default date is 2 January 1970: SetFile stores 1 January 1970 local time as a negative time in
+        time zones east of UTC, which wraps round to the year 2106.'
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      target_date:
+        description: Date to set (MM/DD/YYYY).
+        type: string
+        default: 01/02/1970
+    dependencies:
+      - check: command -v SetFile >/dev/null 2>&1
+        shell: sh
+        description: SetFile is installed (Xcode command-line tools)
+    execute:
+      shell: sh
+      command: |
+        F=/tmp/simtest-T1070.006/modified.txt
+        mkdir -p /tmp/simtest-T1070.006 && echo "T1070.006 MacOS file modified timestomp test" > "$F" || exit 1
+        SetFile -m "#{target_date}" "$F" || exit 1
+        m=$(stat -f %m "$F")
+        echo "mtime: $m"
+        [ "$m" -lt 31536000 ] || exit 1
+    success_criteria: The file's modification date is in early 1970.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1070.006"
+      verify: '[ ! -e "/tmp/simtest-T1070.006" ]'
+    analyst_notes:
+      triage: touch -t, -a, -m or -r and SetFile -m on Linux and macOS; PowerShell setting CreationTime, LastWriteTime
+        or LastAccessTime, and timestomp scripts on Windows (Sysmon 2 'file creation time changed'); MFT $STANDARD_INFORMATION
+        times older than $FILE_NAME times in forensics; system clock changes (Security 4616, Linux and macOS time-change
+        logs).
+      false_positives: Archive extraction, backup restore and build tools set file times legitimately; times set
+        to 1970 or copied from system files are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1070/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.006/T1070.006.yaml
+  - id: 69c5c81a-434b-47fb-8f0f-c8091ee5786c
+    name: System clock moved forward days with Set-Date (time slipping)
+    description: Moves the Windows system clock forward by a number of days with Set-Date, so events logged afterwards
+      carry misleading times, then puts it back.
+    source:
+      type: art
+      art_guid: 7bcf83bf-f5ef-425c-9d9a-71618ad9ed12
+      art_name: Event Log Manipulations- Time slipping via Powershell
+      changes: The time is put back in cleanup by subtracting exactly the days added and then resynchronising with
+        the time service where it runs (ART subtracts the days from whatever the clock reads, keeping any drift);
+        the record of what was changed lives in TEMP rather than AppData; cleanup checks the clock is back within
+        a few minutes of the time before the test; anything time-sensitive on the host (Kerberos, TLS) can be affected
+        while the clock is wrong, so run it on a lab host; success checks the clock moved.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      days_to_modify:
+        description: Days to move the clock forward.
+        type: string
+        default: '3'
+    execute:
+      shell: powershell
+      command: |
+        $before = Get-Date
+        Set-Content "$env:TEMP\simtest-T1070.006-slip.txt" ("#{days_to_modify}|" + $before.ToUniversalTime().ToString("o"))
+        try { Set-Date -Date (Get-Date).AddDays(#{days_to_modify}) -ErrorAction Stop | Out-Null } catch { exit 1 }
+        if (((Get-Date) - $before).TotalDays -lt (#{days_to_modify} - 0.1)) { exit 1 }
+        exit 0
+    success_criteria: The system clock is moved forward by the given number of days.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1070.006-slip.txt") { $d = [int]((Get-Content "$env:TEMP\simtest-T1070.006-slip.txt").Split("|")[0]); Set-Date -Date (Get-Date).AddDays(-$d) | Out-Null
+          if ((Get-Service W32Time -ErrorAction SilentlyContinue).Status -eq "Running") { w32tm /resync /nowait | Out-Null } }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1070.006-slip.txt")) { exit 0 }
+        $t0 = [datetime]::Parse((Get-Content "$env:TEMP\simtest-T1070.006-slip.txt").Split("|")[1]).ToUniversalTime()
+        if ([math]::Abs(((Get-Date).ToUniversalTime() - $t0).TotalMinutes) -gt 30) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1070.006-slip.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: touch -t, -a, -m or -r and SetFile -m on Linux and macOS; PowerShell setting CreationTime, LastWriteTime
+        or LastAccessTime, and timestomp scripts on Windows (Sysmon 2 'file creation time changed'); MFT $STANDARD_INFORMATION
+        times older than $FILE_NAME times in forensics; system clock changes (Security 4616, Linux and macOS time-change
+        logs). Security 4616 (system time changed) by PowerShell.
+      false_positives: Archive extraction, backup restore and build tools set file times legitimately; times set
+        to 1970 or copied from system files are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1070/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.006/T1070.006.yaml

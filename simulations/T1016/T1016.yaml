@@ -1,0 +1,514 @@
+attack_technique: T1016
+display_name: System Network Configuration Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries learn the network they have landed in: addresses, interfaces, routes, neighbours, DNS servers, domain trusts and which ports the firewall lets out. They use built-in commands (ipconfig, netsh, arp, nbtstat, nltest, ifconfig, ip, netstat), AD queries and direct API calls.
+defenses:
+  - Alerting on bursts of network discovery commands, nltest /domain_trusts and AD subnet queries from workstations.
+  - Restricting outbound ports at the perimeter so egress tests find little open.
+tests:
+  - id: 46a467c3-6d53-42c0-912c-4a7c51bd76a8
+    name: Network configuration listed with ipconfig, netsh, arp, nbtstat and net config
+    description: Runs the built-in commands attackers use first to learn a Windows host's addresses, interfaces, neighbours
+      and NetBIOS names.
+    source:
+      type: art
+      art_guid: 970ab6a1-0157-4f3f-9a73-ec4166754b23
+      art_name: System Network Configuration Discovery on Windows
+      changes: Success checks ipconfig answered; the other commands may fail on hosts without the related services.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        ipconfig /all || exit /b 1
+        netsh interface show interface
+        arp -a
+        nbtstat -n
+        net config workstation
+        exit /b 0
+    success_criteria: ipconfig and the other commands print the network configuration.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Network configuration commands (ipconfig, netsh, arp, nbtstat, net config, route, netstat, ifconfig,
+        ip addr, nltest /domain_trusts, nslookup for _ldap._tcp.dc._msdcs) run in a burst by one shell or script,
+        AdFind LDAP queries for subnet objects, and connections to many ports of one internet host to find open egress
+        ports.
+      false_positives: Administrators and help-desk scripts run these commands; a burst from a document, script host
+        or new binary is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1016/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016/T1016.yaml
+
+  - id: 3b68b211-8fb6-41e1-8379-6f634608c1f7
+    name: Firewall rules listed with netsh advfirewall
+    description: Lists every Windows Firewall rule with netsh advfirewall firewall show rule name=all.
+    source:
+      type: art
+      art_guid: 038263cb-00f4-4b0a-98ae-0696c67e1752
+      art_name: List Windows Firewall Rules
+      changes: Success checks netsh answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        netsh advfirewall firewall show rule name=all > nul || exit /b 1
+        netsh advfirewall firewall show rule name=all | findstr /c:"Rule Name" | more +0
+        exit /b 0
+    success_criteria: netsh lists the firewall rules.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Network configuration commands (ipconfig, netsh, arp, nbtstat, net config, route, netstat, ifconfig,
+        ip addr, nltest /domain_trusts, nslookup for _ldap._tcp.dc._msdcs) run in a burst by one shell or script,
+        AdFind LDAP queries for subnet objects, and connections to many ports of one internet host to find open egress
+        ports.
+      false_positives: Administrators and help-desk scripts run these commands; a burst from a document, script host
+        or new binary is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1016/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016/T1016.yaml
+
+  - id: e29f1299-dae8-4c5a-bc8e-d07f0eed6666
+    name: Network configuration listed with arp, ifconfig, ip and netstat
+    description: Lists neighbours, interfaces, addresses and connection states with the standard Linux and macOS tools.
+    source:
+      type: art
+      art_guid: c141bbdb-7fca-4254-9fd6-f47e79447e17
+      art_name: System Network Configuration Discovery
+      changes: Uses netstat -an on macOS (ART's netstat -ant prints nothing useful there); a missing tool is skipped
+        as in ART; success checks at least one tool answered.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        ok=0
+        if command -v arp >/dev/null 2>&1; then arp -a && ok=1; fi
+        if command -v ifconfig >/dev/null 2>&1; then ifconfig >/dev/null && ifconfig && ok=1; fi
+        if command -v ip >/dev/null 2>&1; then ip addr && ok=1; fi
+        if command -v netstat >/dev/null 2>&1; then if [ "$(uname)" = Darwin ]; then netstat -an -p tcp; else netstat -ant; fi | awk '{print $NF}' | grep -v '[[:lower:]]' | sort | uniq -c; fi
+        [ $ok = 1 ] || exit 1
+    success_criteria: The tools print the network configuration.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Network configuration commands (ipconfig, netsh, arp, nbtstat, net config, route, netstat, ifconfig,
+        ip addr, nltest /domain_trusts, nslookup for _ldap._tcp.dc._msdcs) run in a burst by one shell or script,
+        AdFind LDAP queries for subnet objects, and connections to many ports of one internet host to find open egress
+        ports.
+      false_positives: Administrators and help-desk scripts run these commands; a burst from a document, script host
+        or new binary is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1016/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016/T1016.yaml
+
+  - id: 70573672-75d5-4918-a144-5f8cfd11a739
+    name: Network and domain trusts enumerated TrickBot-style
+    description: 'Runs the sequence TrickBot uses: ipconfig /all, net config workstation, net view /all /domain and
+      nltest /domain_trusts.'
+    source:
+      type: art
+      art_guid: dafaf052-5508-402d-bf77-51e0700c02e2
+      art_name: System Network Configuration Discovery (TrickBot Style)
+      changes: Success checks ipconfig and net config answered; the domain commands fail on workgroup hosts and are
+        not required.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    execute:
+      shell: cmd
+      command: |
+        ipconfig /all || exit /b 1
+        net config workstation || exit /b 1
+        net view /all /domain
+        nltest /domain_trusts
+        exit /b 0
+    success_criteria: The commands print the network and domain configuration.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Network configuration commands (ipconfig, netsh, arp, nbtstat, net config, route, netstat, ifconfig,
+        ip addr, nltest /domain_trusts, nslookup for _ldap._tcp.dc._msdcs) run in a burst by one shell or script,
+        AdFind LDAP queries for subnet objects, and connections to many ports of one internet host to find open egress
+        ports. nltest /domain_trusts is a strong signal on workstations.
+      false_positives: Administrators and help-desk scripts run these commands; a burst from a document, script host
+        or new binary is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1016/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016/T1016.yaml
+
+  - id: 9a23870b-4932-46d7-b3ca-0254104d9839
+    name: Open outbound ports tested against allports.exposed
+    description: Tries TCP connections to the 128 most common ports on allports.exposed, a service that answers on
+      every port, to learn which ports the network lets out.
+    source:
+      type: art
+      art_guid: 4b467538-f102-491d-ace7-ed487b853bf5
+      art_name: List Open Egress Ports
+      changes: The port list comes from the hash-pinned manifest (ART downloads it from master); the results go to
+        TEMP rather than the Desktop and are removed in cleanup, which is verified; sockets are closed after each
+        try; success checks every port was tried.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      target:
+        description: Host that answers on every port.
+        type: string
+        default: allports.exposed
+    dependencies:
+      - tool: art-t1016-top128
+    execute:
+      shell: powershell
+      command: |
+        $ports = Get-Content "#{tool:art-t1016-top128}"
+        $file = "$env:TEMP\simtest-T1016-open-ports.txt"
+        $totalopen = 0; $totalports = 0
+        New-Item $file -Force | Out-Null
+        foreach ($port in $ports) {
+          $test = New-Object System.Net.Sockets.TcpClient
+          $wait = $test.BeginConnect("#{target}", $port, $null, $null)
+          $wait.AsyncWaitHandle.WaitOne(250, $false) | Out-Null
+          $totalports++
+          if ($test.Connected) { "$port open" | Out-File -Encoding ASCII -Append $file; $totalopen++ } else { "$port closed" | Out-File -Encoding ASCII -Append $file }
+          $test.Close()
+        }
+        "There were a total of $totalopen open ports out of $totalports ports tested." | Tee-Object -FilePath $file -Append
+        if ($totalports -ne @($ports).Count) { exit 1 }
+        exit 0
+      timeout_seconds: 600
+    success_criteria: Every port in the list is tried and the open ones recorded.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1016-open-ports.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1016-open-ports.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Network configuration commands (ipconfig, netsh, arp, nbtstat, net config, route, netstat, ifconfig,
+        ip addr, nltest /domain_trusts, nslookup for _ldap._tcp.dc._msdcs) run in a burst by one shell or script,
+        AdFind LDAP queries for subnet objects, and connections to many ports of one internet host to find open egress
+        ports.
+      false_positives: Administrators and help-desk scripts run these commands; a burst from a document, script host
+        or new binary is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1016/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016/T1016.yaml
+
+  - id: e8688e70-0804-45c5-bb81-6828daf778df
+    name: Active Directory subnets listed with AdFind
+    description: Lists the subnet objects defined in Active Directory Sites and Services with AdFind, which maps the
+      organisation's networks.
+    source:
+      type: art
+      art_guid: 9bb45dd7-c466-4f93-83a1-be30e56033ee
+      art_name: Adfind - Enumerate Active Directory Subnet Objects
+      changes: AdFind comes from the hash-pinned manifest (ART downloads it at run time); skipped unless domain-joined;
+        success checks AdFind answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      optional_args:
+        description: Extra AdFind switches.
+        type: string
+        default: ''
+    dependencies:
+      - tool: adfind
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:adfind}" -f (objectcategory=subnet) #{optional_args} || exit /b 1
+    success_criteria: AdFind lists the subnet objects.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Network configuration commands (ipconfig, netsh, arp, nbtstat, net config, route, netstat, ifconfig,
+        ip addr, nltest /domain_trusts, nslookup for _ldap._tcp.dc._msdcs) run in a burst by one shell or script,
+        AdFind LDAP queries for subnet objects, and connections to many ports of one internet host to find open egress
+        ports.
+      false_positives: Administrators and help-desk scripts run these commands; a burst from a document, script host
+        or new binary is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1016/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016/T1016.yaml
+
+  - id: 2cea40fa-5937-4a6f-8d07-e52b1e8dd36c
+    name: Qakbot's reconnaissance batch file run
+    description: Runs the batch of discovery commands Qakbot runs after infection (whoami /all, set, arp, ipconfig,
+      net view, nslookup for domain controllers, net share, route, netstat, net localgroup).
+    source:
+      type: art
+      art_guid: 121de5c6-5818-4868-b8a7-8fd07c455c1b
+      art_name: Qakbot Recon
+      changes: The batch file comes from the hash-pinned manifest (ART downloads it from master); success checks it
+        ran to the end.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - tool: art-t1016-qakbot
+    execute:
+      shell: cmd
+      command: |
+        call "#{tool:art-t1016-qakbot}"
+        whoami >nul || exit /b 1
+        exit /b 0
+      timeout_seconds: 600
+    success_criteria: The batch file runs every reconnaissance command.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Network configuration commands (ipconfig, netsh, arp, nbtstat, net config, route, netstat, ifconfig,
+        ip addr, nltest /domain_trusts, nslookup for _ldap._tcp.dc._msdcs) run in a burst by one shell or script,
+        AdFind LDAP queries for subnet objects, and connections to many ports of one internet host to find open egress
+        ports. Qakbot runs this exact sequence from its injected process.
+      false_positives: Administrators and help-desk scripts run these commands; a burst from a document, script host
+        or new binary is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1016/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016/T1016.yaml
+
+  - id: e0bde93f-6128-4b73-9189-e3ad7f76ee9f
+    name: macOS application firewall state read
+    description: Reads the macOS application firewall settings and global state.
+    source:
+      type: art
+      art_guid: ff1d8c25-2aa4-4f18-a425-fede4a41ee88
+      art_name: List macOS Firewall Rules
+      changes: The com.apple.alf preferences are read where they exist (they moved in macOS 15); success checks socketfilterfw
+        answered.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        defaults read /Library/Preferences/com.apple.alf 2>/dev/null
+        /usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate || exit 1
+        /usr/libexec/ApplicationFirewall/socketfilterfw --listapps
+    success_criteria: socketfilterfw reports the firewall state.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Network configuration commands (ipconfig, netsh, arp, nbtstat, net config, route, netstat, ifconfig,
+        ip addr, nltest /domain_trusts, nslookup for _ldap._tcp.dc._msdcs) run in a burst by one shell or script,
+        AdFind LDAP queries for subnet objects, and connections to many ports of one internet host to find open egress
+        ports.
+      false_positives: Administrators and help-desk scripts run these commands; a burst from a document, script host
+        or new binary is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1016/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016/T1016.yaml
+
+  - id: d33080d1-b82e-40e5-8eb0-82d9032b9a24
+    name: Domain controllers found through DNS with nslookup
+    description: Looks up the _ldap._tcp.dc._msdcs SRV records for the user's domain with nslookup, which lists the
+      domain controllers.
+    source:
+      type: art
+      art_guid: 34557863-344a-468f-808b-a1bfb89b4fa9
+      art_name: DNS Server Discovery Using nslookup
+      changes: Skipped unless the host is domain-joined; success checks the lookup returned SRV records.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: cmd
+      command: |
+        nslookup -querytype=ALL -timeout=12 _ldap._tcp.dc._msdcs.%USERDNSDOMAIN% > "%TEMP%\simtest-T1016-nslookup.txt" 2>&1
+        type "%TEMP%\simtest-T1016-nslookup.txt"
+        findstr /i "svr hostname" "%TEMP%\simtest-T1016-nslookup.txt" >nul || exit /b 1
+    success_criteria: nslookup returns the domain controllers' SRV records.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-T1016-nslookup.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1016-nslookup.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Network configuration commands (ipconfig, netsh, arp, nbtstat, net config, route, netstat, ifconfig,
+        ip addr, nltest /domain_trusts, nslookup for _ldap._tcp.dc._msdcs) run in a burst by one shell or script,
+        AdFind LDAP queries for subnet objects, and connections to many ports of one internet host to find open egress
+        ports.
+      false_positives: Administrators and help-desk scripts run these commands; a burst from a document, script host
+        or new binary is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1016/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016/T1016.yaml
+
+  - id: 6de6898b-437c-43cb-864f-3994f535228c
+    name: IPv4 addresses listed with the GetIpAddrTable API
+    description: Compiles a small C# class in PowerShell that calls GetIpAddrTable in iphlpapi.dll to list the host's
+      IPv4 addresses without running any network tool.
+    source:
+      type: art
+      art_guid: 7dd47911-b7b9-48c2-bb2c-8e1fad5d6d99
+      art_name: IPv4 Enumeration with GetIpAddrTable
+      changes: ART's code is used as is; success checks at least one address was printed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $out = & {
+        Add-Type -TypeDefinition @'
+        using System;
+        using System.Runtime.InteropServices;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MIB_IPADDRTABLE
+        {
+            public uint dwNumEntries;
+            public MIB_IPADDRROW table;  // first row only
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MIB_IPADDRROW
+        {
+            public uint dwAddr;
+            public uint dwIndex;
+            public uint dwMask;
+            public uint dwBCastAddr;
+            public uint dwReasmSize;
+            public ushort unused1;
+            public ushort wType;
+        }
+
+
+        public class IpEnumeration{
+        [DllImport("iphlpapi.dll", SetLastError = true)]
+        static extern uint GetIpAddrTable(IntPtr pIpAddrTable, ref int pdwSize, bool bOrder);
+
+        public static void getIPs(){
+          int size = 0;
+          GetIpAddrTable(IntPtr.Zero, ref size, false);
+          IntPtr buffer = Marshal.AllocHGlobal(size);
+          try {
+              GetIpAddrTable(buffer, ref size, false);
+              var table = Marshal.PtrToStructure<MIB_IPADDRTABLE>(buffer);
+              int rowSize = Marshal.SizeOf<MIB_IPADDRROW>();
+
+              for (int i = 0; i < table.dwNumEntries; i++){
+                  IntPtr rowPtr = buffer + 4 + (i * rowSize);
+                  var row = Marshal.PtrToStructure<MIB_IPADDRROW>(rowPtr);
+                  Console.WriteLine(new System.Net.IPAddress(row.dwAddr));
+              }
+          } finally {
+              Marshal.FreeHGlobal(buffer);
+          }
+        }
+        }
+        '@
+        [IpEnumeration]::getIPs()
+        } | Out-String
+        Write-Output $out
+        if ($out -notmatch '\d+\.\d+\.\d+\.\d+') { exit 1 }
+        exit 0
+    success_criteria: The API returns the host's IPv4 addresses.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Network configuration commands (ipconfig, netsh, arp, nbtstat, net config, route, netstat, ifconfig,
+        ip addr, nltest /domain_trusts, nslookup for _ldap._tcp.dc._msdcs) run in a burst by one shell or script,
+        AdFind LDAP queries for subnet objects, and connections to many ports of one internet host to find open egress
+        ports. Add-Type compiling P/Invoke code for iphlpapi (script block logging 4104).
+      false_positives: Administrators and help-desk scripts run these commands; a burst from a document, script host
+        or new binary is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1016/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016/T1016.yaml

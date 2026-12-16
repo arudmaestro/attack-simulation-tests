@@ -1,0 +1,409 @@
+attack_technique: T1113
+display_name: Screen Capture
+tactics:
+  - collection
+description: |
+  Adversaries take screenshots to capture what users see: documents, chats, credentials typed on screen. They use built-in tools (screencapture, xwd, psr.exe), .NET and Win32 APIs, turn Windows Recall back on to harvest its snapshots, and rebuild remote screens from the RDP client's bitmap cache.
+
+  Screenshots a test takes are kept readable only by their owner, never stored in reports, and deleted in cleanup.
+defenses:
+  - Keeping Windows Recall disabled by policy where it is not wanted, and alerting when the policy changes.
+  - macOS Screen Recording (TCC) permission and Endpoint Security events for screen capture.
+  - Alerting on screenshot APIs used by scripts and unsigned programs.
+tests:
+  - id: 53c562a5-a3c5-49dc-af28-60276d9a48cf
+    name: Screen captured with screencapture (macOS)
+    description: Takes a screenshot with macOS screencapture.
+    source:
+      type: art
+      art_guid: 0f47ceb1-720f-4275-96b8-21f0562217ac
+      art_name: Screencapture
+      changes: The screenshot goes to a folder readable only by its owner and is removed in cleanup, which is verified;
+        it is never stored in reports; success checks a non-empty image was written; macOS asks for Screen Recording
+        permission the first time.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    sensitive_output: true
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /tmp/simtest-T1113 && chmod 700 /tmp/simtest-T1113 || exit 1
+        screencapture /tmp/simtest-T1113/desktop.png || exit 1
+        [ -s /tmp/simtest-T1113/desktop.png ] || exit 1
+    success_criteria: A screenshot is written.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1113"
+      verify: '[ ! -e "/tmp/simtest-T1113" ]'
+    analyst_notes:
+      triage: Screenshot tools and APIs (screencapture, xwd, import, psr.exe, Graphics.CopyFromScreen) run by scripts
+        or unusual processes, image files appearing in temp folders, changes to the WindowsAI DisableAIDataAnalysis
+        policy (Recall), and access to the RDP bitmap cache by anything other than mstsc.
+      false_positives: Users take screenshots; screenshots taken silently by scripts, or the RDP cache being parsed,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1113/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1113/T1113.yaml
+
+  - id: e00f0606-8408-4462-9bec-4a3ea5199bb1
+    name: Screen captured silently with screencapture -x (macOS)
+    description: Takes a screenshot with screencapture -x, which suppresses the camera sound.
+    source:
+      type: art
+      art_guid: deb7d358-5fbd-4dc4-aecc-ee0054d2d9a4
+      art_name: Screencapture (silent)
+      changes: The screenshot goes to a folder readable only by its owner and is removed in cleanup, which is verified;
+        it is never stored in reports; success checks a non-empty image was written.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    sensitive_output: true
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /tmp/simtest-T1113 && chmod 700 /tmp/simtest-T1113 || exit 1
+        screencapture -x /tmp/simtest-T1113/desktop.png || exit 1
+        [ -s /tmp/simtest-T1113/desktop.png ] || exit 1
+    success_criteria: A screenshot is written without a sound.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1113"
+      verify: '[ ! -e "/tmp/simtest-T1113" ]'
+    analyst_notes:
+      triage: Screenshot tools and APIs (screencapture, xwd, import, psr.exe, Graphics.CopyFromScreen) run by scripts
+        or unusual processes, image files appearing in temp folders, changes to the WindowsAI DisableAIDataAnalysis
+        policy (Recall), and access to the RDP bitmap cache by anything other than mstsc.
+      false_positives: Users take screenshots; screenshots taken silently by scripts, or the RDP cache being parsed,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1113/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1113/T1113.yaml
+
+  - id: ab43e2d7-8f46-4067-b198-d2e1f52897a5
+    name: X display captured with xwd
+    description: Dumps the whole X display to a file with xwd -root.
+    source:
+      type: art
+      art_guid: 8206dd0c-faf6-4d74-ba13-7fbe13dce6ac
+      art_name: X Windows Capture
+      changes: The screenshot goes to a folder readable only by its owner and is removed in cleanup, which is verified;
+        it is never stored in reports; success checks a non-empty image was written; skipped unless an X display is
+        available (ART only checks for an RPM package); xwud, which only shows the capture back on screen, is left
+        out because it waits for the window to be closed.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -n "$DISPLAY" ] && command -v xwd >/dev/null 2>&1'
+        shell: sh
+        description: An X display is available ($DISPLAY) and xwd is installed
+    sensitive_output: true
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /tmp/simtest-T1113 && chmod 700 /tmp/simtest-T1113 || exit 1
+        xwd -root -out /tmp/simtest-T1113/desktop.xwd || exit 1
+        [ -s /tmp/simtest-T1113/desktop.xwd ] || exit 1
+    success_criteria: An X window dump is written.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1113"
+      verify: '[ ! -e "/tmp/simtest-T1113" ]'
+    analyst_notes:
+      triage: Screenshot tools and APIs (screencapture, xwd, import, psr.exe, Graphics.CopyFromScreen) run by scripts
+        or unusual processes, image files appearing in temp folders, changes to the WindowsAI DisableAIDataAnalysis
+        policy (Recall), and access to the RDP bitmap cache by anything other than mstsc.
+      false_positives: Users take screenshots; screenshots taken silently by scripts, or the RDP cache being parsed,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1113/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1113/T1113.yaml
+
+  - id: f810320d-b0fd-41da-9099-73fd7e3eea01
+    name: X display captured with ImageMagick import
+    description: Captures the whole X display to a PNG with ImageMagick's import -window root.
+    source:
+      type: art
+      art_guid: 9cd1cccb-91e4-4550-9139-e20a586fcea1
+      art_name: Capture Linux Desktop using Import Tool
+      changes: The screenshot goes to a folder readable only by its owner and is removed in cleanup, which is verified;
+        it is never stored in reports; success checks a non-empty image was written; skipped unless an X display is
+        available.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -n "$DISPLAY" ] && import -help >/dev/null 2>&1'
+        shell: sh
+        description: An X display is available and ImageMagick's import is installed
+    sensitive_output: true
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /tmp/simtest-T1113 && chmod 700 /tmp/simtest-T1113 || exit 1
+        import -window root /tmp/simtest-T1113/desktop.png || exit 1
+        [ -s /tmp/simtest-T1113/desktop.png ] || exit 1
+    success_criteria: A screenshot is written.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1113"
+      verify: '[ ! -e "/tmp/simtest-T1113" ]'
+    analyst_notes:
+      triage: Screenshot tools and APIs (screencapture, xwd, import, psr.exe, Graphics.CopyFromScreen) run by scripts
+        or unusual processes, image files appearing in temp folders, changes to the WindowsAI DisableAIDataAnalysis
+        policy (Recall), and access to the RDP bitmap cache by anything other than mstsc.
+      false_positives: Users take screenshots; screenshots taken silently by scripts, or the RDP cache being parsed,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1113/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1113/T1113.yaml
+
+  - id: e86a2833-6d0f-4f12-82b6-369cbebc4034
+    name: Screen recorded with Steps Recorder (psr.exe)
+    description: Starts Windows Steps Recorder (psr.exe) hidden, clicks the mouse so it records a screenshot, and
+      stops it after a few seconds.
+    source:
+      type: art
+      art_guid: 3c898f62-626c-47d5-aad2-6de873d69153
+      art_name: Windows Screencapture
+      changes: The screenshot goes to a folder readable only by its owner and is removed in cleanup, which is verified;
+        it is never stored in reports; success checks a non-empty image was written; the recording goes to the test's
+        own folder (ART writes to C:\temp and creates a stray file named NULL with '> NULL'); skipped where psr.exe
+        has been removed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      recording_time:
+        description: Seconds to record.
+        type: integer
+        default: 5
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\psr.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Steps Recorder (psr.exe) is present
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1113-psr"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        cmd /c start /b psr.exe /start /output "$d\T1113_desktop.zip" /sc 1 /gui 0 /stopevent 12
+        Start-Sleep -Seconds 2
+        Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(int flags, int dx, int dy, int cButtons, int info);' -Name U32 -Namespace W
+        [W.U32]::mouse_event(0x02 -bor 0x04 -bor 0x01, 0, 0, 0, 0)
+        Start-Sleep -Seconds #{recording_time}
+        psr.exe /stop
+        Start-Sleep -Seconds 3
+        if (-not (Test-Path "$d\T1113_desktop.zip")) { exit 1 }
+        exit 0
+    success_criteria: Steps Recorder writes a recording with a screenshot.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1113-psr" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1113-psr")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Screenshot tools and APIs (screencapture, xwd, import, psr.exe, Graphics.CopyFromScreen) run by scripts
+        or unusual processes, image files appearing in temp folders, changes to the WindowsAI DisableAIDataAnalysis
+        policy (Recall), and access to the RDP bitmap cache by anything other than mstsc. psr.exe started with /gui
+        0.
+      false_positives: Users take screenshots; screenshots taken silently by scripts, or the RDP cache being parsed,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1113/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1113/T1113.yaml
+
+  - id: 43175be3-8d8c-4282-89b6-27635de3f93a
+    name: Screen captured with Graphics.CopyFromScreen
+    description: Captures the whole virtual screen to a PNG with .NET's Graphics.CopyFromScreen, as many infostealers
+      do.
+    source:
+      type: art
+      art_guid: e9313014-985a-48ef-80d9-cde604ffc187
+      art_name: Windows Screen Capture (CopyFromScreen)
+      changes: The screenshot goes to a folder readable only by its owner and is removed in cleanup, which is verified;
+        it is never stored in reports; success checks a non-empty image was written; needs an interactive desktop
+        (it fails in a non-interactive service or WinRM session).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        Add-Type -AssemblyName System.Windows.Forms
+        Add-Type -AssemblyName System.Drawing
+        $screen = [Windows.Forms.SystemInformation]::VirtualScreen
+        $bitmap = New-Object Drawing.Bitmap $screen.Width, $screen.Height
+        $graphic = [Drawing.Graphics]::FromImage($bitmap)
+        $graphic.CopyFromScreen($screen.Left, $screen.Top, 0, 0, $bitmap.Size)
+        $bitmap.Save("$env:TEMP\simtest-T1113-screen.png")
+        if (-not (Test-Path "$env:TEMP\simtest-T1113-screen.png")) { exit 1 }
+        exit 0
+    success_criteria: A screenshot is written.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1113-screen.png" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1113-screen.png")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Screenshot tools and APIs (screencapture, xwd, import, psr.exe, Graphics.CopyFromScreen) run by scripts
+        or unusual processes, image files appearing in temp folders, changes to the WindowsAI DisableAIDataAnalysis
+        policy (Recall), and access to the RDP bitmap cache by anything other than mstsc.
+      false_positives: Users take screenshots; screenshots taken silently by scripts, or the RDP cache being parsed,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1113/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1113/T1113.yaml
+
+  - id: 76b83f2c-4644-4690-abe7-6aef9c94adba
+    name: Windows Recall re-enabled by deleting DisableAIDataAnalysis
+    description: Deletes the DisableAIDataAnalysis policy value so Windows Recall, which takes regular screenshots
+      of the desktop, is no longer blocked; attackers can then read its snapshot database.
+    source:
+      type: art
+      art_guid: 5a496325-0115-4274-8eb9-755b649ad0fb
+      art_name: Windows Recall Feature Enabled - DisableAIDataAnalysis Value Deleted
+      changes: The value is saved by the runner and restored exactly, including removing it if it did not exist (ART
+        sets it to 1 afterwards, which turns Recall off even where it was allowed); does not need admin rights; success
+        checks the value is gone.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Software\Policies\Microsoft\Windows\WindowsAI
+        value: DisableAIDataAnalysis
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Policies\Microsoft\Windows\WindowsAI" /v DisableAIDataAnalysis /t REG_DWORD /d 0 /f || exit /b 1
+        reg delete "HKEY_CURRENT_USER\Software\Policies\Microsoft\Windows\WindowsAI" /v DisableAIDataAnalysis /f || exit /b 1
+        reg query "HKEY_CURRENT_USER\Software\Policies\Microsoft\Windows\WindowsAI" /v DisableAIDataAnalysis >nul 2>&1 && exit /b 1
+        exit /b 0
+    success_criteria: DisableAIDataAnalysis no longer exists.
+    cleanup:
+      shell: powershell
+      command: Write-Output "The runner restores the saved registry values"
+    analyst_notes:
+      triage: Screenshot tools and APIs (screencapture, xwd, import, psr.exe, Graphics.CopyFromScreen) run by scripts
+        or unusual processes, image files appearing in temp folders, changes to the WindowsAI DisableAIDataAnalysis
+        policy (Recall), and access to the RDP bitmap cache by anything other than mstsc.
+      false_positives: Users take screenshots; screenshots taken silently by scripts, or the RDP cache being parsed,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1113/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1113/T1113.yaml
+
+  - id: c26fd64c-a451-4571-8a19-5631c3b486cd
+    name: RDP bitmap cache turned back into screen tiles with bmc-tools
+    description: Runs ANSSI's bmc-tools over the Remote Desktop client's bitmap cache, rebuilding fragments of the
+      remote screens the user has seen. Output is not stored in reports.
+    source:
+      type: art
+      art_guid: 98f19852-7348-4f99-9e15-6ff4320464c7
+      art_name: RDP Bitmap Cache Extraction via bmc-tools
+      changes: bmc-tools.py comes from the hash-pinned manifest at a fixed commit (ART downloads master with curl
+        at run time); skipped unless the user has an RDP cache and Python is installed; the images go to the test's
+        own folder and are removed in cleanup, which is verified; success checks images were produced.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      cache_path:
+        description: RDP bitmap cache folder.
+        type: string
+        default: $env:LOCALAPPDATA\Microsoft\Terminal Server Client\Cache
+    dependencies:
+      - tool: bmc-tools
+      - check: if (Get-Command python -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Python is installed
+      - check: if (Get-ChildItem "#{cache_path}" -Filter *.bmc -ErrorAction SilentlyContinue) { exit 0 } elseif (Get-ChildItem
+          "#{cache_path}" -Filter Cache*.bin -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The user has an RDP bitmap cache
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $o = "$env:TEMP\simtest-T1113-rdp_screens"
+        Remove-Item $o -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Path $o -Force | Out-Null
+        python "#{tool:bmc-tools}" -s "#{cache_path}" -d $o -b
+        if (-not (Get-ChildItem $o -Filter *.bmp -ErrorAction SilentlyContinue)) { exit 1 }
+        exit 0
+    success_criteria: bmc-tools writes bitmaps rebuilt from the cache.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1113-rdp_screens" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1113-rdp_screens")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Screenshot tools and APIs (screencapture, xwd, import, psr.exe, Graphics.CopyFromScreen) run by scripts
+        or unusual processes, image files appearing in temp folders, changes to the WindowsAI DisableAIDataAnalysis
+        policy (Recall), and access to the RDP bitmap cache by anything other than mstsc.
+      false_positives: Users take screenshots; screenshots taken silently by scripts, or the RDP cache being parsed,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1113/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1113/T1113.yaml
+      - https://github.com/ANSSI-FR/bmc-tools

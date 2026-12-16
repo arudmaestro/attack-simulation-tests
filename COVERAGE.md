@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 49 |
+| Curated | 59 |
 | In progress | 2 |
 | Drafted | 0 |
-| Not started | 302 |
+| Not started | 292 |
 | No ART coverage | 353 |
-| ART tests ported or excluded | 927 / 1950 |
+| ART tests ported or excluded | 1027 / 1950 |
 | Original tests (beyond ART) | 1 |
-| Tests lab validated | 0 / 922 |
+| Tests lab validated | 0 / 1020 |
 
 ## By tactic
 
@@ -25,17 +25,17 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | resource-development | 51 | 0 | 0 |
 | initial-access | 22 | 1 | 15 |
 | execution | 66 | 5 | 107 |
-| persistence | 113 | 6 | 194 |
+| persistence | 113 | 7 | 184 |
 | privilege-escalation | 96 | 5 | 192 |
-| stealth | 151 | 9 | 281 |
+| stealth | 151 | 15 | 221 |
 | defense-impairment | 57 | 11 | 45 |
 | credential-access | 68 | 6 | 132 |
-| discovery | 49 | 11 | 144 |
+| discovery | 49 | 13 | 124 |
 | lateral-movement | 23 | 0 | 28 |
-| collection | 41 | 1 | 56 |
-| command-and-control | 45 | 2 | 52 |
+| collection | 41 | 2 | 46 |
+| command-and-control | 45 | 3 | 42 |
 | exfiltration | 20 | 0 | 29 |
-| impact | 33 | 2 | 38 |
+| impact | 33 | 3 | 28 |
 
 ## Techniques
 
@@ -63,7 +63,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1011.001 | Exfiltration Over Other Network Medium: Exfiltration Over Bluetooth | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1012 | Query Registry | Not started | 6 | 0 | 0 | 0 | 0 | - |
 | T1014 | Rootkit | Not started | 4 | 0 | 0 | 0 | 0 | - |
-| T1016 | System Network Configuration Discovery | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1016](simulations/T1016/T1016.md) | System Network Configuration Discovery | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1016.001 | System Network Configuration Discovery: Internet Connection Discovery | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1016.002 | System Network Configuration Discovery: Wi-Fi Discovery | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1018](simulations/T1018/T1018.md) | Remote System Discovery | Curated | 23 | 23 | 0 | 0 | 0 | 0/23 |
@@ -88,7 +88,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1027.006 | Obfuscated Files or Information: HTML Smuggling | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1027.007 | Obfuscated Files or Information: Dynamic API Resolution | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1027.008 | Obfuscated Files or Information: Stripped Payloads | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1027.009 | Obfuscated Files or Information: Embedded Payloads | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1027.009](simulations/T1027.009/T1027.009.md) | Obfuscated Files or Information: Embedded Payloads | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1027.010 | Obfuscated Files or Information: Command Obfuscation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1027.011 | Obfuscated Files or Information: Fileless Storage | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1027.012 | Obfuscated Files or Information: LNK Icon Smuggling | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -96,7 +96,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1027.014 | Obfuscated Files or Information: Polymorphic Code | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1027.015 | Obfuscated Files or Information: Compression | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1027.016 | Obfuscated Files or Information: Junk Code Insertion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1027.017 | Obfuscated Files or Information: SVG Smuggling | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1027.017](simulations/T1027.017/T1027.017.md) | Obfuscated Files or Information: SVG Smuggling | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1027.018 | Obfuscated Files or Information: Invisible Unicode | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1029 | Scheduled Transfer | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1030 | Data Transfer Size Limits | Not started | 2 | 0 | 0 | 0 | 0 | - |
@@ -156,7 +156,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1056.002 | Input Capture: GUI Input Capture | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1056.003 | Input Capture: Web Portal Capture | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1056.004 | Input Capture: Credential API Hooking | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1057 | Process Discovery | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1057](simulations/T1057/T1057.md) | Process Discovery | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1059 | Command and Scripting Interpreter | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1059.001](simulations/T1059.001/T1059.001.md) | Command and Scripting Interpreter: PowerShell | Curated | 22 | 22 | 0 | 0 | 1 | 0/23 |
 | T1059.002 | Command and Scripting Interpreter: AppleScript | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -180,7 +180,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1070.003](simulations/T1070.003/T1070.003.md) | Indicator Removal: Clear Command History | Curated | 14 | 14 | 0 | 0 | 0 | 0/14 |
 | [T1070.004](simulations/T1070.004/T1070.004.md) | Indicator Removal: File Deletion | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | T1070.005 | Indicator Removal: Network Share Connection Removal | Not started | 5 | 0 | 0 | 0 | 0 | - |
-| T1070.006 | Indicator Removal: Timestomp | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1070.006](simulations/T1070.006/T1070.006.md) | Indicator Removal: Timestomp | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1070.007 | Indicator Removal: Clear Network Connection History and Configurations | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1070.008 | Indicator Removal: Clear Mailbox Data | Not started | 6 | 0 | 0 | 0 | 0 | - |
 | T1070.009 | Indicator Removal: Clear Persistence | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -238,7 +238,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1110.004 | Brute Force: Credential Stuffing | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1111 | Multi-Factor Authentication Interception | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1112](simulations/T1112/T1112.md) | Modify Registry | Curated | 92 | 92 | 0 | 0 | 0 | 0/92 |
-| T1113 | Screen Capture | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1113](simulations/T1113/T1113.md) | Screen Capture | Curated | 10 | 8 | 2 | 0 | 0 | 0/8 |
 | T1114 | Email Collection | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1114.001 | Email Collection: Local Email Collection | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1114.002 | Email Collection: Remote Email Collection | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -302,7 +302,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1204.005 | User Execution: Malicious Library | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1205 | Traffic Signaling | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1205.001 | Traffic Signaling: Port Knocking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1205.002 | Traffic Signaling: Socket Filters | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1205.002](simulations/T1205.002/T1205.002.md) | Traffic Signaling: Socket Filters | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1207 | Rogue Domain Controller | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1210 | Exploitation of Remote Services | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1211 | Exploitation for Stealth | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -323,14 +323,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1218.002 | System Binary Proxy Execution: Control Panel | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1218.003 | System Binary Proxy Execution: CMSTP | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1218.004 | System Binary Proxy Execution: InstallUtil | Not started | 8 | 0 | 0 | 0 | 0 | - |
-| T1218.005 | System Binary Proxy Execution: Mshta | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1218.005](simulations/T1218.005/T1218.005.md) | System Binary Proxy Execution: Mshta | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | [T1218.007](simulations/T1218.007/T1218.007.md) | System Binary Proxy Execution: Msiexec | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | T1218.008 | System Binary Proxy Execution: Odbcconf | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1218.009 | System Binary Proxy Execution: Regsvcs/Regasm | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1218.010 | System Binary Proxy Execution: Regsvr32 | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | [T1218.011](simulations/T1218.011/T1218.011.md) | System Binary Proxy Execution: Rundll32 | Curated | 16 | 16 | 0 | 0 | 0 | 0/16 |
 | T1218.012 | System Binary Proxy Execution: Verclsid | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1218.013 | System Binary Proxy Execution: Mavinject | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1218.013](simulations/T1218.013/T1218.013.md) | System Binary Proxy Execution: Mavinject | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1218.014 | System Binary Proxy Execution: MMC | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1218.015 | System Binary Proxy Execution: Electron Applications | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1219](simulations/T1219/T1219.md) | Remote Access Tools | Curated | 15 | 15 | 0 | 0 | 0 | 0/15 |
@@ -351,7 +351,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1484.002 | Domain or Tenant Policy Modification: Trust Modification | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1485 | Data Destruction | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1485.001 | Data Destruction: Lifecycle-Triggered Deletion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1486 | Data Encrypted for Impact | Not started | 10 | 0 | 0 | 0 | 0 | - |
+| [T1486](simulations/T1486/T1486.md) | Data Encrypted for Impact | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1489 | Service Stop | Not started | 9 | 0 | 0 | 0 | 0 | - |
 | [T1490](simulations/T1490/T1490.md) | Inhibit System Recovery | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
 | T1491 | Defacement | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |

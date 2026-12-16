@@ -1,0 +1,513 @@
+attack_technique: T1057
+display_name: Process Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries list running processes to find security tools to avoid or disable, targets such as LSASS, and software they can abuse. Besides ps, tasklist, Get-Process and WMI they use process explorers like Process Hacker and PC Hunter, whose drivers can also kill protected processes.
+defenses:
+  - Blocking vulnerable and abusable drivers (the Microsoft vulnerable driver blocklist, HVCI) so PC Hunter-style
+    tools cannot kill security agents.
+  - Alerting on process explorer tools and on tasklist filtered for lsass outside administration.
+tests:
+  - id: 66cd58a1-d2c1-49f7-936f-1c035d2fc1aa
+    name: Processes listed with ps
+    description: Lists processes with ps and ps aux into a file.
+    source:
+      type: art
+      art_guid: 4ff64f0b-aaf2-4866-b39d-38d9791407cc
+      art_name: Process Discovery - ps
+      changes: The list is written readable only by its owner and removed in cleanup, which is verified (ART appends
+        to /tmp/loot.txt, which may already exist); success checks it was written.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        umask 077
+        ps > /tmp/simtest-T1057-loot.txt || exit 1
+        ps aux >> /tmp/simtest-T1057-loot.txt || exit 1
+        head -5 /tmp/simtest-T1057-loot.txt
+        [ -s /tmp/simtest-T1057-loot.txt ] || exit 1
+    success_criteria: ps lists the processes.
+    cleanup:
+      shell: sh
+      command: rm -rf "/tmp/simtest-T1057-loot.txt"
+      verify: '[ ! -e "/tmp/simtest-T1057-loot.txt" ]'
+    analyst_notes:
+      triage: Process listing (ps, tasklist, Get-Process, Win32_Process queries, wmic process), especially filtered
+        for security tools or lsass, and process explorers such as Process Hacker and PC Hunter, which also carry
+        kernel drivers that can kill protected processes.
+      false_positives: Users and administrators list processes constantly; tasklist | findstr lsass, Process Hacker
+        or PC Hunter on a server are worth a look.
+    references:
+      - https://attack.mitre.org/techniques/T1057/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1057/T1057.yaml
+
+  - id: 95d532ca-2553-47cd-bdf2-c3f0fac27003
+    name: Processes listed with tasklist
+    description: Lists processes with tasklist.
+    source:
+      type: art
+      art_guid: c5806a4f-62b8-4900-980b-c7ec004e9908
+      art_name: Process Discovery - tasklist
+      changes: Success checks tasklist answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        tasklist || exit /b 1
+    success_criteria: tasklist lists the processes.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Process listing (ps, tasklist, Get-Process, Win32_Process queries, wmic process), especially filtered
+        for security tools or lsass, and process explorers such as Process Hacker and PC Hunter, which also carry
+        kernel drivers that can kill protected processes.
+      false_positives: Users and administrators list processes constantly; tasklist | findstr lsass, Process Hacker
+        or PC Hunter on a server are worth a look.
+    references:
+      - https://attack.mitre.org/techniques/T1057/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1057/T1057.yaml
+
+  - id: 51f923bc-4dae-4d50-a4d3-e59105b4c631
+    name: Processes listed with Get-Process
+    description: Lists processes with Get-Process.
+    source:
+      type: art
+      art_guid: 3b3809b6-a54b-4f5b-8aff-cb51f2e97b34
+      art_name: Process Discovery - Get-Process
+      changes: Success checks processes came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $p = Get-Process
+        $p | Select-Object -First 20
+        if (-not $p) { exit 1 }
+        exit 0
+    success_criteria: Get-Process lists the processes.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Process listing (ps, tasklist, Get-Process, Win32_Process queries, wmic process), especially filtered
+        for security tools or lsass, and process explorers such as Process Hacker and PC Hunter, which also carry
+        kernel drivers that can kill protected processes.
+      false_positives: Users and administrators list processes constantly; tasklist | findstr lsass, Process Hacker
+        or PC Hunter on a server are worth a look.
+    references:
+      - https://attack.mitre.org/techniques/T1057/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1057/T1057.yaml
+
+  - id: 29b40d47-6382-4da6-a021-6e8b7750de83
+    name: Processes listed through WMI with Get-WmiObject Win32_Process
+    description: Lists processes, including their command lines, through WMI's Win32_Process class.
+    source:
+      type: art
+      art_guid: b51239b4-0129-474f-a2b4-70f855b9f2c2
+      art_name: Process Discovery - get-wmiObject
+      changes: Success checks processes came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $p = Get-WmiObject -Class Win32_Process
+        $p | Select-Object -First 20 Name, ProcessId, CommandLine | Format-Table -AutoSize
+        if (-not $p) { exit 1 }
+        exit 0
+    success_criteria: WMI returns the processes.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Process listing (ps, tasklist, Get-Process, Win32_Process queries, wmic process), especially filtered
+        for security tools or lsass, and process explorers such as Process Hacker and PC Hunter, which also carry
+        kernel drivers that can kill protected processes.
+      false_positives: Users and administrators list processes constantly; tasklist | findstr lsass, Process Hacker
+        or PC Hunter on a server are worth a look.
+    references:
+      - https://attack.mitre.org/techniques/T1057/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1057/T1057.yaml
+
+  - id: 8f182f0b-53ef-4f73-912a-f790a865cf79
+    name: Processes listed with wmic process
+    description: Lists processes with every property, including command lines, with wmic process get /format:list.
+    source:
+      type: art
+      art_guid: 640cbf6d-659b-498b-ba53-f6dd1a1cc02c
+      art_name: Process Discovery - wmic process
+      changes: Skipped where wmic.exe is missing; success checks wmic answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present
+    execute:
+      shell: cmd
+      command: |
+        wmic process get /format:list > nul || exit /b 1
+        wmic process get name,processid,commandline /format:list | more +0
+        exit /b 0
+    success_criteria: wmic lists the processes.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Process listing (ps, tasklist, Get-Process, Win32_Process queries, wmic process), especially filtered
+        for security tools or lsass, and process explorers such as Process Hacker and PC Hunter, which also carry
+        kernel drivers that can kill protected processes.
+      false_positives: Users and administrators list processes constantly; tasklist | findstr lsass, Process Hacker
+        or PC Hunter on a server are worth a look.
+    references:
+      - https://attack.mitre.org/techniques/T1057/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1057/T1057.yaml
+
+  - id: 96a04846-5b3f-4885-b3a2-440fe2dfbabf
+    name: LSASS process found with tasklist | findstr
+    description: Looks for a specific process, by default lsass, with tasklist piped into findstr, as credential stealers
+      do to get LSASS's process ID.
+    source:
+      type: art
+      art_guid: 11ba69ee-902e-4a0f-b3b6-418aed7d7ddb
+      art_name: Discover Specific Process - tasklist
+      changes: Success checks the process was found.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      process_to_enumerate:
+        description: Process name to look for.
+        type: string
+        default: lsass
+    execute:
+      shell: cmd
+      command: |
+        tasklist | findstr #{process_to_enumerate} || exit /b 1
+    success_criteria: tasklist shows the process.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Process listing (ps, tasklist, Get-Process, Win32_Process queries, wmic process), especially filtered
+        for security tools or lsass, and process explorers such as Process Hacker and PC Hunter, which also carry
+        kernel drivers that can kill protected processes.
+      false_positives: Users and administrators list processes constantly; tasklist | findstr lsass, Process Hacker
+        or PC Hunter on a server are worth a look.
+    references:
+      - https://attack.mitre.org/techniques/T1057/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1057/T1057.yaml
+
+  - id: 5c8c33b0-f69f-4c36-8f50-d25c9a887415
+    name: Process Hacker started
+    description: Starts Process Hacker, a process explorer attackers use to inspect and kill processes, including
+      security tools.
+    source:
+      type: art
+      art_guid: 966f4c16-1925-4d9b-8ce0-01334ee0867d
+      art_name: Process Discovery - Process Hacker
+      changes: Process Hacker must already be installed (ART downloads it from SourceForge and installs it silently,
+        without removing it); only the instance the test started is closed; success checks it started.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      processhacker_exe:
+        description: Process Hacker program name.
+        type: string
+        default: ProcessHacker.exe
+    dependencies:
+      - check: if (Test-Path "$Env:ProgramFiles\Process Hacker 2\#{processhacker_exe}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Process Hacker 2 is installed
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name ProcessHacker -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1057-ph-before.txt"
+        $p = Start-Process -FilePath "$Env:ProgramFiles\Process Hacker 2\#{processhacker_exe}" -PassThru
+        Start-Sleep -Seconds 3
+        if (-not $p.Id) { exit 1 }
+        exit 0
+    success_criteria: Process Hacker starts.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1057-ph-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name ProcessHacker -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1057-ph-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1057-ph-before.txt")
+        if (@(Get-Process -Name ProcessHacker -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1057-ph-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Process listing (ps, tasklist, Get-Process, Win32_Process queries, wmic process), especially filtered
+        for security tools or lsass, and process explorers such as Process Hacker and PC Hunter, which also carry
+        kernel drivers that can kill protected processes.
+      false_positives: Users and administrators list processes constantly; tasklist | findstr lsass, Process Hacker
+        or PC Hunter on a server are worth a look.
+    references:
+      - https://attack.mitre.org/techniques/T1057/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1057/T1057.yaml
+
+  - id: 0c7ee2c4-da2e-4cfc-8c14-1eda2214b10f
+    name: PC Hunter started
+    description: Starts PC Hunter, an anti-rootkit tool whose kernel driver ransomware operators use to list and kill
+      security processes.
+    source:
+      type: art
+      art_guid: b4ca838d-d013-4461-bf2c-f7132617b409
+      art_name: Process Discovery - PC Hunter
+      changes: PC Hunter comes from the hash-pinned manifest and is unpacked to the test's own folder (ART downloads
+        it from snapfiles.com into C:\Temp and leaves it); only the instance the test started is closed and the folder
+        removed, which is verified; success checks it started.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      pchunter64_exe:
+        description: PC Hunter program name.
+        type: string
+        default: PCHunter64.exe
+    dependencies:
+      - tool: pchunter
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name PCHunter64 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1057-pch-before.txt"
+        $d = "$env:TEMP\simtest-T1057-pchunter"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        Expand-Archive -Path "#{tool:pchunter}" -DestinationPath $d -Force
+        $exe = Get-ChildItem $d -Recurse -Filter "#{pchunter64_exe}" | Select-Object -First 1
+        if (-not $exe) { exit 1 }
+        $p = Start-Process -FilePath $exe.FullName -PassThru
+        Start-Sleep -Seconds 3
+        if (-not $p.Id) { exit 1 }
+        exit 0
+    success_criteria: PC Hunter starts.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1057-pch-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name PCHunter64 -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+        Remove-Item "$env:TEMP\simtest-T1057-pchunter" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1057-pchunter") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1057-pch-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1057-pch-before.txt")
+        if (@(Get-Process -Name PCHunter64 -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1057-pch-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Process listing (ps, tasklist, Get-Process, Win32_Process queries, wmic process), especially filtered
+        for security tools or lsass, and process explorers such as Process Hacker and PC Hunter, which also carry
+        kernel drivers that can kill protected processes. The PC Hunter driver loading (Sysmon 6).
+      false_positives: Users and administrators list processes constantly; tasklist | findstr lsass, Process Hacker
+        or PC Hunter on a server are worth a look.
+    references:
+      - https://attack.mitre.org/techniques/T1057/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1057/T1057.yaml
+
+  - id: 3d7dcdc4-1384-4358-8bfa-477994e32890
+    name: Task Manager started from the command line
+    description: Starts Task Manager with taskmgr.exe /7, as hands-on-keyboard attackers do to look at running processes.
+    source:
+      type: art
+      art_guid: 4fd35378-39aa-481e-b7c4-e3bf49375c67
+      art_name: Launch Taskmgr from cmd to View running processes
+      changes: Only the Task Manager the test started is closed (one already open is left alone); success checks it
+        started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name Taskmgr -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1057-taskmgr-before.txt"
+        Start-Process taskmgr.exe -ArgumentList "/7"
+        Start-Sleep -Seconds 3
+        $before = @(Get-Content "$env:TEMP\simtest-T1057-taskmgr-before.txt" -ErrorAction SilentlyContinue)
+        if (-not (Get-Process -Name Taskmgr -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id })) { exit 1 }
+        exit 0
+    success_criteria: Task Manager opens.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1057-taskmgr-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name Taskmgr -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1057-taskmgr-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1057-taskmgr-before.txt")
+        if (@(Get-Process -Name Taskmgr -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1057-taskmgr-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Process listing (ps, tasklist, Get-Process, Win32_Process queries, wmic process), especially filtered
+        for security tools or lsass, and process explorers such as Process Hacker and PC Hunter, which also carry
+        kernel drivers that can kill protected processes. Taskmgr.exe started from cmd or a remote session.
+      false_positives: Users and administrators list processes constantly; tasklist | findstr lsass, Process Hacker
+        or PC Hunter on a server are worth a look.
+    references:
+      - https://attack.mitre.org/techniques/T1057/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1057/T1057.yaml
+
+  - id: 7eac650f-3a96-4e40-801b-9f9f442f689a
+    name: Token elevation checked with GetTokenInformation
+    description: Compiles a small C# class in PowerShell that asks GetTokenInformation whether the current process
+      token is elevated, as malware does before trying to escalate.
+    source:
+      type: art
+      art_guid: 668f1d74-4bdb-4209-91e3-b31df0e4fbb7
+      art_name: Check Process Token Elevation via GetTokenInformation
+      changes: ART's code is used as is; success checks the elevation type was printed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $out = & {
+        Add-Type -TypeDefinition @'
+        using System;
+        using System.Runtime.InteropServices;
+
+        public class TokenElevationCheck
+        {
+            [DllImport("advapi32.dll", SetLastError = true)]
+            static extern bool OpenProcessToken(IntPtr ProcessHandle, uint DesiredAccess, out IntPtr TokenHandle);
+
+            [DllImport("advapi32.dll", SetLastError = true)]
+            static extern bool GetTokenInformation(IntPtr TokenHandle, int TokenInformationClass, out int TokenInformation, int TokenInformationLength, out int ReturnLength);
+
+            [DllImport("kernel32.dll")]
+            static extern IntPtr GetCurrentProcess();
+
+            [DllImport("kernel32.dll", SetLastError = true)]
+            static extern bool CloseHandle(IntPtr hObject);
+
+            const uint TOKEN_QUERY = 0x0008;
+            const int TokenElevationType = 18;
+
+            public static void Check()
+            {
+                IntPtr hToken;
+                if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, out hToken))
+                {
+                    Console.WriteLine("OpenProcessToken failed: " + Marshal.GetLastWin32Error());
+                    return;
+                }
+
+                int elevationType, returnLength;
+                if (GetTokenInformation(hToken, TokenElevationType, out elevationType, 4, out returnLength))
+                {
+                    string[] labels = { "", "Default", "Full", "Limited" };
+                    Console.WriteLine("TokenElevationType: " + labels[elevationType]);
+                }
+
+
+                CloseHandle(hToken);
+            }
+        }
+        '@
+        [TokenElevationCheck]::Check()
+        } | Out-String
+        Write-Output $out
+        if ($out -notmatch 'TokenElevationType') { exit 1 }
+        exit 0
+    success_criteria: The token's elevation type is printed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Process listing (ps, tasklist, Get-Process, Win32_Process queries, wmic process), especially filtered
+        for security tools or lsass, and process explorers such as Process Hacker and PC Hunter, which also carry
+        kernel drivers that can kill protected processes. Add-Type compiling P/Invoke code for advapi32 (4104).
+      false_positives: Users and administrators list processes constantly; tasklist | findstr lsass, Process Hacker
+        or PC Hunter on a server are worth a look.
+    references:
+      - https://attack.mitre.org/techniques/T1057/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1057/T1057.yaml
