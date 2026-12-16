@@ -399,8 +399,8 @@ tests:
       type: art
       art_guid: a138085e-bfe5-46ba-a242-74a6fb884af3
       art_name: Enumerate logged on users via CMD (Local)
-      changes: Success checks query answered; 'No User exists' (no interactive sessions, as on a server with nobody
-        logged on) still counts because the query ran.
+      changes: Success checks query printed its session table or 'No User exists' (no interactive sessions); the
+        exit code alone is not used, because query returns 1 on some Windows builds even when it lists sessions.
     platforms:
       - windows
     privilege: user
@@ -423,6 +423,7 @@ tests:
         type "%TEMP%\simtest-queryuser.txt"
         if %rc%==0 exit /b 0
         findstr /c:"No User exists" "%TEMP%\simtest-queryuser.txt" >nul && exit /b 0
+        findstr /c:"USERNAME" "%TEMP%\simtest-queryuser.txt" >nul && exit /b 0
         exit /b 1
     success_criteria: query user lists the sessions or reports there are none.
     cleanup:

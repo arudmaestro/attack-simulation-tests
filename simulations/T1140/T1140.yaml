@@ -565,7 +565,8 @@ tests:
       art_guid: 9f8b1c54-cb76-4d5e-bb1f-2f5c0e8f5a11
       art_name: Expand CAB with expand.exe
       changes: The source file is written to the test's folder instead of ART's atomics folder; success checks the
-        file was unpacked; cleanup removes the folder and is verified.
+        text came back out of the CAB (expand names a single unpacked file after the CAB, not the original); cleanup
+        removes the folder and is verified.
     platforms:
       - windows
     privilege: user
@@ -587,7 +588,7 @@ tests:
         pushd "%D%\out"
         expand "%D%\art-expand-test.cab" -F:* .
         popd
-        if not exist "%D%\out\art-expand-source.txt" exit /b 1
+        findstr /s /m /c:"hello from atomic red team" "%D%\out\*" || exit /b 1
         exit /b 0
     success_criteria: expand.exe unpacks the file from the CAB.
     cleanup:
