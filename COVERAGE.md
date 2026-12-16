@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 89 |
-| In progress | 2 |
+| Curated | 91 |
+| In progress | 0 |
 | Drafted | 0 |
 | Not started | 262 |
 | No ART coverage | 353 |
-| ART tests ported or excluded | 1276 / 1950 |
+| ART tests ported or excluded | 1279 / 1950 |
 | Original tests (beyond ART) | 1 |
-| Tests lab validated | 0 / 1263 |
+| Tests lab validated | 0 / 1266 |
 
 ## By tactic
 
@@ -26,9 +26,9 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | initial-access | 22 | 1 | 15 |
 | execution | 66 | 7 | 91 |
 | persistence | 113 | 10 | 158 |
-| privilege-escalation | 96 | 9 | 156 |
+| privilege-escalation | 96 | 10 | 155 |
 | stealth | 151 | 20 | 178 |
-| defense-impairment | 57 | 12 | 38 |
+| defense-impairment | 57 | 13 | 36 |
 | credential-access | 68 | 13 | 76 |
 | discovery | 49 | 21 | 58 |
 | lateral-movement | 23 | 0 | 28 |
@@ -444,7 +444,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1547.015 | Boot or Logon Autostart Execution: Login Items | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1548 | Abuse Elevation Control Mechanism | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1548.001](simulations/T1548.001/T1548.001.md) | Abuse Elevation Control Mechanism: Setuid and Setgid | Curated | 10 | 7 | 3 | 0 | 0 | 0/7 |
-| [T1548.002](simulations/T1548.002/T1548.002.md) | Abuse Elevation Control Mechanism: Bypass User Account Control | In progress | 28 | 27 | 0 | 1 | 0 | 0/27 |
+| [T1548.002](simulations/T1548.002/T1548.002.md) | Abuse Elevation Control Mechanism: Bypass User Account Control | Curated | 28 | 28 | 0 | 0 | 0 | 0/28 |
 | T1548.003 | Abuse Elevation Control Mechanism: Sudo and Sudo Caching | Not started | 6 | 0 | 0 | 0 | 0 | - |
 | T1548.004 | Abuse Elevation Control Mechanism: Elevated Execution with Prompt | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1548.005 | Abuse Elevation Control Mechanism: Temporary Elevated Cloud Access | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -724,7 +724,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1684 | Social Engineering | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1684.001 | Social Engineering: Impersonation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1684.002 | Social Engineering: Email Spoofing | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| [T1685](simulations/T1685/T1685.md) | Disable or Modify Tools | In progress | 79 | 76 | 1 | 2 | 0 | 0/76 |
+| [T1685](simulations/T1685/T1685.md) | Disable or Modify Tools | Curated | 79 | 78 | 1 | 0 | 0 | 0/78 |
 | [T1685.001](simulations/T1685.001/T1685.001.md) | Disable or Modify Tools: Disable or Modify Windows Event Log | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | [T1685.002](simulations/T1685.002/T1685.002.md) | Disable or Modify Tools: Disable or Modify Cloud Log | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | [T1685.003](simulations/T1685.003/T1685.003.md) | Disable or Modify Tools: Modify or Spoof Tool UI | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
