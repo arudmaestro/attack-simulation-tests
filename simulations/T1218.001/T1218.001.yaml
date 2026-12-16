@@ -35,8 +35,8 @@ tests:
         Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','hh' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1218.001-before.txt"
         Start-Process hh.exe -ArgumentList "`"#{tool:art-t1218-001-chm}`""
         Start-Sleep -Seconds 6
-        if ($before = @(Get-Content "$env:TEMP\simtest-T1218.001-before.txt" -ErrorAction SilentlyContinue)
-        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1218.001-before.txt" -ErrorAction SilentlyContinue)
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
         exit 0
     success_criteria: The help file runs its command and Calculator opens.
     cleanup:

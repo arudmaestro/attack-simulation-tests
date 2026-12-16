@@ -1,0 +1,302 @@
+attack_technique: T1012
+display_name: Query Registry
+tactics:
+  - discovery
+description: |
+  Adversaries read the registry to learn about the system: installed software, security settings, persistence locations, policies such as AlwaysInstallElevated, and how Windows was booted. reg query and PowerShell's registry provider are the usual tools.
+defenses:
+  - Alerting on bursts of registry reads across persistence and policy keys from scripts.
+tests:
+  - id: 31658879-2637-4571-8c88-b643bade8d04
+    name: Persistence and configuration keys listed with reg query
+    description: Lists more than twenty registry keys used for persistence and configuration (Run keys, Winlogon,
+      ShellServiceObjectDelayLoad, services and others) with reg query.
+    source:
+      type: art
+      art_guid: 8f7578c4-9863-4d83-875c-a565573bbdf0
+      art_name: Query Registry
+      changes: ART's queries are used as is; many of the keys do not exist on a given system, so success checks one
+        key every Windows has was read.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows"
+        reg query HKLM\Software\Microsoft\Windows\CurrentVersion\RunServicesOnce
+        reg query HKCU\Software\Microsoft\Windows\CurrentVersion\RunServicesOnce
+        reg query HKLM\Software\Microsoft\Windows\CurrentVersion\RunServices
+        reg query HKCU\Software\Microsoft\Windows\CurrentVersion\RunServices
+        reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify"
+        reg query "HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Userinit"
+        reg query "HKCU\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\\Shell"
+        reg query "HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\\Shell"
+        reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad
+        reg query HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce
+        reg query HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnceEx
+        reg query HKLM\Software\Microsoft\Windows\CurrentVersion\Run
+        reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run
+        reg query HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce
+        reg query HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run
+        reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run
+        reg query HKLM\system\currentcontrolset\services /s | findstr ImagePath 2>nul | findstr /Ri ".*\.sys$"
+        reg query HKLM\Software\Microsoft\Windows\CurrentVersion\Run
+        reg query HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot
+        reg query "HKLM\SOFTWARE\Microsoft\Active Setup\Installed Components"
+        reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup"
+        reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows" >nul || exit /b 1
+        exit /b 0
+    success_criteria: reg query reads the keys that exist.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Bursts of reg query or Get-Item/Get-ItemProperty against persistence, policy and configuration keys,
+        from scripts or unusual parents; mass COM object instantiation.
+      false_positives: Administrators, installers and inventory tools read the registry constantly; bursts across
+        many persistence keys from a script are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1012/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1012/T1012.yaml
+
+  - id: a199b054-1b39-49f3-ae6a-951b56a7ea34
+    name: Persistence and configuration keys listed with PowerShell
+    description: Lists the same persistence and configuration keys with Get-Item and Get-ChildItem.
+    source:
+      type: art
+      art_guid: 0434d081-bb32-42ce-bcbb-3548e4f2628f
+      art_name: Query Registry with Powershell cmdlets
+      changes: ART's queries are used as is (errors for keys that do not exist are expected); success checks one key
+        every Windows has was read.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: "Get-Item -Path \"HKLM:SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows\"\nGet-ChildItem -Path\
+        \ \"HKLM:SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\\" | findstr Windows\nGet-Item -Path \"HKLM:Software\\\
+        Microsoft\\Windows\\CurrentVersion\\RunServicesOnce\"\nGet-Item -Path \"HKCU:Software\\Microsoft\\Windows\\\
+        CurrentVersion\\RunServicesOnce\"\nGet-Item -Path \"HKLM:Software\\Microsoft\\Windows\\CurrentVersion\\RunServices\"\
+        \nGet-Item -Path \"HKCU:Software\\Microsoft\\Windows\\CurrentVersion\\RunServices\"\nGet-Item -Path \"HKLM:SOFTWARE\\\
+        Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Notify\"\nGet-Item -Path \"HKLM:Software\\Microsoft\\Windows\
+        \ NT\\CurrentVersion\\Winlogon\\Userinit\"\nGet-Item -Path \"HKCU:Software\\Microsoft\\Windows NT\\CurrentVersion\\\
+        Winlogon\\\\Shell\"\nGet-Item -Path \"HKLM:Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\\\Shell\"\
+        \nGet-Item -Path \"HKLM:SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ShellServiceObjectDelayLoad\"\nGet-Item\
+        \ -Path \"HKLM:Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\"\nGet-Item -Path \"HKLM:Software\\Microsoft\\\
+        Windows\\CurrentVersion\\RunOnceEx\"\nGet-Item -Path \"HKLM:Software\\Microsoft\\Windows\\CurrentVersion\\\
+        Run\"\nGet-Item -Path \"HKCU:Software\\Microsoft\\Windows\\CurrentVersion\\Run\"\nGet-Item -Path \"HKCU:Software\\\
+        Microsoft\\Windows\\CurrentVersion\\RunOnce\"\nGet-Item -Path \"HKLM:Software\\Microsoft\\Windows\\CurrentVersion\\\
+        Policies\\Explorer\\Run\"\nGet-Item -Path \"HKCU:Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\\
+        Explorer\\Run\"\nGet-ChildItem -Path \"HKLM:system\\currentcontrolset\\services\" \nGet-Item -Path \"HKLM:Software\\\
+        Microsoft\\Windows\\CurrentVersion\\Run\"\nGet-Item -Path \"HKLM:SYSTEM\\CurrentControlSet\\Control\\SafeBoot\"\
+        \nGet-ChildItem -Path \"HKLM:SOFTWARE\\Microsoft\\Active Setup\\Installed Components\"\nGet-ChildItem -Path\
+        \ \"HKLM:SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Group Policy\\Scripts\\Startup\"\nif (-not (Get-Item\
+        \ -Path \"HKLM:SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows\" -ErrorAction SilentlyContinue))\
+        \ { exit 1 }\nexit 0\n"
+    success_criteria: PowerShell reads the keys that exist.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Bursts of reg query or Get-Item/Get-ItemProperty against persistence, policy and configuration keys,
+        from scripts or unusual parents; mass COM object instantiation.
+      false_positives: Administrators, installers and inventory tools read the registry constantly; bursts across
+        many persistence keys from a script are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1012/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1012/T1012.yaml
+
+  - id: 92c1128d-2857-4c0a-9aee-a18620894fc8
+    name: COM classes enumerated and instantiated with PowerShell
+    description: Lists the CLSIDs under HKEY_CLASSES_ROOT\CLSID and creates an instance of each to record its members,
+      as attackers do to find COM objects to abuse.
+    source:
+      type: art
+      art_guid: 0d80d088-a84c-4353-af1a-fc8b439f1564
+      art_name: Enumerate COM Objects in Registry with Powershell
+      changes: Limited to the first max_clsids classes (300 by default; 0 means all, as in ART), because creating
+        every COM object takes a long time and can start their server programs; the files go to TEMP and are removed
+        in cleanup, which is verified; success checks members were recorded.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      max_clsids:
+        description: How many CLSIDs to try (0 = all).
+        type: string
+        default: '300'
+    execute:
+      shell: powershell
+      command: |
+        New-PSDrive -PSProvider registry -Root HKEY_CLASSES_ROOT -Name HKCR -ErrorAction SilentlyContinue | Out-Null
+        $all = Get-ChildItem -Path HKCR:\CLSID -Name | Select-Object -Skip 1
+        if (#{max_clsids} -gt 0) { $all = $all | Select-Object -First #{max_clsids} }
+        $all | Set-Content "$env:TEMP\simtest-T1012-clsids.txt"
+        $position = 0
+        foreach ($CLSID in Get-Content "$env:TEMP\simtest-T1012-clsids.txt") {
+          try {
+            "------------" | Out-File "$env:TEMP\simtest-T1012-com.txt" -Append
+            $CLSID | Out-File "$env:TEMP\simtest-T1012-com.txt" -Append
+            $handle = [activator]::CreateInstance([type]::GetTypeFromCLSID($CLSID))
+            $handle | Get-Member -ErrorAction SilentlyContinue | Out-File "$env:TEMP\simtest-T1012-com.txt" -Append
+            $position += 1
+          } catch {}
+        }
+        Write-Output "$position COM objects created"
+        if ($position -eq 0) { exit 1 }
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: COM objects are created and their members recorded.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1012-com.txt" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1012-clsids.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1012-com.txt") -or (Test-Path "$env:TEMP\simtest-T1012-clsids.txt"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Bursts of reg query or Get-Item/Get-ItemProperty against persistence, policy and configuration keys,
+        from scripts or unusual parents; mass COM object instantiation.
+      false_positives: Administrators, installers and inventory tools read the registry constantly; bursts across
+        many persistence keys from a script are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1012/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1012/T1012.yaml
+
+  - id: 92f8488b-51d8-4b7b-b920-9b98dc2eec34
+    name: AlwaysInstallElevated policy checked with reg query
+    description: Checks whether AlwaysInstallElevated is set for the user and the machine, which would let any user
+      install MSI packages as SYSTEM.
+    source:
+      type: art
+      art_guid: 6fb4c4c5-f949-4fd2-8af5-ddbc61595223
+      art_name: Reg query for AlwaysInstallElevated status
+      changes: The value is absent on most systems, so reg query reporting it missing is a normal result; success
+        checks reg.exe ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        reg query HKCU\SOFTWARE\Policies\Microsoft\Windows\Installer /v AlwaysInstallElevated
+        reg query HKLM\SOFTWARE\Policies\Microsoft\Windows\Installer /v AlwaysInstallElevated
+        where reg.exe >nul || exit /b 1
+        exit /b 0
+    success_criteria: reg.exe reports the AlwaysInstallElevated values or their absence.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Bursts of reg query or Get-Item/Get-ItemProperty against persistence, policy and configuration keys,
+        from scripts or unusual parents; mass COM object instantiation. AlwaysInstallElevated checks are part of privilege
+        escalation scripts (PowerUp, winPEAS).
+      false_positives: Administrators, installers and inventory tools read the registry constantly; bursts across
+        many persistence keys from a script are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1012/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1012/T1012.yaml
+
+  - id: a9efc013-7037-4e6c-ae65-54b404d9e66c
+    name: Software Inventory Logging status read with reg query
+    description: Reads whether Windows Server's Software Inventory Logging is collecting, which attackers check before
+      acting.
+    source:
+      type: art
+      art_guid: 5c784969-1d43-4ac7-8c3d-ed6d025ed10d
+      art_name: Check Software Inventory Logging (SIL) status via Registry
+      changes: The key exists only on Windows Server, so reg query reporting it missing is a normal result elsewhere;
+        success checks reg.exe ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        reg.exe query hklm\software\microsoft\windows\softwareinventorylogging /v collectionstate /reg:64
+        where reg.exe >nul || exit /b 1
+        exit /b 0
+    success_criteria: reg.exe reports the value or its absence.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Bursts of reg query or Get-Item/Get-ItemProperty against persistence, policy and configuration keys,
+        from scripts or unusual parents; mass COM object instantiation.
+      false_positives: Administrators, installers and inventory tools read the registry constantly; bursts across
+        many persistence keys from a script are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1012/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1012/T1012.yaml
+
+  - id: ae9037c1-f2bb-4d7d-88b4-edc42cf44b7f
+    name: Boot options read from SystemStartOptions
+    description: Reads the boot options Windows started with (for example whether test signing or debugging is on)
+      from SystemStartOptions.
+    source:
+      type: art
+      art_guid: 96257079-cdc1-4aba-8705-3146e94b6dce
+      art_name: Inspect SystemStartOptions Value in Registry
+      changes: Success checks the value was read.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        reg.exe query HKLM\SYSTEM\CurrentControlSet\Control /v SystemStartOptions || exit /b 1
+    success_criteria: reg.exe returns the boot options.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Bursts of reg query or Get-Item/Get-ItemProperty against persistence, policy and configuration keys,
+        from scripts or unusual parents; mass COM object instantiation.
+      false_positives: Administrators, installers and inventory tools read the registry constantly; bursts across
+        many persistence keys from a script are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1012/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1012/T1012.yaml

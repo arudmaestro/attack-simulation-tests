@@ -48,6 +48,7 @@ pip install -e ".[all,dev]"        # or just: pip install -e .   (extras: winrm,
 cp config/config.example.yaml config/config.yaml
 
 simtest validate                   # check every simulation file
+simtest lint-scripts               # parse every script (sh/bash -n; PowerShell's parser if PowerShell is installed)
 simtest list --platform windows    # what's available
 simtest show T1003.001             # full detail of a technique's tests
 simtest run -t T1003.001 --dry-run # print the exact commands without running anything
@@ -165,7 +166,7 @@ A test is accepted into `simulations/` only if it passes the schema and these ru
 5. If it needs a tool, add it to `deps/manifest.yaml` with a verified sha256 and list it under `dependencies`.
 6. Quote any one-line value that contains ` #{`, because YAML treats ` #` as the start of a comment. `simtest validate` catches this.
 7. Add a `description` (and optionally `defenses`) at the top of the file, then run `simtest docs -t <technique>` to generate its Markdown page. Never edit the `.md` by hand: edit the YAML and regenerate. CI fails if a page is out of date.
-8. Run `simtest validate`, `pytest`, and `simtest run -t <technique> --dry-run`.
+8. Run `simtest validate`, `simtest lint-scripts`, `pytest`, and `simtest run -t <technique> --dry-run`. CI also parses every PowerShell script with Windows PowerShell 5.1.
 
 ## Safety model
 

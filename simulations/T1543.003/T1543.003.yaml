@@ -1,0 +1,434 @@
+attack_technique: T1543.003
+display_name: 'Create or Modify System Process: Windows Service'
+tactics:
+  - persistence
+  - privilege-escalation
+description: |
+  Adversaries create Windows services, or change existing ones, to run their code as SYSTEM at boot or on demand: with sc.exe, PowerShell, WMI or the registry, locally or on other hosts, sometimes as service DLLs hosted in svchost (TinyTurla).
+defenses:
+  - Alerting on new services and on ImagePath and ServiceDll changes.
+  - Restricting who can create and configure services.
+tests:
+  - id: 5df0a580-15ae-4170-abe5-b81168cf6a96
+    name: Fax service binary path pointed at PowerShell
+    description: Changes the Fax service's binary path to a PowerShell command with sc config and starts it, so PowerShell
+      runs as SYSTEM.
+    source:
+      type: art
+      art_guid: ed366cde-7d12-49df-a833-671904770b9f
+      art_name: Modify Fax service to run PowerShell
+      changes: The service's original ImagePath is saved and restored exactly by the runner (ART restores a fixed
+        path, which may differ); runs only if the service exists and is stopped; sc start waits about 30 seconds and
+        then reports that the service did not respond, which is expected; the PowerShell it starts stays open (-noexit,
+        as in ART), so cleanup stops the PowerShell process with the test's command line; success checks that PowerShell
+        process started.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Stopped service to hijack.
+        type: string
+        default: Fax
+    dependencies:
+      - check: if ((Get-Service -Name "#{service_name}" -ErrorAction SilentlyContinue).Status -eq "Stopped") { exit
+          0 } else { exit 1 }
+        shell: powershell
+        description: The service exists and is stopped (a running service is never hijacked)
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\#{service_name}
+        value: ImagePath
+    execute:
+      shell: cmd
+      command: |
+        sc config #{service_name} binPath= "C:\windows\system32\WindowsPowerShell\v1.0\powershell.exe -noexit -c \"write-host 'T1543.003 Test'\"" || exit /b 1
+        reg query HKLM\SYSTEM\CurrentControlSet\Services\#{service_name} /v ImagePath
+        sc start #{service_name}
+        powershell -NoProfile -Command "for ($i = 0; $i -lt 15; $i++) { if (Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*-noexit*T1543.003 Test*' }) { exit 0 }; Start-Sleep -Seconds 1 }; exit 1" || exit /b 1
+        exit /b 0
+      timeout_seconds: 300
+    success_criteria: PowerShell runs as the service.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like "*-noexit*T1543.003 Test*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+      verify: if (Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne
+        $PID -and $_.CommandLine -like "*-noexit*T1543.003 Test*" }) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Service creation and changes: System 7045 and Security 4697 (new service), 7040 (start type changed),
+        Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services (ImagePath, ServiceDll), sc.exe create/config and New-Service
+        in process telemetry, services whose binary is a script host or lives outside Program Files and System32,
+        and new svchost groups. Check ImagePath under HKLM\SYSTEM\CurrentControlSet\Services for the change.'
+      false_positives: Installers create services all the time; services pointing at PowerShell, user-writable paths
+        or new svchost groups are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1543/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1543.003/T1543.003.yaml
+
+  - id: 1898ee5d-537d-4d7d-a009-92befb64c738
+    name: Service created and started with sc.exe
+    description: Creates an auto-start service for ART's AtomicService.exe (a do-nothing .NET service) with sc.exe
+      and starts it.
+    source:
+      type: art
+      art_guid: 981e2942-e433-44e9-afc1-8c957a1496b6
+      art_name: Service Installation CMD
+      changes: ART's start=auto type=own lacks the space sc.exe needs after each =, so its service was never created;
+        AtomicService.exe comes from the hash-pinned manifest; the service name must be free beforehand; success checks
+        the service is running; cleanup stops and deletes it and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_type:
+        description: Service type for sc.exe.
+        type: string
+        default: own
+      startup_type:
+        description: Start type for sc.exe.
+        type: string
+        default: auto
+      service_name:
+        description: Name of the service.
+        type: string
+        default: SimTestService_CMD
+    dependencies:
+      - tool: art-atomicservice
+      - check: |
+          sc.exe query "#{service_name}" >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: 'No service named #{service_name} exists'
+    execute:
+      shell: cmd
+      command: |
+        sc.exe create #{service_name} binPath= "#{tool:art-atomicservice}" start= #{startup_type} type= #{service_type} || exit /b 1
+        sc.exe start #{service_name}
+        for /l %%i in (1,1,10) do sc.exe query #{service_name} | findstr /c:"RUNNING" >nul && exit /b 0 & ping -n 2 127.0.0.1 >nul
+        exit /b 1
+    success_criteria: The service is created and running.
+    cleanup:
+      shell: cmd
+      command: |
+        sc.exe stop #{service_name} >nul 2>&1
+        sc.exe delete #{service_name} >nul 2>&1
+        exit /b 0
+      verify: |
+        sc.exe query #{service_name} >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'Service creation and changes: System 7045 and Security 4697 (new service), 7040 (start type changed),
+        Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services (ImagePath, ServiceDll), sc.exe create/config and New-Service
+        in process telemetry, services whose binary is a script host or lives outside Program Files and System32,
+        and new svchost groups.'
+      false_positives: Installers create services all the time; services pointing at PowerShell, user-writable paths
+        or new svchost groups are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1543/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1543.003/T1543.003.yaml
+
+  - id: 03d217a8-0c10-4090-9315-3f03c02bbf01
+    name: Service created and started with New-Service
+    description: Creates a service for ART's AtomicService.exe with New-Service and starts it.
+    source:
+      type: art
+      art_guid: 491a4af6-a521-4b74-b23b-f7b3f1ee9e77
+      art_name: Service Installation PowerShell
+      changes: AtomicService.exe comes from the hash-pinned manifest; the service name must be free beforehand; success
+        checks the service is running; cleanup stops and deletes it and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Name of the service.
+        type: string
+        default: SimTestService_PowerShell
+    dependencies:
+      - tool: art-atomicservice
+      - check: |
+          sc.exe query "#{service_name}" >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: 'No service named #{service_name} exists'
+    execute:
+      shell: powershell
+      command: |
+        New-Service -Name "#{service_name}" -BinaryPathName "#{tool:art-atomicservice}" -ErrorAction Stop | Out-Null
+        Start-Service -Name "#{service_name}" -ErrorAction Stop
+        if ((Get-Service -Name "#{service_name}").Status -ne "Running") { exit 1 }
+        exit 0
+    success_criteria: The service is created and running.
+    cleanup:
+      shell: cmd
+      command: |
+        sc.exe stop #{service_name} >nul 2>&1
+        sc.exe delete #{service_name} >nul 2>&1
+        exit /b 0
+      verify: |
+        sc.exe query #{service_name} >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'Service creation and changes: System 7045 and Security 4697 (new service), 7040 (start type changed),
+        Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services (ImagePath, ServiceDll), sc.exe create/config and New-Service
+        in process telemetry, services whose binary is a script host or lives outside Program Files and System32,
+        and new svchost groups.'
+      false_positives: Installers create services all the time; services pointing at PowerShell, user-writable paths
+        or new svchost groups are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1543/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1543.003/T1543.003.yaml
+
+  - id: b88e7200-7ebb-4651-b903-9e6daa735aee
+    name: TinyTurla-style W64Time service hosted in svchost
+    description: Copies ART's W64Time.dll into System32 and registers it as a service DLL in a new svchost group (TimeService),
+      with TinyTurla's display name, description and configuration values, then starts it. The DLL only writes C:\ART_W64Time.txt.
+    source:
+      type: art
+      art_guid: ef0581fd-528e-4662-87bc-4c2affb86940
+      art_name: TinyTurla backdoor service w64time
+      changes: The TimeService svchost group value is saved and restored by the runner (ART deletes it); W64Time.dll
+        comes from the hash-pinned manifest; the service and DLL must not exist beforehand; success checks the DLL
+        ran (C:\ART_W64Time.txt was written), which ART never checks or removes; cleanup stops and deletes the service,
+        removes the DLL and the file, and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1543-003-w64time
+      - check: |
+          sc.exe query "W64Time" >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: No service named W64Time exists
+      - check: |
+          if exist "%systemroot%\system32\w64time.dll" exit /b 1
+          if exist C:\ART_W64Time.txt exit /b 1
+          exit /b 0
+        shell: cmd
+        description: w64time.dll and C:\ART_W64Time.txt do not exist
+    registry:
+      - key: HKLM\Software\Microsoft\Windows NT\CurrentVersion\Svchost
+        value: TimeService
+    execute:
+      shell: cmd
+      command: |
+        copy /y "#{tool:art-t1543-003-w64time}" "%systemroot%\system32\w64time.dll" || exit /b 1
+        sc create W64Time binPath= "c:\Windows\System32\svchost.exe -k TimeService" type= share start= auto || exit /b 1
+        sc config W64Time DisplayName= "Windows 64 Time"
+        sc description W64Time "Maintain date and time synch on all clients and services in the network"
+        reg add "HKLM\Software\Microsoft\Windows NT\CurrentVersion\Svchost" /v TimeService /t REG_MULTI_SZ /d "W64Time" /f || exit /b 1
+        reg add "HKLM\SYSTEM\CurrentControlSet\Services\W64Time\Parameters" /v ServiceDll /t REG_EXPAND_SZ /d "%systemroot%\system32\w64time.dll" /f || exit /b 1
+        reg add "HKLM\SYSTEM\CurrentControlSet\Services\W64Time\Parameters" /v Hosts /t REG_SZ /d "127.0.0.1" /f
+        reg add "HKLM\SYSTEM\CurrentControlSet\Services\W64Time\Parameters" /v Security /t REG_SZ /d "127.0.0.1" /f
+        reg add "HKLM\SYSTEM\CurrentControlSet\Services\W64Time\Parameters" /v TimeLong /t REG_DWORD /d 300000 /f
+        reg add "HKLM\SYSTEM\CurrentControlSet\Services\W64Time\Parameters" /v TimeShort /t REG_DWORD /d 5000 /f
+        sc start W64Time
+        for /l %%i in (1,1,10) do if not exist C:\ART_W64Time.txt ping -n 2 127.0.0.1 >nul
+        if not exist C:\ART_W64Time.txt exit /b 1
+        exit /b 0
+    success_criteria: The service DLL runs in svchost and writes its marker file.
+    cleanup:
+      shell: cmd
+      command: |
+        sc stop W64Time >nul 2>&1
+        ping -n 4 127.0.0.1 >nul
+        sc.exe delete W64Time >nul 2>&1
+        for /l %%i in (1,1,10) do if exist "%systemroot%\system32\w64time.dll" (del /f /q "%systemroot%\system32\w64time.dll" >nul 2>&1 & ping -n 2 127.0.0.1 >nul)
+        del /f /q C:\ART_W64Time.txt >nul 2>&1
+        exit /b 0
+      verify: |
+        sc.exe query W64Time >nul 2>&1 && exit /b 1
+        if exist "%systemroot%\system32\w64time.dll" exit /b 1
+        if exist C:\ART_W64Time.txt exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'Service creation and changes: System 7045 and Security 4697 (new service), 7040 (start type changed),
+        Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services (ImagePath, ServiceDll), sc.exe create/config and New-Service
+        in process telemetry, services whose binary is a script host or lives outside Program Files and System32,
+        and new svchost groups. A ServiceDll in System32 that is not signed by Microsoft, and svchost groups that
+        are not Windows'' own.'
+      false_positives: None for W64Time.
+    references:
+      - https://attack.mitre.org/techniques/T1543/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1543.003/T1543.003.yaml
+      - https://blog.talosintelligence.com/2021/09/tinyturla.html
+
+  - id: cc4e19ed-31b1-4a40-b21f-4af994edc31b
+    name: Service created and started on a host with sc.exe \\host
+    description: Creates and starts a service on a host through sc.exe \\host, the way attackers start payloads remotely.
+      The binary path must exist on that host; with the default localhost it is the staged AtomicService.exe.
+    source:
+      type: art
+      art_guid: fb4151a2-db33-4f8c-b7f8-78ea8790f961
+      art_name: Remote Service Installation CMD
+      changes: ART's start=auto type=own lacks the space sc.exe needs after each =; the service name must be free
+        beforehand on the host; success checks the service is running; cleanup stops and deletes it on the host and
+        is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      service_type:
+        description: Service type for sc.exe.
+        type: string
+        default: own
+      startup_type:
+        description: Start type for sc.exe.
+        type: string
+        default: auto
+      service_name:
+        description: Name of the service.
+        type: string
+        default: SimTestService_Remote
+      remote_host:
+        description: Host to create the service on.
+        type: string
+        default: localhost
+    dependencies:
+      - tool: art-atomicservice
+      - check: |
+          sc.exe \\#{remote_host} query "#{service_name}" >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: No service with that name exists on the host
+    execute:
+      shell: cmd
+      command: |
+        sc.exe \\#{remote_host} create #{service_name} binPath= "#{tool:art-atomicservice}" start= #{startup_type} type= #{service_type} || exit /b 1
+        sc.exe \\#{remote_host} start #{service_name}
+        for /l %%i in (1,1,10) do sc.exe \\#{remote_host} query #{service_name} | findstr /c:"RUNNING" >nul && exit /b 0 & ping -n 2 127.0.0.1 >nul
+        exit /b 1
+    success_criteria: The service is created and running on the host.
+    cleanup:
+      shell: cmd
+      command: |
+        sc.exe \\#{remote_host} stop #{service_name} >nul 2>&1
+        sc.exe \\#{remote_host} delete #{service_name} >nul 2>&1
+        exit /b 0
+      verify: |
+        sc.exe \\#{remote_host} query #{service_name} >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'Service creation and changes: System 7045 and Security 4697 (new service), 7040 (start type changed),
+        Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services (ImagePath, ServiceDll), sc.exe create/config and New-Service
+        in process telemetry, services whose binary is a script host or lives outside Program Files and System32,
+        and new svchost groups. Service creation over RPC from another host (4697 with the remote account, 5145 for
+        svcctl).'
+      false_positives: Installers create services all the time; services pointing at PowerShell, user-writable paths
+        or new svchost groups are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1543/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1543.003/T1543.003.yaml
+
+  - id: a3c734e2-837e-43a3-b9ca-eace67ae48dc
+    name: Fax service binary path pointed at notepad.exe with PowerShell
+    description: Changes a service's binary path to notepad.exe through WMI's Win32_Service.Change and starts it,
+      so notepad.exe runs as SYSTEM.
+    source:
+      type: art
+      art_guid: 1f896ce4-8070-4959-8a25-2658856a70c9
+      art_name: Modify Service to Run Arbitrary Binary (Powershell)
+      changes: ART calls Set-ServiceBinaryPath, which exists only when PowerUp is loaded, so its test failed on a
+        normal system; this test uses Win32_Service.Change; the original ImagePath is saved and restored exactly by
+        the runner; runs only if the service exists and is stopped; Start-Service waits about 30 seconds and then
+        fails because notepad.exe is not a service, which is expected; success checks a new notepad.exe started; cleanup
+        stops only the notepad processes the test started.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Stopped service to hijack.
+        type: string
+        default: fax
+      new_bin_path:
+        description: Binary the service should run.
+        type: string
+        default: $env:windir\system32\notepad.exe
+    dependencies:
+      - check: if ((Get-Service -Name "#{service_name}" -ErrorAction SilentlyContinue).Status -eq "Stopped") { exit
+          0 } else { exit 1 }
+        shell: powershell
+        description: The service exists and is stopped (a running service is never hijacked)
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\#{service_name}
+        value: ImagePath
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1543.003-notepad-before.txt"
+        $s = Get-CimInstance Win32_Service -Filter "Name='#{service_name}'"
+        $r = Invoke-CimMethod -InputObject $s -MethodName Change -Arguments @{ PathName = "#{new_bin_path}" }
+        if ($r.ReturnValue -ne 0) { Write-Error "Change returned $($r.ReturnValue)"; exit 1 }
+        Write-Output "ImagePath: $((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\#{service_name}").ImagePath)"
+        Start-Service -Name "#{service_name}" -ErrorAction SilentlyContinue
+        $n = 0
+        for ($i = 0; $i -lt 20; $i++) { $n = @(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1543.003-notepad-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: notepad.exe runs as the service.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1543.003-notepad-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1543.003-notepad-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1543.003-notepad-before.txt")
+        if (@(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1543.003-notepad-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Service creation and changes: System 7045 and Security 4697 (new service), 7040 (start type changed),
+        Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services (ImagePath, ServiceDll), sc.exe create/config and New-Service
+        in process telemetry, services whose binary is a script host or lives outside Program Files and System32,
+        and new svchost groups.'
+      false_positives: Installers create services all the time; services pointing at PowerShell, user-writable paths
+        or new svchost groups are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1543/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1543.003/T1543.003.yaml

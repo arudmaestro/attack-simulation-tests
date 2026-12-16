@@ -1,0 +1,355 @@
+attack_technique: T1055.009
+display_name: 'Process Injection: Proc Memory'
+tactics:
+  - privilege-escalation
+  - stealth
+description: |
+  Adversaries inject code into Linux processes by writing to /proc/<pid>/mem, after reading /proc/<pid>/maps to find code, stack or the Global Offset Table. The target then runs their code under its own identity. Each test here injects only into a child process it forks itself.
+defenses:
+  - Restricting ptrace (kernel.yama.ptrace_scope) and auditing opens of /proc/*/mem for writing.
+tests:
+  - id: 53009f99-2c2f-4f8d-84e8-6d4099f057dc
+    name: '/proc/<pid>/mem injection: Inplace Instruction Overwrite'
+    description: Compiles and runs ART's inplace instruction overwrite program, which forks a child and, through /proc/<child>/mem,
+      overwrites the instruction the child is about to run with shellcode. The injected code creates /tmp/pwned.
+    source:
+      type: art
+      art_guid: 50859b3b-b088-4c7b-973d-03a0365a9bf9
+      art_name: Inplace Instruction Overwrite
+      changes: ART's C source comes from the hash-pinned manifest at the commit ART uses and is compiled with ART's
+        flags in a private temporary folder, which is deleted afterwards (ART builds into its own bin folder); gcc
+        must already be installed (ART installs it with apt-get); x86-64 only, as the shellcode is; success checks
+        /tmp/pwned was created; cleanup removes it and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1055-009-inplace
+      - check: command -v gcc >/dev/null 2>&1
+        shell: sh
+        description: gcc is installed
+      - check: '[ "$(uname -m)" = x86_64 ]'
+        shell: sh
+        description: The host is x86-64
+      - check: '[ ! -e /tmp/pwned ]'
+        shell: sh
+        description: /tmp/pwned does not exist
+    execute:
+      shell: sh
+      command: |
+        d=$(mktemp -d) || exit 1
+        cp "#{tool:art-t1055-009-inplace}" "$d/src.c" || { rm -rf "$d"; exit 1; }
+        gcc -O2 -Wall "$d/src.c" -o "$d/inject" || { rm -rf "$d"; exit 1; }
+        "$d/inject"
+        rm -rf "$d"
+        [ -f /tmp/pwned ] || exit 1
+    success_criteria: The injected code runs in the child and creates /tmp/pwned.
+    cleanup:
+      shell: sh
+      command: rm -f /tmp/pwned
+      verify: '[ ! -e /tmp/pwned ]'
+    analyst_notes:
+      triage: Writes to another process's /proc/<pid>/mem (auditd open with O_RDWR on /proc/*/mem, EDR process-tampering
+        events), reads of /proc/<pid>/maps and /proc/<pid>/syscall by unrelated processes, and a process doing something
+        its code never does (here, creating /tmp/pwned).
+      false_positives: Debuggers (gdb), profilers and some security agents read or write /proc/<pid>/mem; compilers
+        and short-lived binaries in /tmp doing so are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1055/009/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.009/T1055.009.yaml
+
+  - id: 1b3492aa-82fb-4eeb-aa67-a49786ce606f
+    name: '/proc/<pid>/mem injection: Instruction Overwrite Jump'
+    description: Compiles and runs ART's instruction overwrite jump program, which forks a child and, through /proc/<child>/mem,
+      overwrites an instruction with a jump to shellcode written elsewhere in the child. The injected code creates
+      /tmp/pwned.
+    source:
+      type: art
+      art_guid: 3f452c87-25b5-47c0-81d8-01908df1b927
+      art_name: Instruction Overwrite Jump
+      changes: ART's C source comes from the hash-pinned manifest at the commit ART uses and is compiled with ART's
+        flags in a private temporary folder, which is deleted afterwards (ART builds into its own bin folder); gcc
+        must already be installed (ART installs it with apt-get); x86-64 only, as the shellcode is; success checks
+        /tmp/pwned was created; cleanup removes it and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1055-009-jump
+      - check: command -v gcc >/dev/null 2>&1
+        shell: sh
+        description: gcc is installed
+      - check: '[ "$(uname -m)" = x86_64 ]'
+        shell: sh
+        description: The host is x86-64
+      - check: '[ ! -e /tmp/pwned ]'
+        shell: sh
+        description: /tmp/pwned does not exist
+    execute:
+      shell: sh
+      command: |
+        d=$(mktemp -d) || exit 1
+        cp "#{tool:art-t1055-009-jump}" "$d/src.c" || { rm -rf "$d"; exit 1; }
+        gcc -O2 -Wall "$d/src.c" -o "$d/inject" || { rm -rf "$d"; exit 1; }
+        "$d/inject"
+        rm -rf "$d"
+        [ -f /tmp/pwned ] || exit 1
+    success_criteria: The injected code runs in the child and creates /tmp/pwned.
+    cleanup:
+      shell: sh
+      command: rm -f /tmp/pwned
+      verify: '[ ! -e /tmp/pwned ]'
+    analyst_notes:
+      triage: Writes to another process's /proc/<pid>/mem (auditd open with O_RDWR on /proc/*/mem, EDR process-tampering
+        events), reads of /proc/<pid>/maps and /proc/<pid>/syscall by unrelated processes, and a process doing something
+        its code never does (here, creating /tmp/pwned).
+      false_positives: Debuggers (gdb), profilers and some security agents read or write /proc/<pid>/mem; compilers
+        and short-lived binaries in /tmp doing so are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1055/009/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.009/T1055.009.yaml
+
+  - id: 5392a736-3a87-414f-9ebb-b65370a75be8
+    name: '/proc/<pid>/mem injection: GOT Injection'
+    description: Compiles and runs ART's got injection program, which forks a child and, through /proc/<child>/mem,
+      overwrites an entry in the child's Global Offset Table so a library call jumps to shellcode. The injected code
+      creates /tmp/pwned.
+    source:
+      type: art
+      art_guid: 4383bbd3-aa6c-49fd-a1a9-cf112c95982c
+      art_name: GOT Injection
+      changes: ART's C source comes from the hash-pinned manifest at the commit ART uses and is compiled with ART's
+        flags in a private temporary folder, which is deleted afterwards (ART builds into its own bin folder); gcc
+        must already be installed (ART installs it with apt-get); x86-64 only, as the shellcode is; success checks
+        /tmp/pwned was created; cleanup removes it and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1055-009-got
+      - check: command -v gcc >/dev/null 2>&1
+        shell: sh
+        description: gcc is installed
+      - check: '[ "$(uname -m)" = x86_64 ]'
+        shell: sh
+        description: The host is x86-64
+      - check: '[ ! -e /tmp/pwned ]'
+        shell: sh
+        description: /tmp/pwned does not exist
+    execute:
+      shell: sh
+      command: |
+        d=$(mktemp -d) || exit 1
+        cp "#{tool:art-t1055-009-got}" "$d/src.c" || { rm -rf "$d"; exit 1; }
+        gcc -O2 -Wall "$d/src.c" -o "$d/inject" || { rm -rf "$d"; exit 1; }
+        "$d/inject"
+        rm -rf "$d"
+        [ -f /tmp/pwned ] || exit 1
+    success_criteria: The injected code runs in the child and creates /tmp/pwned.
+    cleanup:
+      shell: sh
+      command: rm -f /tmp/pwned
+      verify: '[ ! -e /tmp/pwned ]'
+    analyst_notes:
+      triage: Writes to another process's /proc/<pid>/mem (auditd open with O_RDWR on /proc/*/mem, EDR process-tampering
+        events), reads of /proc/<pid>/maps and /proc/<pid>/syscall by unrelated processes, and a process doing something
+        its code never does (here, creating /tmp/pwned).
+      false_positives: Debuggers (gdb), profilers and some security agents read or write /proc/<pid>/mem; compilers
+        and short-lived binaries in /tmp doing so are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1055/009/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.009/T1055.009.yaml
+
+  - id: 018d3fd6-6b05-4728-84d3-bbea37b1727d
+    name: '/proc/<pid>/mem injection: Return Address Overwrite'
+    description: Compiles and runs ART's return address overwrite program, which forks a child and, through /proc/<child>/mem,
+      overwrites a return address on the child's stack so it returns into shellcode. The injected code creates /tmp/pwned.
+    source:
+      type: art
+      art_guid: 5fabf878-7dd4-48d3-9995-408fac68e166
+      art_name: Return Address Overwrite
+      changes: ART's C source comes from the hash-pinned manifest at the commit ART uses and is compiled with ART's
+        flags in a private temporary folder, which is deleted afterwards (ART builds into its own bin folder); gcc
+        must already be installed (ART installs it with apt-get); x86-64 only, as the shellcode is; success checks
+        /tmp/pwned was created; cleanup removes it and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1055-009-retaddr
+      - check: command -v gcc >/dev/null 2>&1
+        shell: sh
+        description: gcc is installed
+      - check: '[ "$(uname -m)" = x86_64 ]'
+        shell: sh
+        description: The host is x86-64
+      - check: '[ ! -e /tmp/pwned ]'
+        shell: sh
+        description: /tmp/pwned does not exist
+    execute:
+      shell: sh
+      command: |
+        d=$(mktemp -d) || exit 1
+        cp "#{tool:art-t1055-009-retaddr}" "$d/src.c" || { rm -rf "$d"; exit 1; }
+        gcc -O2 -Wall "$d/src.c" -o "$d/inject" || { rm -rf "$d"; exit 1; }
+        "$d/inject"
+        rm -rf "$d"
+        [ -f /tmp/pwned ] || exit 1
+    success_criteria: The injected code runs in the child and creates /tmp/pwned.
+    cleanup:
+      shell: sh
+      command: rm -f /tmp/pwned
+      verify: '[ ! -e /tmp/pwned ]'
+    analyst_notes:
+      triage: Writes to another process's /proc/<pid>/mem (auditd open with O_RDWR on /proc/*/mem, EDR process-tampering
+        events), reads of /proc/<pid>/maps and /proc/<pid>/syscall by unrelated processes, and a process doing something
+        its code never does (here, creating /tmp/pwned).
+      false_positives: Debuggers (gdb), profilers and some security agents read or write /proc/<pid>/mem; compilers
+        and short-lived binaries in /tmp doing so are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1055/009/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.009/T1055.009.yaml
+
+  - id: d360f8b6-252e-4db2-878d-5367460c87ef
+    name: '/proc/<pid>/mem injection: ROP chain Mprotect Return Address Overwrite'
+    description: Compiles and runs ART's rop chain mprotect return address overwrite program, which forks a child
+      and, through /proc/<child>/mem, builds a ROP chain that calls mprotect to make shellcode executable, then returns
+      into it. The injected code creates /tmp/pwned.
+    source:
+      type: art
+      art_guid: 3d9e332e-60c9-407a-af4c-a9ae43c4f1d0
+      art_name: ROP chain Mprotect Return Address Overwrite
+      changes: ART's C source comes from the hash-pinned manifest at the commit ART uses and is compiled with ART's
+        flags in a private temporary folder, which is deleted afterwards (ART builds into its own bin folder); gcc
+        must already be installed (ART installs it with apt-get); x86-64 only, as the shellcode is; success checks
+        /tmp/pwned was created; cleanup removes it and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1055-009-rop-mprotect
+      - check: command -v gcc >/dev/null 2>&1
+        shell: sh
+        description: gcc is installed
+      - check: '[ "$(uname -m)" = x86_64 ]'
+        shell: sh
+        description: The host is x86-64
+      - check: '[ ! -e /tmp/pwned ]'
+        shell: sh
+        description: /tmp/pwned does not exist
+    execute:
+      shell: sh
+      command: |
+        d=$(mktemp -d) || exit 1
+        cp "#{tool:art-t1055-009-rop-mprotect}" "$d/src.c" || { rm -rf "$d"; exit 1; }
+        gcc -O2 -Wall "$d/src.c" -o "$d/inject" || { rm -rf "$d"; exit 1; }
+        "$d/inject"
+        rm -rf "$d"
+        [ -f /tmp/pwned ] || exit 1
+    success_criteria: The injected code runs in the child and creates /tmp/pwned.
+    cleanup:
+      shell: sh
+      command: rm -f /tmp/pwned
+      verify: '[ ! -e /tmp/pwned ]'
+    analyst_notes:
+      triage: Writes to another process's /proc/<pid>/mem (auditd open with O_RDWR on /proc/*/mem, EDR process-tampering
+        events), reads of /proc/<pid>/maps and /proc/<pid>/syscall by unrelated processes, and a process doing something
+        its code never does (here, creating /tmp/pwned).
+      false_positives: Debuggers (gdb), profilers and some security agents read or write /proc/<pid>/mem; compilers
+        and short-lived binaries in /tmp doing so are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1055/009/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.009/T1055.009.yaml
+
+  - id: 4a6103e9-1a86-4902-b3e2-f9a64d8352d7
+    name: '/proc/<pid>/mem injection: Return Address Overwrite for full ROP chain execution'
+    description: Compiles and runs ART's return address overwrite for full rop chain execution program, which forks
+      a child and, through /proc/<child>/mem, replaces the child's stack with a full ROP chain that runs /bin/touch
+      /tmp/pwned. The injected code creates /tmp/pwned.
+    source:
+      type: art
+      art_guid: 5696f417-30e5-4942-988d-0b9dcfe3a929
+      art_name: Return Address Overwrite for full ROP chain execution
+      changes: ART's C source comes from the hash-pinned manifest at the commit ART uses and is compiled with ART's
+        flags in a private temporary folder, which is deleted afterwards (ART builds into its own bin folder); gcc
+        must already be installed (ART installs it with apt-get); x86-64 only, as the shellcode is; success checks
+        /tmp/pwned was created; cleanup removes it and is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1055-009-rop-full
+      - check: command -v gcc >/dev/null 2>&1
+        shell: sh
+        description: gcc is installed
+      - check: '[ "$(uname -m)" = x86_64 ]'
+        shell: sh
+        description: The host is x86-64
+      - check: '[ ! -e /tmp/pwned ]'
+        shell: sh
+        description: /tmp/pwned does not exist
+    execute:
+      shell: sh
+      command: |
+        d=$(mktemp -d) || exit 1
+        cp "#{tool:art-t1055-009-rop-full}" "$d/src.c" || { rm -rf "$d"; exit 1; }
+        gcc -O2 -Wall "$d/src.c" -o "$d/inject" || { rm -rf "$d"; exit 1; }
+        "$d/inject"
+        rm -rf "$d"
+        [ -f /tmp/pwned ] || exit 1
+    success_criteria: The injected code runs in the child and creates /tmp/pwned.
+    cleanup:
+      shell: sh
+      command: rm -f /tmp/pwned
+      verify: '[ ! -e /tmp/pwned ]'
+    analyst_notes:
+      triage: Writes to another process's /proc/<pid>/mem (auditd open with O_RDWR on /proc/*/mem, EDR process-tampering
+        events), reads of /proc/<pid>/maps and /proc/<pid>/syscall by unrelated processes, and a process doing something
+        its code never does (here, creating /tmp/pwned).
+      false_positives: Debuggers (gdb), profilers and some security agents read or write /proc/<pid>/mem; compilers
+        and short-lived binaries in /tmp doing so are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1055/009/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.009/T1055.009.yaml

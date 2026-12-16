@@ -1,0 +1,323 @@
+attack_technique: T1222.001
+display_name: 'File and Directory Permissions Modification: Windows Permissions'
+tactics:
+  - defense-impairment
+description: |
+  Adversaries change ownership, access lists and attributes of files and folders so they can read, change or encrypt them, or hide them: takeown, icacls and cacls, attrib, and tools such as SubInAcl. Ransomware commonly grants Everyone full control of whole drives before encrypting.
+defenses:
+  - Alerting on icacls /grant Everyone:F with /T, and on takeown across system folders.
+  - Object access auditing (4670) on sensitive folders.
+tests:
+  - id: 7d737f36-72d5-44b0-b358-b575ccf8b4d4
+    name: Ownership of a folder taken with takeown /r
+    description: Takes ownership of a folder and its files recursively with takeown.
+    source:
+      type: art
+      art_guid: 98d34bb4-6e75-42ad-9c41-1dae7dc6a001
+      art_name: Take ownership using takeown utility
+      changes: The folder and its files are created by the test (ART creates them in a prerequisite and never removes
+        them); success checks takeown succeeded; cleanup removes the folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        mkdir "%TEMP%\simtest-T1222.001-takeown" 2>nul
+        echo simtest-takeown1 > "%TEMP%\simtest-T1222.001-takeown\simtest-takeown1.txt"
+        echo simtest-takeown2 > "%TEMP%\simtest-T1222.001-takeown\simtest-takeown2.txt"
+        takeown.exe /f "%TEMP%\simtest-T1222.001-takeown" /r /d y || exit /b 1
+    success_criteria: takeown takes ownership of the folder and files.
+    cleanup:
+      shell: cmd
+      command: |
+        attrib -r -h "%TEMP%\simtest-T1222.001-takeown\*.*" /s >nul 2>&1
+        rmdir /s /q "%TEMP%\simtest-T1222.001-takeown" >nul 2>&1
+        exit /b 0
+      verify: |
+        if exist "%TEMP%\simtest-T1222.001-takeown" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: takeown, icacls /grant (especially Everyone:F with /T), cacls, attrib -r/+h and subinacl in process
+        telemetry; Security 4670 (permissions changed) and 4663 with WRITE_DAC where object access auditing is on;
+        ransomware runs icacls /grant Everyone:F /T /C /Q across drives (Ryuk, Conti) before encrypting.
+      false_positives: Installers and administrators change permissions; Everyone:F across folder trees, and attrib
+        hiding files in user folders, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1222/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.001/T1222.001.yaml
+
+  - id: 8ad950e6-160b-47b7-98b5-d229499addb7
+    name: Full control granted with icacls /grant
+    description: Grants a user or group full control of a folder with icacls /grant.
+    source:
+      type: art
+      art_guid: a8206bcc-f282-40a9-a389-05d9c0263485
+      art_name: cacls - Grant permission to specified user or group recursively
+      changes: The folder is created by the test; the default grantee is Everyone by SID (*S-1-1-0), which works on
+        non-English Windows; success checks the grantee is in the folder's ACL; cleanup removes the folder and is
+        verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      user_or_group:
+        description: User or group to grant full control.
+        type: string
+        default: '*S-1-1-0'
+    execute:
+      shell: cmd
+      command: |
+        mkdir "%TEMP%\simtest-T1222.001-icacls" 2>nul
+        echo simtest-icacls1 > "%TEMP%\simtest-T1222.001-icacls\simtest-icacls1.txt"
+        echo simtest-icacls2 > "%TEMP%\simtest-T1222.001-icacls\simtest-icacls2.txt"
+        icacls.exe "%TEMP%\simtest-T1222.001-icacls" /grant #{user_or_group}:F || exit /b 1
+        icacls.exe "%TEMP%\simtest-T1222.001-icacls" /findsid #{user_or_group} | findstr /i /c:"simtest-T1222.001-icacls" >nul || exit /b 1
+    success_criteria: The group has full control of the folder.
+    cleanup:
+      shell: cmd
+      command: |
+        attrib -r -h "%TEMP%\simtest-T1222.001-icacls\*.*" /s >nul 2>&1
+        rmdir /s /q "%TEMP%\simtest-T1222.001-icacls" >nul 2>&1
+        exit /b 0
+      verify: |
+        if exist "%TEMP%\simtest-T1222.001-icacls" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: takeown, icacls /grant (especially Everyone:F with /T), cacls, attrib -r/+h and subinacl in process
+        telemetry; Security 4670 (permissions changed) and 4663 with WRITE_DAC where object access auditing is on;
+        ransomware runs icacls /grant Everyone:F /T /C /Q across drives (Ryuk, Conti) before encrypting.
+      false_positives: Installers and administrators change permissions; Everyone:F across folder trees, and attrib
+        hiding files in user folders, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1222/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.001/T1222.001.yaml
+
+  - id: 5dbfb5bd-60f0-41a0-a0b5-f9a2fde265ea
+    name: Read-only attribute removed with attrib -r /s
+    description: Removes the read-only attribute from every file in a folder with attrib -r /s, as ransomware does
+      so it can encrypt protected files.
+    source:
+      type: art
+      art_guid: bec1e95c-83aa-492e-ab77-60c71bbd21b0
+      art_name: attrib - Remove read-only attribute
+      changes: The folder and its read-only files are created by the test; success checks no file is still read-only;
+        cleanup removes the folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        mkdir "%TEMP%\simtest-T1222.001-attrib" 2>nul
+        echo simtest-attrib1 > "%TEMP%\simtest-T1222.001-attrib\simtest-attrib1.txt"
+        echo simtest-attrib2 > "%TEMP%\simtest-T1222.001-attrib\simtest-attrib2.txt"
+        attrib.exe +r "%TEMP%\simtest-T1222.001-attrib\simtest-attrib1.txt"
+        attrib.exe +r "%TEMP%\simtest-T1222.001-attrib\simtest-attrib2.txt"
+        attrib.exe -r "%TEMP%\simtest-T1222.001-attrib\*.*" /s || exit /b 1
+        dir /a:r /b "%TEMP%\simtest-T1222.001-attrib" 2>nul | findstr . >nul && exit /b 1
+        exit /b 0
+    success_criteria: The files are no longer read-only.
+    cleanup:
+      shell: cmd
+      command: |
+        attrib -r -h "%TEMP%\simtest-T1222.001-attrib\*.*" /s >nul 2>&1
+        rmdir /s /q "%TEMP%\simtest-T1222.001-attrib" >nul 2>&1
+        exit /b 0
+      verify: |
+        if exist "%TEMP%\simtest-T1222.001-attrib" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: takeown, icacls /grant (especially Everyone:F with /T), cacls, attrib -r/+h and subinacl in process
+        telemetry; Security 4670 (permissions changed) and 4663 with WRITE_DAC where object access auditing is on;
+        ransomware runs icacls /grant Everyone:F /T /C /Q across drives (Ryuk, Conti) before encrypting.
+      false_positives: Installers and administrators change permissions; Everyone:F across folder trees, and attrib
+        hiding files in user folders, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1222/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.001/T1222.001.yaml
+
+  - id: 91b91ca3-f2a5-478e-8f8e-3c9ea86ca557
+    name: Files hidden with attrib +h
+    description: Creates two files and hides them with attrib +h.
+    source:
+      type: art
+      art_guid: 32b979da-7b68-42c9-9a99-0e39900fc36c
+      art_name: attrib - hide file
+      changes: ART's cleanup deletes the files but leaves the folder; success checks both files are hidden; cleanup
+        removes the folder and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        mkdir "%TEMP%\simtest-T1222.001-hide" 2>nul
+        echo simtest-hide1 > "%TEMP%\simtest-T1222.001-hide\simtest-hide1.txt"
+        echo simtest-hide2 > "%TEMP%\simtest-T1222.001-hide\simtest-hide2.txt"
+        attrib.exe +h "%TEMP%\simtest-T1222.001-hide\simtest-hide1.txt" || exit /b 1
+        attrib.exe +h "%TEMP%\simtest-T1222.001-hide\simtest-hide2.txt" || exit /b 1
+        dir /a:h /b "%TEMP%\simtest-T1222.001-hide" | find /c "simtest-hide" | findstr /x "2" >nul || exit /b 1
+    success_criteria: Both files are hidden.
+    cleanup:
+      shell: cmd
+      command: |
+        attrib -r -h "%TEMP%\simtest-T1222.001-hide\*.*" /s >nul 2>&1
+        rmdir /s /q "%TEMP%\simtest-T1222.001-hide" >nul 2>&1
+        exit /b 0
+      verify: |
+        if exist "%TEMP%\simtest-T1222.001-hide" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: takeown, icacls /grant (especially Everyone:F with /T), cacls, attrib -r/+h and subinacl in process
+        telemetry; Security 4670 (permissions changed) and 4663 with WRITE_DAC where object access auditing is on;
+        ransomware runs icacls /grant Everyone:F /T /C /Q across drives (Ryuk, Conti) before encrypting.
+      false_positives: Installers and administrators change permissions; Everyone:F across folder trees, and attrib
+        hiding files in user folders, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1222/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.001/T1222.001.yaml
+
+  - id: c13028ce-642e-4da4-ac72-bbf9e7d7e2e2
+    name: Everyone granted full control of a folder tree, Ryuk style (icacls /grant Everyone:F /T /C /Q)
+    description: Grants Everyone full control of every file and folder under a path with icacls /grant Everyone:F
+      /T /C /Q, the command Ryuk and Conti run before encrypting.
+    source:
+      type: art
+      art_guid: ac7e6118-473d-41ec-9ac0-ef4f1d1ed2f6
+      art_name: Grant Full Access to folder for Everyone - Ryuk Ransomware Style
+      changes: The ACLs are saved with icacls /save to an admin-only folder first; ART's cleanup quotes the path with
+        single quotes, which cmd.exe keeps, so its restore never worked; here cleanup restores the saved ACLs, saves
+        them again and checks they match the originals exactly before deleting the backup; success checks Everyone
+        has full control; the default is ART's C:\Users\Public\*.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      path:
+        description: Files to change, as an icacls wildcard path.
+        type: string
+        default: C:\Users\Public\*
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1222.001"
+        New-Item -ItemType Directory -Path $d -Force | Out-Null
+        icacls $d /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
+        if (-not (Test-Path "$d\acl-before.txt")) { icacls "#{path}" /save "$d\acl-before.txt" /t /c /q | Out-Null; if ($LASTEXITCODE -ne 0) { Write-Error "could not save the ACLs"; exit 1 } }
+        icacls "#{path}" /grant Everyone:F /T /C /Q
+        $first = Get-ChildItem (Split-Path "#{path}") | Select-Object -First 1
+        $ok = $first -and ((Get-Acl $first.FullName).Access | Where-Object { $sid = try { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "" }; $sid -eq "S-1-1-0" -and $_.FileSystemRights -eq "FullControl" })
+        if (-not $ok) { exit 1 }
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: Everyone has full control of the files.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1222.001"
+        if (Test-Path "$d\acl-before.txt") {
+          icacls (Split-Path "#{path}") /restore "$d\acl-before.txt" /c /q | Out-Null
+          icacls "#{path}" /save "$d\acl-after.txt" /t /c /q | Out-Null
+          if ((Get-FileHash "$d\acl-before.txt").Hash -eq (Get-FileHash "$d\acl-after.txt").Hash) { Remove-Item $d -Recurse -Force }
+          else { Remove-Item "$d\acl-after.txt" -Force; Write-Error "restored ACLs differ from the saved ones; the backup is kept in $d" }
+        }
+      verify: if (Test-Path "$env:ProgramData\SimTest-T1222.001") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: takeown, icacls /grant (especially Everyone:F with /T), cacls, attrib -r/+h and subinacl in process
+        telemetry; Security 4670 (permissions changed) and 4663 with WRITE_DAC where object access auditing is on;
+        ransomware runs icacls /grant Everyone:F /T /C /Q across drives (Ryuk, Conti) before encrypting.
+      false_positives: Installers and administrators change permissions; Everyone:F across folder trees, and attrib
+        hiding files in user folders, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1222/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.001/T1222.001.yaml
+
+  - id: 4a3b8c82-bd5c-460c-9dd0-9b96c0fb86d1
+    name: SubInAcl installed and run
+    description: Installs Microsoft's retired SubInAcl tool, which can view and change permissions on files, registry
+      keys, services and more, and runs it.
+    source:
+      type: art
+      art_guid: a8568b10-9ab9-4140-a523-1c72e0176924
+      art_name: SubInAcl Execution
+      changes: The installer comes from the hash-pinned manifest (the Internet Archive copy ART uses); ART's prerequisite
+        tests a path that starts with the words 'Test-Path', so it never found the tool; SubInAcl must not already
+        be installed, so cleanup never removes your copy; success checks SubInAcl ran; cleanup uninstalls it and is
+        verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: subinacl
+      - check: if (Test-Path "${env:ProgramFiles(x86)}\Windows Resource Kits\Tools\subinacl.exe") { exit 1 } else
+          { exit 0 }
+        shell: powershell
+        description: SubInAcl is not already installed
+    execute:
+      shell: powershell
+      command: |
+        $p = Start-Process msiexec.exe -ArgumentList "/i `"#{tool:subinacl}`" /qn /norestart" -Wait -PassThru
+        if ($p.ExitCode -ne 0) { Write-Error "install failed ($($p.ExitCode))"; exit 1 }
+        $out = & "${env:ProgramFiles(x86)}\Windows Resource Kits\Tools\subinacl.exe" /help 2>&1 | Out-String
+        Write-Output $out
+        if ($out -notmatch "SubInAcl") { exit 1 }
+        exit 0
+    success_criteria: SubInAcl installs and runs.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Process msiexec.exe -ArgumentList "/x `"#{tool:subinacl}`" /qn /norestart" -Wait | Out-Null
+      verify: if (Test-Path "${env:ProgramFiles(x86)}\Windows Resource Kits\Tools\subinacl.exe") { exit 1 } else {
+        exit 0 }
+    analyst_notes:
+      triage: takeown, icacls /grant (especially Everyone:F with /T), cacls, attrib -r/+h and subinacl in process
+        telemetry; Security 4670 (permissions changed) and 4663 with WRITE_DAC where object access auditing is on;
+        ransomware runs icacls /grant Everyone:F /T /C /Q across drives (Ryuk, Conti) before encrypting. subinacl.exe
+        in process telemetry; it is old enough that its presence is itself unusual.
+      false_positives: Rare; some legacy administration scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1222/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222.001/T1222.001.yaml

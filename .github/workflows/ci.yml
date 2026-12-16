@@ -24,6 +24,8 @@ jobs:
         run: simtest docs --check
       - name: COVERAGE.md matches the library (once ATT&CK has been synced)
         run: if [ -f coverage/attack-techniques.json ]; then simtest coverage --check; fi
+      - name: Every script parses (sh/bash -n, and PowerShell's parser through pwsh)
+        run: simtest lint-scripts --require
       - name: Unit tests
         run: pytest -q
       - name: Dry run every test (checks placeholders resolve)
@@ -46,6 +48,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e .
+      - name: Every PowerShell script parses with Windows PowerShell 5.1
+        if: matrix.os == 'windows-latest'
+        run: simtest lint-scripts --shell powershell --require
       - name: Run prod-safe tests
         run: simtest run --profile prod-safe --max-risk low --fail-on-failure -y --results-dir smoke-results
       - uses: actions/upload-artifact@v4

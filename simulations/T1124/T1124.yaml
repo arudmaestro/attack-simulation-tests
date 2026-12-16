@@ -1,0 +1,229 @@
+attack_technique: T1124
+display_name: System Time Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries read the system time and time zone to schedule tasks, check where a victim is, unlock time-based payloads or delay execution to outlast sandboxes. Windows tools include net time, w32tm, PowerShell and the registry; Unix systems use date.
+defenses:
+  - Correlating time discovery with other discovery from the same process tree.
+tests:
+  - id: 28364de4-a110-41b6-8d00-cb355cff3d0a
+    name: Time read from a host with net time and the time zone with w32tm /tz
+    description: Asks a host for its time with net time and reads the local time zone settings with w32tm /tz.
+    source:
+      type: art
+      art_guid: 20aba24b-e61f-4b26-b4ce-4784f763ca20
+      art_name: System Time Discovery
+      changes: net time can fail when the host's Server service is off; success checks w32tm /tz answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      computer_name:
+        description: Host to ask for the time.
+        type: string
+        default: localhost
+    execute:
+      shell: cmd
+      command: |
+        net time \\#{computer_name}
+        w32tm /tz || exit /b 1
+    success_criteria: w32tm shows the time zone.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Time queries (net time, w32tm /tz and /stripchart, Get-Date, date, time /t, TimeZoneKeyName reads) from
+        scripts or unusual parents; malware uses them for scheduling, sandbox checks and delays.
+      false_positives: Very common in administration and software; useful only in combination with other discovery.
+    references:
+      - https://attack.mitre.org/techniques/T1124/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1124/T1124.yaml
+
+  - id: 0fbd9e68-16e3-48d4-b4cf-6ad1d3baa051
+    name: Time read with Get-Date
+    description: Reads the system time with Get-Date.
+    source:
+      type: art
+      art_guid: 1d5711d6-655c-4a47-ae9c-6503c74fa877
+      art_name: System Time Discovery - PowerShell
+      changes: Success checks a date came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $d = Get-Date
+        $d
+        if (-not $d) { exit 1 }
+        exit 0
+    success_criteria: Get-Date returns the time.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Time queries (net time, w32tm /tz and /stripchart, Get-Date, date, time /t, TimeZoneKeyName reads) from
+        scripts or unusual parents; malware uses them for scheduling, sandbox checks and delays.
+      false_positives: Very common in administration and software; useful only in combination with other discovery.
+    references:
+      - https://attack.mitre.org/techniques/T1124/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1124/T1124.yaml
+
+  - id: d4160545-8808-44db-84e2-90ac96611dff
+    name: Time read with date
+    description: Reads the system time with date.
+    source:
+      type: art
+      art_guid: f449c933-0891-407f-821e-7916a21a1a6f
+      art_name: System Time Discovery in FreeBSD/macOS
+      changes: Success checks date answered.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        date || exit 1
+    success_criteria: date returns the time.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Time queries (net time, w32tm /tz and /stripchart, Get-Date, date, time /t, TimeZoneKeyName reads) from
+        scripts or unusual parents; malware uses them for scheduling, sandbox checks and delays.
+      false_positives: Very common in administration and software; useful only in combination with other discovery.
+    references:
+      - https://attack.mitre.org/techniques/T1124/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1124/T1124.yaml
+
+  - id: 3c51543e-95f9-456f-bb06-e7e1070209ec
+    name: w32tm /stripchart used as a delay
+    description: Runs w32tm /stripchart against localhost for two samples five seconds apart, which malware uses as
+      a sleep that does not look like one.
+    source:
+      type: art
+      art_guid: d5d5a6b0-0f92-42d8-985d-47aafa2dd4db
+      art_name: System Time Discovery W32tm as a Delay
+      changes: Success checks w32tm ran its samples against localhost.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        w32tm /stripchart /computer:localhost /period:5 /dataonly /samples:2 > "%TEMP%\simtest-T1124.txt" 2>&1
+        type "%TEMP%\simtest-T1124.txt"
+        findstr /i /c:"localhost" "%TEMP%\simtest-T1124.txt" >nul || (del "%TEMP%\simtest-T1124.txt" & exit /b 1)
+        del "%TEMP%\simtest-T1124.txt"
+        exit /b 0
+    success_criteria: w32tm samples the time from localhost.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Time queries (net time, w32tm /tz and /stripchart, Get-Date, date, time /t, TimeZoneKeyName reads) from
+        scripts or unusual parents; malware uses them for scheduling, sandbox checks and delays. w32tm /stripchart
+        outside time troubleshooting is unusual.
+      false_positives: Very common in administration and software; useful only in combination with other discovery.
+    references:
+      - https://attack.mitre.org/techniques/T1124/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1124/T1124.yaml
+
+  - id: d89c1007-6263-4bdc-82ac-60bd05374f30
+    name: Time read with the cmd time command
+    description: Prints the system time with cmd's built-in time command.
+    source:
+      type: art
+      art_guid: 53ead5db-7098-4111-bb3f-563be390e72e
+      art_name: System Time with Windows time Command
+      changes: Uses time /t, which only prints the time (ART's plain time waits for a new time to be typed); success
+        checks it answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        time /t || exit /b 1
+    success_criteria: time prints the system time.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Time queries (net time, w32tm /tz and /stripchart, Get-Date, date, time /t, TimeZoneKeyName reads) from
+        scripts or unusual parents; malware uses them for scheduling, sandbox checks and delays.
+      false_positives: Very common in administration and software; useful only in combination with other discovery.
+    references:
+      - https://attack.mitre.org/techniques/T1124/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1124/T1124.yaml
+
+  - id: a0e5bf5e-a550-47b9-8268-a63f1a2701a8
+    name: Time zone read from the registry
+    description: Reads the system's time zone name from TimeZoneKeyName in the registry.
+    source:
+      type: art
+      art_guid: 25c5d1f1-a24b-494a-a6c5-5f50a1ae7f47
+      art_name: Discover System Time Zone via Registry
+      changes: Success checks the value was read.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        reg query "HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation" /v TimeZoneKeyName || exit /b 1
+    success_criteria: reg query returns the time zone.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Time queries (net time, w32tm /tz and /stripchart, Get-Date, date, time /t, TimeZoneKeyName reads) from
+        scripts or unusual parents; malware uses them for scheduling, sandbox checks and delays.
+      false_positives: Very common in administration and software; useful only in combination with other discovery.
+    references:
+      - https://attack.mitre.org/techniques/T1124/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1124/T1124.yaml

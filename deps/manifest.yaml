@@ -2036,3 +2036,227 @@ tools:
     archive: zip
     entrypoint: EDR-Freeze_1.0.exe
     av_sensitive: true
+
+  art-t1574-001-gup:
+    description: Notepad++'s GUP.exe updater as shipped in Atomic Red Team, used for libcurl.dll side-loading.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1574-001-gup/art-a0e3f9b/GUP.exe
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1574.001/bin/GUP.exe
+    sha256: b94a58c21019d2ce2d1ab6c5a4d6229a88dd71c486c31f94c6c566e792df7378
+    archive: none
+    entrypoint: GUP.exe
+    av_sensitive: true
+
+  art-t1574-001-libcurl:
+    description: Atomic Red Team's libcurl.dll that GUP.exe side-loads; it starts calc.exe.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1574-001-libcurl/art-a0e3f9b/libcurl.dll
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1574.001/bin/libcurl.dll
+    sha256: 3c6b09f5b81b9a7c973b0c7730a6362f2f19efb585fff9760834de94db664fe0
+    archive: none
+    entrypoint: libcurl.dll
+    av_sensitive: true
+
+  art-t1574-001-ntprint:
+    description: Atomic Red Team's ntprint.dll for the ntprint.exe search-order hijack; it shows a message box.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1574-001-ntprint/art-a0e3f9b/ntprint.dll
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1574.001/bin/ntprint.dll
+    sha256: c25c862bfe337385d1b72bdc026d465d3373648f7e2038ecc4e682b151dadd2d
+    archive: none
+    entrypoint: ntprint.dll
+    av_sensitive: true
+
+  art-t1574-001-preloader:
+    description: Atomic Red Team's .NET startup hook assembly (preloader.dll); it starts Calculator.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1574-001-preloader/art-a0e3f9b/preloader.dll
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1574.001/bin/preloader.dll
+    sha256: fd77cbd2b6bc598b9dcabc55f0bf60d3cb3697f5ff5ba549f43da98d6f0c1d82
+    archive: none
+    entrypoint: preloader.dll
+    av_sensitive: true
+
+  art-t1055-009-inplace:
+    description: Atomic Red Team's C source for /proc/<pid>/mem injection by in-place instruction overwrite; it injects into a child it forks and creates /tmp/pwned.
+    version: "art-a0e3f9b"
+    platforms: [linux]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1055-009-inplace/art-a0e3f9b/inplace_instruction_overwrite.c
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1055.009/src/inplace_instruction_overwrite.c
+    sha256: a1ec33110d8cef9b17b8e67ba35c1d9d63dd4f7b27c79b33aba40e2a765b4b23
+    archive: none
+    entrypoint: inplace_instruction_overwrite.c
+    av_sensitive: true
+
+  art-t1055-009-jump:
+    description: Atomic Red Team's C source for /proc/<pid>/mem injection by instruction overwrite with a jump; it injects into a child it forks and creates /tmp/pwned.
+    version: "art-a0e3f9b"
+    platforms: [linux]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1055-009-jump/art-a0e3f9b/instruction_overwrite_jump.c
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1055.009/src/instruction_overwrite_jump.c
+    sha256: 7d3919a995bbd4c353b162ca7882209e512e0a0db89461fbe8f5f07ef5184c89
+    archive: none
+    entrypoint: instruction_overwrite_jump.c
+    av_sensitive: true
+
+  art-t1055-009-got:
+    description: Atomic Red Team's C source for /proc/<pid>/mem injection by GOT overwrite; it injects into a child it forks and creates /tmp/pwned.
+    version: "art-a0e3f9b"
+    platforms: [linux]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1055-009-got/art-a0e3f9b/got_injection.c
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1055.009/src/got_injection.c
+    sha256: fac70ce3e3bb94bbd457677450cceeb9ddf648eadfabf2bd31dac4d599f466a1
+    archive: none
+    entrypoint: got_injection.c
+    av_sensitive: true
+
+  art-t1055-009-retaddr:
+    description: Atomic Red Team's C source for /proc/<pid>/mem injection by return address overwrite; it injects into a child it forks and creates /tmp/pwned.
+    version: "art-a0e3f9b"
+    platforms: [linux]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1055-009-retaddr/art-a0e3f9b/return_address_overwrite.c
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1055.009/src/return_address_overwrite.c
+    sha256: 8d2fdf1454cd8901f32b3779e55bc5d71c92ce59f3153ed489f937ef35e3a924
+    archive: none
+    entrypoint: return_address_overwrite.c
+    av_sensitive: true
+
+  art-t1055-009-rop-mprotect:
+    description: Atomic Red Team's C source for /proc/<pid>/mem injection by mprotect ROP chain; it injects into a child it forks and creates /tmp/pwned.
+    version: "art-a0e3f9b"
+    platforms: [linux]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1055-009-rop-mprotect/art-a0e3f9b/rop_mprotect_return_address_overwrite.c
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1055.009/src/rop_mprotect_return_address_overwrite.c
+    sha256: f60025d33fa1234258f5cabc1355e4204b91eb218f3cac25aa7c15d62da17f41
+    archive: none
+    entrypoint: rop_mprotect_return_address_overwrite.c
+    av_sensitive: true
+
+  art-t1055-009-rop-full:
+    description: Atomic Red Team's C source for /proc/<pid>/mem injection by full ROP chain; it injects into a child it forks and creates /tmp/pwned.
+    version: "art-a0e3f9b"
+    platforms: [linux]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1055-009-rop-full/art-a0e3f9b/retAddr_overwrite_fullROPchain_inj.c
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1055.009/src/retAddr_overwrite_fullROPchain_inj.c
+    sha256: 0e7b34ac4a6c82e4b2d00b3a6c227e8b0e96889b0b10adaa6b072b2cbc187c7a
+    archive: none
+    entrypoint: retAddr_overwrite_fullROPchain_inj.c
+    av_sensitive: true
+
+  ctid-named-pipes:
+    description: Center for Threat-Informed Defense named pipes micro emulation (executor, server and client) at a fixed commit.
+    version: "fa6dcec"
+    platforms: [windows]
+    license: Apache-2.0 (CTID adversary_emulation_library)
+    homepage: https://github.com/center-for-threat-informed-defense/adversary_emulation_library/tree/master/micro_emulation_plans/src/named_pipes
+    sources:
+      - mirror://ctid-named-pipes/fa6dcec/named_pipes.zip
+      - https://github.com/center-for-threat-informed-defense/adversary_emulation_library/raw/fa6dcec7ff635c2b9a0449b263b76ddfdbc57292/micro_emulation_plans/src/named_pipes/named_pipes.zip
+    sha256: e9e13de2cd0463a32ac22a2eba048f101f4319a0ab7e4cce2bf7c893ed32f449
+    archive: zip
+    entrypoint: build/namedpipes_executor.exe
+    av_sensitive: true
+
+  keyscrambler-setup:
+    description: KeyScrambler installer from the vendor. The download is always the latest version, so pin the hash you verify.
+    version: "latest"
+    platforms: [windows]
+    license: Freeware (QFX Software); check it before mirroring or redistributing.
+    homepage: https://www.qfxsoftware.com/
+    sources:
+      - mirror://keyscrambler-setup/latest/KeyScrambler_Setup.exe
+      - https://download.qfxsoftware.com/download/latest/KeyScrambler_Setup.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: KeyScrambler_Setup.exe
+    av_sensitive: false
+
+  art-t1059-003-cmd:
+    description: Atomic Red Team's t1059.003_cmd.cmd, read by cmd.exe from standard input; it starts Calculator.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1059-003-cmd/art-a0e3f9b/t1059.003_cmd.cmd
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1059.003/src/t1059.003_cmd.cmd
+    sha256: f8a2a46c889a76324a8d99dbeee66ff98020d483935800c1d80e6ef2e150d489
+    archive: none
+    entrypoint: t1059.003_cmd.cmd
+    av_sensitive: false
+
+  art-atomicservice:
+    description: Atomic Red Team's AtomicService.exe, a .NET Windows service that does nothing, used for service creation tests.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-atomicservice/art-a0e3f9b/AtomicService.exe
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1543.003/bin/AtomicService.exe
+    sha256: 9c125ecf7d9d6bbd56112a6bab84799ded8a3b90d223366e09664a8ff2ab6651
+    archive: none
+    entrypoint: AtomicService.exe
+    av_sensitive: false
+
+  art-t1543-003-w64time:
+    description: Atomic Red Team's W64Time.dll service DLL (TinyTurla emulation); it only writes C:\ART_W64Time.txt.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1543-003-w64time/art-a0e3f9b/W64Time.dll
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1543.003/bin/W64Time.dll
+    sha256: 1961db874185f30b781268eefd957df381c4a38be5fbca2bd582e962043dc473
+    archive: none
+    entrypoint: W64Time.dll
+    av_sensitive: true
+
+  subinacl:
+    description: Microsoft SubInAcl 5.2 installer (retired Resource Kit tool), from the Internet Archive copy Atomic Red Team uses.
+    version: "5.2.3790.1180"
+    platforms: [windows]
+    license: Microsoft Resource Kit licence; check it before mirroring or redistributing.
+    homepage: https://web.archive.org/web/20120528222424/http://download.microsoft.com/download/1/7/d/17d82b72-bc6a-4dc8-bfaa-98b37b22b367/subinacl.msi
+    sources:
+      - mirror://subinacl/5.2/subinacl.msi
+      - https://web.archive.org/web/20120528222424if_/http://download.microsoft.com/download/1/7/d/17d82b72-bc6a-4dc8-bfaa-98b37b22b367/subinacl.msi
+    sha256: 56d0678ba79303f141c2962babba53dfb87205467284e35047cc13ffa720f6c6
+    archive: none
+    entrypoint: subinacl.msi
+    av_sensitive: false

@@ -1,0 +1,375 @@
+attack_technique: T1070.008
+display_name: 'Indicator Removal: Clear Mailbox Data'
+tactics:
+  - stealth
+description: |
+  Adversaries copy, modify or delete mail data on hosts and servers to remove evidence, such as phishing emails they sent or alerts mailed to administrators. These tests work on a copy of the local mail store and never touch the real mailbox.
+defenses:
+  - Monitoring access to mail stores by processes other than the mail client.
+tests:
+  - id: 994543a0-88b9-4f49-bdfc-567121a5224b
+    name: Windows Mail data copied and the copy deleted
+    description: Copies the Windows Mail app's data store (Comms\Unistore) into a subfolder and deletes the copy,
+      the pattern of tools that wipe mail evidence.
+    source:
+      type: art
+      art_guid: d29f01ea-ac72-4efc-8a15-bea64b77fabf
+      art_name: Copy and Delete Mailbox Data on Windows
+      changes: Only a copy is changed, never the real mailbox; the test is skipped if a 'copy' folder already exists,
+        so it never deletes one of yours, or if the mail data is larger than max_mb; success checks the copy was made
+        and then deleted; cleanup removes the copy and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      max_mb:
+        description: Skip the test if the mail data is larger than this many MB (the test copies all of it).
+        type: string
+        default: '500'
+    dependencies:
+      - check: if ((Test-Path "$env:LOCALAPPDATA\Comms\Unistore\data") -and -not (Test-Path "$env:LOCALAPPDATA\Comms\Unistore\data\copy"))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The Windows Mail data folder exists and has no 'copy' subfolder
+      - check: |-
+          $mb = [math]::Round(((Get-ChildItem "$env:LOCALAPPDATA\Comms\Unistore\data" -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1MB)
+          if ($mb -le #{max_mb}) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The mail data is no larger than max_mb
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "$env:LOCALAPPDATA\Comms\Unistore\data\copy" -ItemType Directory -Force | Out-Null
+        Get-ChildItem -Path "$env:LOCALAPPDATA\Comms\Unistore\data" -Exclude copy | ForEach-Object { Copy-Item -Path $_.FullName -Destination "$env:LOCALAPPDATA\Comms\Unistore\data\copy" -Recurse -Force -ErrorAction Ignore }
+        $n = @(Get-ChildItem "$env:LOCALAPPDATA\Comms\Unistore\data\copy" -Recurse -File -ErrorAction SilentlyContinue).Count
+        Write-Output "$n files copied"
+        if ($n -eq 0) { exit 1 }
+        Remove-Item -Path "$env:LOCALAPPDATA\Comms\Unistore\data\copy" -Recurse -Force -ErrorAction Ignore
+        if (Test-Path "$env:LOCALAPPDATA\Comms\Unistore\data\copy") { exit 1 }
+        exit 0
+      timeout_seconds: 1200
+    success_criteria: The copy is made and deleted.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:LOCALAPPDATA\Comms\Unistore\data\copy" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:LOCALAPPDATA\Comms\Unistore\data\copy")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Bulk copies, deletions and writes in mail stores outside the mail client: %LOCALAPPDATA%\Comms\Unistore\data,
+        /var/spool/mail, ~/Library/Mail (file events from cp, rm, PowerShell, cmd; macOS TCC denials when a process
+        without Full Disk Access reaches ~/Library/Mail).'
+      false_positives: Mail clients, backup and sync tools touch these folders constantly; access by shells, script
+        hosts or unusual binaries is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1070/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.008/T1070.008.yaml
+
+  - id: bb98fd5a-5c29-49f6-b613-678632ccccc1
+    name: Mail spool copied and the copy deleted
+    description: Copies every mailbox in /var/spool/mail into a subfolder and deletes the copies.
+    source:
+      type: art
+      art_guid: 25e2be0e-96f7-4417-bd16-a4a2500e3802
+      art_name: Copy and Delete Mailbox Data on Linux
+      changes: Only a copy is changed, never the real mailbox; the test is skipped if a 'copy' folder already exists,
+        so it never deletes one of yours, or if the mail data is larger than max_mb; success checks the copy was made
+        and then deleted; cleanup removes the copy and is verified. If the spool is empty a dummy mailbox is created,
+        as ART does, and removed afterwards.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      max_mb:
+        description: Skip the test if the mail data is larger than this many MB (the test copies all of it).
+        type: string
+        default: '500'
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -d /var/spool/mail ] && [ ! -e /var/spool/mail/copy ] && [ ! -e /var/spool/mail/simtest-dummy ]'
+        shell: sh
+        description: /var/spool/mail exists and has no copy folder or SimTest dummy mailbox
+      - check: '[ "$(du -sm /var/spool/mail | cut -f1)" -le #{max_mb} ]'
+        shell: sh
+        description: The mail spool is no larger than max_mb
+    execute:
+      shell: bash
+      command: |
+        if [ -z "$(ls -A /var/spool/mail)" ]; then echo "SimTest dummy mailbox" > /var/spool/mail/simtest-dummy; fi
+        mkdir -p /var/spool/mail/copy || exit 1
+        for file in /var/spool/mail/*; do if [ "$(basename "$file")" != "copy" ]; then cp -R "$file" /var/spool/mail/copy/ || exit 1; fi; done
+        [ -n "$(ls -A /var/spool/mail/copy)" ] || exit 1
+        rm -rf /var/spool/mail/copy/*
+        [ -z "$(ls -A /var/spool/mail/copy)" ] || exit 1
+    success_criteria: The copy is made and deleted.
+    cleanup:
+      shell: sh
+      command: |
+        rm -rf /var/spool/mail/copy /var/spool/mail/simtest-dummy
+        true
+      verify: '[ ! -e /var/spool/mail/copy ] && [ ! -e /var/spool/mail/simtest-dummy ]'
+    analyst_notes:
+      triage: 'Bulk copies, deletions and writes in mail stores outside the mail client: %LOCALAPPDATA%\Comms\Unistore\data,
+        /var/spool/mail, ~/Library/Mail (file events from cp, rm, PowerShell, cmd; macOS TCC denials when a process
+        without Full Disk Access reaches ~/Library/Mail).'
+      false_positives: Mail clients, backup and sync tools touch these folders constantly; access by shells, script
+        hosts or unusual binaries is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1070/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.008/T1070.008.yaml
+
+  - id: 14600168-c189-42ca-93b6-0589be332e69
+    name: Apple Mail store copied and the copy deleted
+    description: Copies the user's Apple Mail store (~/Library/Mail) into a subfolder and deletes the copy.
+    source:
+      type: art
+      art_guid: 3824130e-a6e4-4528-8091-3a52eeb540f6
+      art_name: Copy and Delete Mailbox Data on macOS
+      changes: Only a copy is changed, never the real mailbox; the test is skipped if a 'copy' folder already exists,
+        so it never deletes one of yours, or if the mail data is larger than max_mb; success checks the copy was made
+        and then deleted; cleanup removes the copy and is verified. macOS only allows this for programs with Full
+        Disk Access; without it the test is skipped. Runs as the user, whose mail it is (ART asks for root).
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      max_mb:
+        description: Skip the test if the mail data is larger than this many MB (the test copies all of it).
+        type: string
+        default: '500'
+    dependencies:
+      - check: ls "$HOME/Library/Mail" >/dev/null 2>&1 && [ ! -e "$HOME/Library/Mail"/copy ]
+        shell: sh
+        description: ~/Library/Mail exists, is readable (Full Disk Access) and has no copy folder
+      - check: '[ "$(du -sm "$HOME/Library/Mail" 2>/dev/null | cut -f1)" -le #{max_mb} ]'
+        shell: sh
+        description: The mail store is no larger than max_mb
+    execute:
+      shell: bash
+      command: |
+        mkdir "$HOME/Library/Mail"/copy || exit 1
+        for f in "$HOME/Library/Mail"/*; do [ "$(basename "$f")" = copy ] || cp -R "$f" "$HOME/Library/Mail"/copy/ || exit 1; done
+        [ -n "$(ls -A "$HOME/Library/Mail"/copy)" ] || exit 1
+        rm -rf "$HOME/Library/Mail"/copy/*
+        [ -z "$(ls -A "$HOME/Library/Mail"/copy)" ] || exit 1
+      timeout_seconds: 1200
+    success_criteria: The copy is made and deleted.
+    cleanup:
+      shell: sh
+      command: |
+        rm -rf "$HOME/Library/Mail"/copy
+        true
+      verify: '[ ! -e "$HOME/Library/Mail"/copy ]'
+    analyst_notes:
+      triage: 'Bulk copies, deletions and writes in mail stores outside the mail client: %LOCALAPPDATA%\Comms\Unistore\data,
+        /var/spool/mail, ~/Library/Mail (file events from cp, rm, PowerShell, cmd; macOS TCC denials when a process
+        without Full Disk Access reaches ~/Library/Mail).'
+      false_positives: Mail clients, backup and sync tools touch these folders constantly; access by shells, script
+        hosts or unusual binaries is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1070/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.008/T1070.008.yaml
+
+  - id: c7bd7ef3-118d-4fa4-960b-95923c8019d3
+    name: Windows Mail data copied and the copy modified
+    description: Copies the Windows Mail app's data store into a subfolder and appends text to every copied file,
+      the pattern of tampering with stored mail.
+    source:
+      type: art
+      art_guid: edddff85-fee0-499d-9501-7d4d2892e79b
+      art_name: Copy and Modify Mailbox Data on Windows
+      changes: Only a copy is changed, never the real mailbox; the test is skipped if a 'copy' folder already exists,
+        so it never deletes one of yours, or if the mail data is larger than max_mb; success checks the copy was made
+        and then modified; cleanup removes the copy and is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      max_mb:
+        description: Skip the test if the mail data is larger than this many MB (the test copies all of it).
+        type: string
+        default: '500'
+    dependencies:
+      - check: if ((Test-Path "$env:LOCALAPPDATA\Comms\Unistore\data") -and -not (Test-Path "$env:LOCALAPPDATA\Comms\Unistore\data\copy"))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The Windows Mail data folder exists and has no 'copy' subfolder
+      - check: |-
+          $mb = [math]::Round(((Get-ChildItem "$env:LOCALAPPDATA\Comms\Unistore\data" -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1MB)
+          if ($mb -le #{max_mb}) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The mail data is no larger than max_mb
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "$env:LOCALAPPDATA\Comms\Unistore\data\copy" -ItemType Directory -Force | Out-Null
+        Get-ChildItem -Path "$env:LOCALAPPDATA\Comms\Unistore\data" -Exclude copy | ForEach-Object { Copy-Item -Path $_.FullName -Destination "$env:LOCALAPPDATA\Comms\Unistore\data\copy" -Recurse -Force -ErrorAction Ignore }
+        $n = @(Get-ChildItem "$env:LOCALAPPDATA\Comms\Unistore\data\copy" -Recurse -File -ErrorAction SilentlyContinue).Count
+        Write-Output "$n files copied"
+        if ($n -eq 0) { exit 1 }
+        Get-ChildItem -Path "$env:LOCALAPPDATA\Comms\Unistore\data\copy" -File | ForEach-Object { Add-Content -Path $_.FullName -Value "Modification for SimTest" -ErrorAction Ignore }
+        if (-not (Get-ChildItem -Path "$env:LOCALAPPDATA\Comms\Unistore\data\copy" -File | Select-String -SimpleMatch "Modification for SimTest" -List)) { exit 1 }
+        exit 0
+      timeout_seconds: 1200
+    success_criteria: The copied files are modified.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:LOCALAPPDATA\Comms\Unistore\data\copy" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:LOCALAPPDATA\Comms\Unistore\data\copy")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Bulk copies, deletions and writes in mail stores outside the mail client: %LOCALAPPDATA%\Comms\Unistore\data,
+        /var/spool/mail, ~/Library/Mail (file events from cp, rm, PowerShell, cmd; macOS TCC denials when a process
+        without Full Disk Access reaches ~/Library/Mail).'
+      false_positives: Mail clients, backup and sync tools touch these folders constantly; access by shells, script
+        hosts or unusual binaries is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1070/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.008/T1070.008.yaml
+
+  - id: b2d7ee43-f7e6-46c4-9c87-e59a9a5aecad
+    name: Mail spool copied and the copies modified
+    description: Copies every mailbox in /var/spool/mail into a subfolder and appends text to each copy.
+    source:
+      type: art
+      art_guid: 6d99f93c-da56-49e3-b195-163090ace4f6
+      art_name: Copy and Modify Mailbox Data on Linux
+      changes: Only a copy is changed, never the real mailbox; the test is skipped if a 'copy' folder already exists,
+        so it never deletes one of yours, or if the mail data is larger than max_mb; success checks the copy was made
+        and then modified; cleanup removes the copy and is verified. If the spool is empty a dummy mailbox is created,
+        as ART does, and removed afterwards.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      max_mb:
+        description: Skip the test if the mail data is larger than this many MB (the test copies all of it).
+        type: string
+        default: '500'
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -d /var/spool/mail ] && [ ! -e /var/spool/mail/copy ] && [ ! -e /var/spool/mail/simtest-dummy ]'
+        shell: sh
+        description: /var/spool/mail exists and has no copy folder or SimTest dummy mailbox
+      - check: '[ "$(du -sm /var/spool/mail | cut -f1)" -le #{max_mb} ]'
+        shell: sh
+        description: The mail spool is no larger than max_mb
+    execute:
+      shell: bash
+      command: |
+        if [ -z "$(ls -A /var/spool/mail)" ]; then echo "SimTest dummy mailbox" > /var/spool/mail/simtest-dummy; fi
+        mkdir -p /var/spool/mail/copy || exit 1
+        for file in /var/spool/mail/*; do if [ "$(basename "$file")" != "copy" ]; then cp -R "$file" /var/spool/mail/copy/ || exit 1; if [ -f "/var/spool/mail/copy/$(basename "$file")" ]; then echo "Modification for SimTest" >> "/var/spool/mail/copy/$(basename "$file")"; fi; fi; done
+        grep -rq "Modification for SimTest" /var/spool/mail/copy || exit 1
+    success_criteria: The copies are modified.
+    cleanup:
+      shell: sh
+      command: |
+        rm -rf /var/spool/mail/copy /var/spool/mail/simtest-dummy
+        true
+      verify: '[ ! -e /var/spool/mail/copy ] && [ ! -e /var/spool/mail/simtest-dummy ]'
+    analyst_notes:
+      triage: 'Bulk copies, deletions and writes in mail stores outside the mail client: %LOCALAPPDATA%\Comms\Unistore\data,
+        /var/spool/mail, ~/Library/Mail (file events from cp, rm, PowerShell, cmd; macOS TCC denials when a process
+        without Full Disk Access reaches ~/Library/Mail).'
+      false_positives: Mail clients, backup and sync tools touch these folders constantly; access by shells, script
+        hosts or unusual binaries is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1070/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.008/T1070.008.yaml
+
+  - id: 875deb63-445c-4297-8dbd-a371aa706883
+    name: Apple Mail store copied and a file added to the copy
+    description: Copies the user's Apple Mail store into a subfolder and writes a new file into the copy.
+    source:
+      type: art
+      art_guid: 8a0b1579-5a36-483a-9cde-0236983e1665
+      art_name: Copy and Modify Mailbox Data on macOS
+      changes: Only a copy is changed, never the real mailbox; the test is skipped if a 'copy' folder already exists,
+        so it never deletes one of yours, or if the mail data is larger than max_mb; success checks the copy was made
+        and then changed; cleanup removes the copy and is verified. macOS only allows this for programs with Full
+        Disk Access; without it the test is skipped. Runs as the user, whose mail it is (ART asks for root).
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      max_mb:
+        description: Skip the test if the mail data is larger than this many MB (the test copies all of it).
+        type: string
+        default: '500'
+    dependencies:
+      - check: ls "$HOME/Library/Mail" >/dev/null 2>&1 && [ ! -e "$HOME/Library/Mail"/copy ]
+        shell: sh
+        description: ~/Library/Mail exists, is readable (Full Disk Access) and has no copy folder
+      - check: '[ "$(du -sm "$HOME/Library/Mail" 2>/dev/null | cut -f1)" -le #{max_mb} ]'
+        shell: sh
+        description: The mail store is no larger than max_mb
+    execute:
+      shell: bash
+      command: |
+        mkdir "$HOME/Library/Mail"/copy || exit 1
+        for f in "$HOME/Library/Mail"/*; do [ "$(basename "$f")" = copy ] || cp -R "$f" "$HOME/Library/Mail"/copy/ || exit 1; done
+        echo "Manipulated data" > "$HOME/Library/Mail"/copy/manipulated.txt || exit 1
+        [ -s "$HOME/Library/Mail"/copy/manipulated.txt ] || exit 1
+      timeout_seconds: 1200
+    success_criteria: The copy is changed.
+    cleanup:
+      shell: sh
+      command: |
+        rm -rf "$HOME/Library/Mail"/copy
+        true
+      verify: '[ ! -e "$HOME/Library/Mail"/copy ]'
+    analyst_notes:
+      triage: 'Bulk copies, deletions and writes in mail stores outside the mail client: %LOCALAPPDATA%\Comms\Unistore\data,
+        /var/spool/mail, ~/Library/Mail (file events from cp, rm, PowerShell, cmd; macOS TCC denials when a process
+        without Full Disk Access reaches ~/Library/Mail).'
+      false_positives: Mail clients, backup and sync tools touch these folders constantly; access by shells, script
+        hosts or unusual binaries is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1070/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.008/T1070.008.yaml

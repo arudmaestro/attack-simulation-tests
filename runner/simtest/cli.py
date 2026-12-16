@@ -105,6 +105,26 @@ def cmd_validate(args, root, cfg) -> int:
     return 0
 
 
+def cmd_lint_scripts(args, root, cfg) -> int:
+    from .scriptcheck import check
+    shells = {"posix", "powershell"} if args.shell == "all" else {args.shell}
+    tests = load_all(root)
+    try:
+        problems, notes = check(tests, shells, require=args.require)
+    except RuntimeError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    for n in notes:
+        print(n)
+    if problems:
+        print(f"{len(problems)} script(s) do not parse:")
+        for p in problems:
+            print(f"  - {p}")
+        return 1
+    print("OK: every script parsed.")
+    return 0
+
+
 def cmd_deps(args, root, cfg) -> int:
     resolver = _resolver(args, cfg, root)
     if args.deps_cmd == "pin":
@@ -518,6 +538,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("validate", help="check every simulation file against the schema and lint rules")
     s.set_defaults(func=cmd_validate)
+
+    s = sub.add_parser("lint-scripts", help="parse every test's scripts with sh/bash -n and PowerShell's parser")
+    s.add_argument("--shell", choices=["all", "posix", "powershell"], default="all")
+    s.add_argument("--require", action="store_true", help="fail if an interpreter needed for the check is missing")
+    s.set_defaults(func=cmd_lint_scripts)
 
     s = sub.add_parser("deps", help="manage third-party tools")
     dsub = s.add_subparsers(dest="deps_cmd", required=True)

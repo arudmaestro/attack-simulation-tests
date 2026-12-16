@@ -199,8 +199,8 @@ tests:
         Expand-Archive -Path "#{tool:art-t1027-zip}" -DestinationPath $d -Force
         Start-Process "$d\T1027.exe"
         Start-Sleep -Seconds 5
-        if ($before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
-        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
         exit 0
     success_criteria: The program from the zip runs and opens Calculator.
     cleanup:
@@ -214,8 +214,8 @@ tests:
       verify: |
         if (Test-Path "$env:TEMP\simtest-T1027-zip") { exit 1 }
         if (-not (Test-Path "$env:TEMP\simtest-T1027-calc-before.txt")) { exit 0 }
-        if ($before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
-        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
         Remove-Item "$env:TEMP\simtest-T1027-calc-before.txt" -Force
         exit 0
     analyst_notes:
@@ -506,8 +506,8 @@ tests:
         Expand-Archive -Path "#{tool:art-t1027-jszip}" -DestinationPath $d -Force
         cmd.exe /c "`"$d\t1027js.js`""
         Start-Sleep -Seconds 5
-        if ($before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
-        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
         exit 0
     success_criteria: The JScript from the zip runs and opens Calculator.
     cleanup:
@@ -520,8 +520,8 @@ tests:
       verify: |
         if (Test-Path "$env:TEMP\simtest-T1027-jszip") { exit 1 }
         if (-not (Test-Path "$env:TEMP\simtest-T1027-calc-before.txt")) { exit 0 }
-        if ($before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
-        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
         Remove-Item "$env:TEMP\simtest-T1027-calc-before.txt" -Force
         exit 0
     analyst_notes:
@@ -564,8 +564,8 @@ tests:
         $cmd = [char[]](83,116,97,114,116,45,80,114,111,99,101,115,115,32,99,97,108,99,46,101,120,101)
         & (-join $ps) "-Command" (-join $cmd)
         Start-Sleep -Seconds 5
-        if ($before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
-        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -eq 0) { exit 1 }
         exit 0
     success_criteria: The rebuilt command starts Calculator.
     cleanup:
@@ -576,8 +576,8 @@ tests:
         @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }) | Stop-Process -Force -ErrorAction SilentlyContinue
       verify: |
         if (-not (Test-Path "$env:TEMP\simtest-T1027-calc-before.txt")) { exit 0 }
-        if ($before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
-        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1027-calc-before.txt" -ErrorAction SilentlyContinue)
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id }).Count -gt 0) { exit 1 }
         Remove-Item "$env:TEMP\simtest-T1027-calc-before.txt" -Force
         exit 0
     analyst_notes:

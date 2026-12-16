@@ -1,0 +1,446 @@
+attack_technique: T1559
+display_name: Inter-Process Communication
+tactics:
+  - execution
+description: |
+  Adversaries pass commands, payloads and results between processes through inter-process communication, most often named pipes on Windows. Implants such as Cobalt Strike use pipes with recognisable default names for their post-exploitation jobs and lateral movement, and Turla's backdoors open pipes to anonymous callers.
+defenses:
+  - Logging named pipe creation and connection (Sysmon 17, 18) and alerting on tool-default pipe names.
+  - Monitoring NullSessionPipes for additions.
+tests:
+  - id: 41d3aee1-0ccf-43be-934d-52df943a1c7d
+    name: Named pipe MSSE-a09-server used like Cobalt Strike's
+    description: Uses the Center for Threat-Informed Defense named pipes micro emulation to create \\.\pipe\MSSE-a09-server,
+      modelled on the Artifact Kit's MSSE-###-server pipe, write a message into it from a server process and read
+      it from a client process.
+    source:
+      type: art
+      art_guid: bd13b9fc-b758-496a-b81a-397462f82c72
+      art_name: Cobalt Strike Artifact Kit pipe
+      changes: The CTID executables come from the hash-pinned manifest at a fixed commit (ART downloads master at
+        run time); they run from their own folder, as the executor expects; success checks the client read the message;
+        cleanup stops only executor, server or client processes the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: ctid-named-pipes
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1559-pipes-1.txt"
+        $exe = "#{tool:ctid-named-pipes}"
+        Push-Location (Split-Path $exe)
+        $out = & $exe --pipe 1 2>&1 | Out-String
+        Pop-Location
+        Write-Output $out
+        if ($out -notmatch "Number of bytes read: [1-9]") { exit 1 }
+        exit 0
+      timeout_seconds: 300
+    success_criteria: The client reads the server's message through the pipe.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1559-pipes-1.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1559-pipes-1.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1559-pipes-1.txt")
+        if (@(Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1559-pipes-1.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Named pipe creation and connection (Sysmon 17 and 18) with names matching offensive tool defaults:
+        MSSE-*-server, status_*, postex_ssh_*, postex_*, 7-10 hex characters; pipes given a low or untrusted integrity
+        label, and pipe names added to NullSessionPipes (anonymous access). Here: \\.\pipe\MSSE-a09-server.'
+      false_positives: Many products use named pipes; matching names against tool defaults, and pipes created by unusual
+        processes, is what separates them.
+    references:
+      - https://attack.mitre.org/techniques/T1559/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1559/T1559.yaml
+      - https://github.com/center-for-threat-informed-defense/adversary_emulation_library/tree/master/micro_emulation_plans/src/named_pipes
+
+  - id: a3d2a4c8-b06e-4018-af75-37a45bb1984a
+    name: Named pipe status_4f used like Cobalt Strike's
+    description: Uses the Center for Threat-Informed Defense named pipes micro emulation to create \\.\pipe\status_4f,
+      modelled on the status_## pipe psexec_psh creates, write a message into it from a server process and read it
+      from a client process.
+    source:
+      type: art
+      art_guid: 830c8b6c-7a70-4f40-b975-8bbe74558acd
+      art_name: Cobalt Strike Lateral Movement (psexec_psh) pipe
+      changes: The CTID executables come from the hash-pinned manifest at a fixed commit (ART downloads master at
+        run time); they run from their own folder, as the executor expects; success checks the client read the message;
+        cleanup stops only executor, server or client processes the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: ctid-named-pipes
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1559-pipes-2.txt"
+        $exe = "#{tool:ctid-named-pipes}"
+        Push-Location (Split-Path $exe)
+        $out = & $exe --pipe 2 2>&1 | Out-String
+        Pop-Location
+        Write-Output $out
+        if ($out -notmatch "Number of bytes read: [1-9]") { exit 1 }
+        exit 0
+      timeout_seconds: 300
+    success_criteria: The client reads the server's message through the pipe.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1559-pipes-2.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1559-pipes-2.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1559-pipes-2.txt")
+        if (@(Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1559-pipes-2.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Named pipe creation and connection (Sysmon 17 and 18) with names matching offensive tool defaults:
+        MSSE-*-server, status_*, postex_ssh_*, postex_*, 7-10 hex characters; pipes given a low or untrusted integrity
+        label, and pipe names added to NullSessionPipes (anonymous access). Here: \\.\pipe\status_4f.'
+      false_positives: Many products use named pipes; matching names against tool defaults, and pipes created by unusual
+        processes, is what separates them.
+    references:
+      - https://attack.mitre.org/techniques/T1559/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1559/T1559.yaml
+      - https://github.com/center-for-threat-informed-defense/adversary_emulation_library/tree/master/micro_emulation_plans/src/named_pipes
+
+  - id: cdd7dc8d-e2cf-4c9d-8a28-d7c60ebfce8c
+    name: Named pipe postex_ssh_ad90 used like Cobalt Strike's
+    description: Uses the Center for Threat-Informed Defense named pipes micro emulation to create \\.\pipe\postex_ssh_ad90,
+      modelled on the postex_ssh_#### pipe of the SSH module, write a message into it from a server process and read
+      it from a client process.
+    source:
+      type: art
+      art_guid: d1f72fa0-5bc2-4b4b-bd1e-43b6e8cfb2e6
+      art_name: Cobalt Strike SSH (postex_ssh) pipe
+      changes: The CTID executables come from the hash-pinned manifest at a fixed commit (ART downloads master at
+        run time); they run from their own folder, as the executor expects; success checks the client read the message;
+        cleanup stops only executor, server or client processes the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: ctid-named-pipes
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1559-pipes-3.txt"
+        $exe = "#{tool:ctid-named-pipes}"
+        Push-Location (Split-Path $exe)
+        $out = & $exe --pipe 3 2>&1 | Out-String
+        Pop-Location
+        Write-Output $out
+        if ($out -notmatch "Number of bytes read: [1-9]") { exit 1 }
+        exit 0
+      timeout_seconds: 300
+    success_criteria: The client reads the server's message through the pipe.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1559-pipes-3.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1559-pipes-3.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1559-pipes-3.txt")
+        if (@(Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1559-pipes-3.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Named pipe creation and connection (Sysmon 17 and 18) with names matching offensive tool defaults:
+        MSSE-*-server, status_*, postex_ssh_*, postex_*, 7-10 hex characters; pipes given a low or untrusted integrity
+        label, and pipe names added to NullSessionPipes (anonymous access). Here: \\.\pipe\postex_ssh_ad90.'
+      false_positives: Many products use named pipes; matching names against tool defaults, and pipes created by unusual
+        processes, is what separates them.
+    references:
+      - https://attack.mitre.org/techniques/T1559/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1559/T1559.yaml
+      - https://github.com/center-for-threat-informed-defense/adversary_emulation_library/tree/master/micro_emulation_plans/src/named_pipes
+
+  - id: f086acca-ef0a-42f3-8c84-6ace11330e88
+    name: Named pipe postex_b83a used like Cobalt Strike's
+    description: Uses the Center for Threat-Informed Defense named pipes micro emulation to create \\.\pipe\postex_b83a,
+      modelled on the postex_#### post-exploitation pipe of version 4.2 and later, write a message into it from a
+      server process and read it from a client process.
+    source:
+      type: art
+      art_guid: 7a48f482-246f-4aeb-9837-21c271ebf244
+      art_name: Cobalt Strike post-exploitation pipe (4.2 and later)
+      changes: The CTID executables come from the hash-pinned manifest at a fixed commit (ART downloads master at
+        run time); they run from their own folder, as the executor expects; success checks the client read the message;
+        cleanup stops only executor, server or client processes the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: ctid-named-pipes
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1559-pipes-4.txt"
+        $exe = "#{tool:ctid-named-pipes}"
+        Push-Location (Split-Path $exe)
+        $out = & $exe --pipe 4 2>&1 | Out-String
+        Pop-Location
+        Write-Output $out
+        if ($out -notmatch "Number of bytes read: [1-9]") { exit 1 }
+        exit 0
+      timeout_seconds: 300
+    success_criteria: The client reads the server's message through the pipe.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1559-pipes-4.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1559-pipes-4.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1559-pipes-4.txt")
+        if (@(Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1559-pipes-4.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Named pipe creation and connection (Sysmon 17 and 18) with names matching offensive tool defaults:
+        MSSE-*-server, status_*, postex_ssh_*, postex_*, 7-10 hex characters; pipes given a low or untrusted integrity
+        label, and pipe names added to NullSessionPipes (anonymous access). Here: \\.\pipe\postex_b83a.'
+      false_positives: Many products use named pipes; matching names against tool defaults, and pipes created by unusual
+        processes, is what separates them.
+    references:
+      - https://attack.mitre.org/techniques/T1559/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1559/T1559.yaml
+      - https://github.com/center-for-threat-informed-defense/adversary_emulation_library/tree/master/micro_emulation_plans/src/named_pipes
+
+  - id: 5275a1f8-cd31-413e-9fbc-d72cbeba0a1f
+    name: Named pipe 29fe3b7c1 used like Cobalt Strike's
+    description: Uses the Center for Threat-Informed Defense named pipes micro emulation to create \\.\pipe\29fe3b7c1,
+      modelled on the 7-10 hex character post-exploitation pipe of versions before 4.2, write a message into it from
+      a server process and read it from a client process.
+    source:
+      type: art
+      art_guid: 8dbfc15c-527b-4ab0-a272-019f469d367f
+      art_name: Cobalt Strike post-exploitation pipe (before 4.2)
+      changes: The CTID executables come from the hash-pinned manifest at a fixed commit (ART downloads master at
+        run time); they run from their own folder, as the executor expects; success checks the client read the message;
+        cleanup stops only executor, server or client processes the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: ctid-named-pipes
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1559-pipes-5.txt"
+        $exe = "#{tool:ctid-named-pipes}"
+        Push-Location (Split-Path $exe)
+        $out = & $exe --pipe 5 2>&1 | Out-String
+        Pop-Location
+        Write-Output $out
+        if ($out -notmatch "Number of bytes read: [1-9]") { exit 1 }
+        exit 0
+      timeout_seconds: 300
+    success_criteria: The client reads the server's message through the pipe.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1559-pipes-5.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1559-pipes-5.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1559-pipes-5.txt")
+        if (@(Get-Process -Name 'namedpipes_executor','namedpipes_server','namedpipes_client' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1559-pipes-5.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: 'Named pipe creation and connection (Sysmon 17 and 18) with names matching offensive tool defaults:
+        MSSE-*-server, status_*, postex_ssh_*, postex_*, 7-10 hex characters; pipes given a low or untrusted integrity
+        label, and pipe names added to NullSessionPipes (anonymous access). Here: \\.\pipe\29fe3b7c1.'
+      false_positives: Many products use named pipes; matching names against tool defaults, and pipes created by unusual
+        processes, is what separates them.
+    references:
+      - https://attack.mitre.org/techniques/T1559/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1559/T1559.yaml
+      - https://github.com/center-for-threat-informed-defense/adversary_emulation_library/tree/master/micro_emulation_plans/src/named_pipes
+
+  - id: 8c38212b-b291-4597-9f21-695fac997ce0
+    name: Named pipe created with PowerShell
+    description: Creates a named pipe server with .NET's NamedPipeServerStream, keeps it open for a while, then closes
+      it.
+    source:
+      type: art
+      art_guid: 17521690-2183-460f-a182-5dfd6f9f0a7f
+      art_name: Create Named Pipe
+      changes: Success checks the pipe was visible under \\.\pipe\ while open.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      pipe_name:
+        description: Name of the pipe.
+        type: string
+        default: simtest_pipe
+      seconds:
+        description: How long to keep the pipe open.
+        type: string
+        default: '30'
+    execute:
+      shell: powershell
+      command: |
+        $pipe = New-Object System.IO.Pipes.NamedPipeServerStream("#{pipe_name}", [System.IO.Pipes.PipeDirection]::InOut)
+        $seen = [System.IO.Directory]::GetFiles("\\.\pipe\") -contains "\\.\pipe\#{pipe_name}"
+        Start-Sleep -Seconds #{seconds}
+        $pipe.Dispose()
+        if (-not $seen) { exit 1 }
+        exit 0
+    success_criteria: The pipe exists while the test holds it open.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Named pipe creation and connection (Sysmon 17 and 18) with names matching offensive tool defaults:
+        MSSE-*-server, status_*, postex_ssh_*, postex_*, 7-10 hex characters; pipes given a low or untrusted integrity
+        label, and pipe names added to NullSessionPipes (anonymous access).'
+      false_positives: Many products use named pipes; matching names against tool defaults, and pipes created by unusual
+        processes, is what separates them.
+    references:
+      - https://attack.mitre.org/techniques/T1559/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1559/T1559.yaml
+
+  - id: b8db0a48-d372-4f99-8f76-2ab4e1fefa23
+    name: Pipe added to NullSessionPipes and given an untrusted integrity label (Turla)
+    description: Adds a pipe name to the SMB server's NullSessionPipes, so anonymous users can open it, then creates
+      the pipe and lowers its integrity label to Untrusted, as Turla's RPC backdoors do.
+    source:
+      type: art
+      art_guid: 7a8f8ae9-6b1d-4f7b-88e7-9ea01234eee5
+      art_name: Named Pipe Integrity Reduction for Turla's RPC backdoor
+      changes: ART adds the pipe to NullSessionPipes in a prerequisite and removes it in cleanup; here the test adds
+        it and the runner saves and restores NullSessionPipes exactly; the C# now returns SetSecurityInfo's result,
+        which ART ignored, so success checks the label was really applied; the pipe is closed straight away.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      pipe_name:
+        description: Name of the pipe.
+        type: string
+        default: atctl
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters
+        value: NullSessionPipes
+    execute:
+      shell: powershell
+      command: |
+        $cur = @((Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters" -Name NullSessionPipes -ErrorAction SilentlyContinue).NullSessionPipes)
+        if ($cur -notcontains "#{pipe_name}") { Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters" -Name NullSessionPipes -Value (@($cur | Where-Object { $_ }) + "#{pipe_name}") -Type MultiString }
+        Add-Type @'
+        using System;
+        using System.IO.Pipes;
+        using System.Runtime.InteropServices;
+
+        public class TurlaPipe {
+            [DllImport("advapi32.dll", SetLastError = true)]
+            static extern uint SetSecurityInfo(SafeHandle handle, int objectType, int securityInformation, IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
+
+            [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+            static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string sddl, uint revision, out IntPtr sd, out uint size);
+
+            [DllImport("advapi32.dll")]
+            static extern bool GetSecurityDescriptorSacl(IntPtr pSd, out bool present, out IntPtr pSacl, out bool defaulted);
+
+            [DllImport("kernel32.dll")]
+            static extern IntPtr LocalFree(IntPtr hMem);
+
+            public static uint CreateAndSetLabel(string pipeName) {
+                var pipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut);
+                IntPtr pSd;
+                uint sdSize;
+                ConvertStringSecurityDescriptorToSecurityDescriptorW("S:(ML;;NW;;;S-1-16-0)", 1, out pSd, out sdSize);
+                bool present, defaulted;
+                IntPtr pSacl;
+                GetSecurityDescriptorSacl(pSd, out present, out pSacl, out defaulted);
+                uint rc = SetSecurityInfo(pipe.SafePipeHandle, 6, 0x10, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, pSacl);
+                LocalFree(pSd);
+                pipe.Dispose();
+                return rc;
+            }
+        }
+        '@
+        $rc = [TurlaPipe]::CreateAndSetLabel("#{pipe_name}")
+        Write-Output "SetSecurityInfo returned $rc"
+        if ($rc -ne 0) { exit 1 }
+        exit 0
+    success_criteria: SetSecurityInfo applies the Untrusted label to the pipe.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Named pipe creation and connection (Sysmon 17 and 18) with names matching offensive tool defaults:
+        MSSE-*-server, status_*, postex_ssh_*, postex_*, 7-10 hex characters; pipes given a low or untrusted integrity
+        label, and pipe names added to NullSessionPipes (anonymous access). Changes to NullSessionPipes are rare and
+        high fidelity.'
+      false_positives: Very rare.
+    references:
+      - https://attack.mitre.org/techniques/T1559/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1559/T1559.yaml
+      - https://www.welivesecurity.com/2019/05/29/turla-powershell-usage/

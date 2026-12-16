@@ -1,0 +1,286 @@
+attack_technique: T1518
+display_name: Software Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries list installed software and versions to find vulnerable or useful programs, security tools to avoid, and services such as SQL Server to attack next. Sources include the registry, application bundles and recon frameworks.
+defenses:
+  - Correlating software discovery with other recon from the same process tree.
+tests:
+  - id: f7fa151f-afa3-450f-b756-618c5e1b9fad
+    name: Internet Explorer version read from the registry
+    description: Reads Internet Explorer's version (svcVersion) from the registry.
+    source:
+      type: art
+      art_guid: 68981660-6670-47ee-a5fa-7e74806420a4
+      art_name: Find and Display Internet Explorer Browser Version
+      changes: Skipped where the value does not exist (Internet Explorer is removed from current Windows); success
+        checks the value was read.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |
+          reg query "HKEY_LOCAL_MACHINE\Software\Microsoft\Internet Explorer" /v svcVersion >nul 2>&1 || exit /b 1
+          exit /b 0
+        shell: cmd
+        description: Internet Explorer's svcVersion value exists
+    execute:
+      shell: cmd
+      command: |
+        reg query "HKEY_LOCAL_MACHINE\Software\Microsoft\Internet Explorer" /v svcVersion || exit /b 1
+    success_criteria: reg query returns the version.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Software inventory from the registry (Uninstall keys, browser versions), PlistBuddy reads of application
+        bundles, and recon frameworks (WinPwn, PowerUpSQL) looking for .NET binaries and SQL servers.
+      false_positives: Inventory and patch-management agents read these constantly; reads from script hosts and recon
+        frameworks are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1518/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518/T1518.yaml
+
+  - id: 6d871a44-ec20-4c1a-8173-25b1ca42cd09
+    name: Installed applications listed from the Uninstall keys
+    description: Lists installed applications (name, version, publisher, install date) from the 64-bit and 32-bit
+      Uninstall registry keys.
+    source:
+      type: art
+      art_guid: c49978f6-bd6e-4221-ad2c-9e3e30cc1e3b
+      art_name: Applications Installed
+      changes: Success checks at least one application was listed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $a = @(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue) + @(Get-ItemProperty HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue)
+        $a | Where-Object DisplayName | Select-Object DisplayName, DisplayVersion, Publisher, InstallDate | Format-Table -AutoSize
+        if (-not ($a | Where-Object DisplayName)) { exit 1 }
+        exit 0
+    success_criteria: The installed applications are listed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Software inventory from the registry (Uninstall keys, browser versions), PlistBuddy reads of application
+        bundles, and recon frameworks (WinPwn, PowerUpSQL) looking for .NET binaries and SQL servers.
+      false_positives: Inventory and patch-management agents read these constantly; reads from script hosts and recon
+        frameworks are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1518/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518/T1518.yaml
+
+  - id: b24c7cda-39c5-4694-8dec-4dc45abaafcc
+    name: Safari version read with PlistBuddy
+    description: Reads Safari's version from its Info.plist with PlistBuddy.
+    source:
+      type: art
+      art_guid: 103d6533-fd2a-4d08-976a-4a598565280f
+      art_name: Find and Display Safari Browser Version
+      changes: Success checks the version was read.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        /usr/libexec/PlistBuddy -c "print :CFBundleShortVersionString" /Applications/Safari.app/Contents/Info.plist || exit 1
+        /usr/libexec/PlistBuddy -c "print :CFBundleVersion" /Applications/Safari.app/Contents/Info.plist || exit 1
+    success_criteria: PlistBuddy returns Safari's version.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Software inventory from the registry (Uninstall keys, browser versions), PlistBuddy reads of application
+        bundles, and recon frameworks (WinPwn, PowerUpSQL) looking for .NET binaries and SQL servers.
+      false_positives: Inventory and patch-management agents read these constantly; reads from script hosts and recon
+        frameworks are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1518/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518/T1518.yaml
+
+  - id: a66e5997-02fb-487c-bc77-d8552ba2ac8f
+    name: .NET assemblies searched for with WinPwn Dotnetsearch
+    description: Loads WinPwn and runs Dotnetsearch, which looks for .NET assemblies on the host that could be loaded
+      or abused.
+    source:
+      type: art
+      art_guid: 7e79a1b6-519e-433c-ad55-3ff293667101
+      art_name: WinPwn - Dotnetsearch
+      changes: WinPwn comes from the hash-pinned manifest; runs in its own folder, which cleanup removes and verifies;
+        skipped unless GitHub is reachable, because WinPwn downloads further scripts while it runs; success checks
+        the function loaded and finished.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1518-winpwn-dotnetsearch" | Out-Null
+        Set-Location "$env:TEMP\simtest-T1518-winpwn-dotnetsearch"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command Dotnetsearch -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { Dotnetsearch -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1200
+    success_criteria: WinPwn runs Dotnetsearch.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item "$env:TEMP\simtest-T1518-winpwn-dotnetsearch" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1518-winpwn-dotnetsearch") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Software inventory from the registry (Uninstall keys, browser versions), PlistBuddy reads of application
+        bundles, and recon frameworks (WinPwn, PowerUpSQL) looking for .NET binaries and SQL servers. AMSI and 4104
+        show WinPwn.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1518/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518/T1518.yaml
+
+  - id: c57b7c8d-fdc8-4e9a-a43b-101010bc01e4
+    name: .NET versions listed with WinPwn
+    description: Loads WinPwn and runs its dotnet function, which lists installed .NET Framework versions.
+    source:
+      type: art
+      art_guid: 10ba02d0-ab76-4f80-940d-451633f24c5b
+      art_name: WinPwn - DotNet
+      changes: WinPwn comes from the hash-pinned manifest; runs in its own folder, which cleanup removes and verifies;
+        skipped unless GitHub is reachable, because WinPwn downloads further scripts while it runs; success checks
+        the function loaded and finished.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1518-winpwn-dotnet" | Out-Null
+        Set-Location "$env:TEMP\simtest-T1518-winpwn-dotnet"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { dotnet -consoleoutput -noninteractive } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1200
+    success_criteria: WinPwn runs dotnet.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item "$env:TEMP\simtest-T1518-winpwn-dotnet" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1518-winpwn-dotnet") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Software inventory from the registry (Uninstall keys, browser versions), PlistBuddy reads of application
+        bundles, and recon frameworks (WinPwn, PowerUpSQL) looking for .NET binaries and SQL servers. AMSI and 4104
+        show WinPwn.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1518/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518/T1518.yaml
+
+  - id: 0d66e603-7db7-4a0e-b132-660ab3ca75e0
+    name: SQL servers in the domain found and audited with WinPwn powerSQL
+    description: Loads WinPwn and runs powerSQL, which uses PowerUpSQL to find SQL Server instances in the domain
+      and check what the current user can do on them (logins, default passwords, misconfigurations).
+    source:
+      type: art
+      art_guid: 0bb64470-582a-4155-bde2-d6003a95ed34
+      art_name: WinPwn - powerSQL
+      changes: WinPwn comes from the hash-pinned manifest; runs in its own folder, which cleanup removes and verifies;
+        skipped unless GitHub is reachable, because WinPwn downloads further scripts while it runs; success checks
+        the function loaded and finished.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1518-winpwn-powersql" | Out-Null
+        Set-Location "$env:TEMP\simtest-T1518-winpwn-powersql"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command powerSQL -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { powerSQL -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 1200
+    success_criteria: WinPwn runs powerSQL.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item "$env:TEMP\simtest-T1518-winpwn-powersql" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1518-winpwn-powersql") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Software inventory from the registry (Uninstall keys, browser versions), PlistBuddy reads of application
+        bundles, and recon frameworks (WinPwn, PowerUpSQL) looking for .NET binaries and SQL servers. AMSI and 4104
+        show WinPwn.
+      false_positives: Authorised penetration tests.
+    references:
+      - https://attack.mitre.org/techniques/T1518/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1518/T1518.yaml
