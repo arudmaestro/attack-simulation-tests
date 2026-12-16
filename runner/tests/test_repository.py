@@ -16,7 +16,7 @@ def test_repository_passes_lint(repo_root):
 def test_filters(repo_root):
     tests = load_all(repo_root)
     family = {t.technique for t in filter_tests(tests, techniques=["T1003"])}
-    assert {"T1003.001", "T1003.003"} <= family and all(x.startswith("T1003.") for x in family)
+    assert {"T1003", "T1003.001", "T1003.003"} <= family and all(x == "T1003" or x.startswith("T1003.") for x in family)
     assert {t.technique for t in filter_tests(tests, techniques=["T1003.001"])} == {"T1003.001"}
     assert all("windows" in t.platforms for t in filter_tests(tests, platforms=["windows"]))
     assert all(t.safety["prod_safe"] for t in filter_tests(tests, prod_safe_only=True))

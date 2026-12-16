@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 79 |
+| Curated | 89 |
 | In progress | 2 |
 | Drafted | 0 |
-| Not started | 272 |
+| Not started | 262 |
 | No ART coverage | 353 |
-| ART tests ported or excluded | 1202 / 1950 |
+| ART tests ported or excluded | 1276 / 1950 |
 | Original tests (beyond ART) | 1 |
-| Tests lab validated | 0 / 1190 |
+| Tests lab validated | 0 / 1263 |
 
 ## By tactic
 
@@ -24,18 +24,18 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | reconnaissance | 46 | 0 | 2 |
 | resource-development | 51 | 0 | 0 |
 | initial-access | 22 | 1 | 15 |
-| execution | 66 | 5 | 107 |
-| persistence | 113 | 9 | 165 |
-| privilege-escalation | 96 | 8 | 163 |
+| execution | 66 | 7 | 91 |
+| persistence | 113 | 10 | 158 |
+| privilege-escalation | 96 | 9 | 156 |
 | stealth | 151 | 20 | 178 |
-| defense-impairment | 57 | 11 | 45 |
-| credential-access | 68 | 11 | 90 |
-| discovery | 49 | 18 | 80 |
+| defense-impairment | 57 | 12 | 38 |
+| credential-access | 68 | 13 | 76 |
+| discovery | 49 | 21 | 58 |
 | lateral-movement | 23 | 0 | 28 |
 | collection | 41 | 3 | 38 |
 | command-and-control | 45 | 4 | 33 |
 | exfiltration | 20 | 1 | 21 |
-| impact | 33 | 4 | 19 |
+| impact | 33 | 5 | 11 |
 
 ## Techniques
 
@@ -45,7 +45,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1001.001 | Data Obfuscation: Junk Data | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1001.002 | Data Obfuscation: Steganography | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1001.003 | Data Obfuscation: Protocol or Service Impersonation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1003 | OS Credential Dumping | Not started | 7 | 0 | 0 | 0 | 0 | - |
+| [T1003](simulations/T1003/T1003.md) | OS Credential Dumping | Curated | 7 | 7 | 0 | 0 | 0 | 0/7 |
 | [T1003.001](simulations/T1003.001/T1003.001.md) | OS Credential Dumping: LSASS Memory | Curated | 14 | 14 | 0 | 0 | 0 | 0/14 |
 | [T1003.002](simulations/T1003.002/T1003.002.md) | OS Credential Dumping: Security Account Manager | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | [T1003.003](simulations/T1003.003/T1003.003.md) | OS Credential Dumping: NTDS | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
@@ -129,7 +129,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1048.001 | Exfiltration Over Alternative Protocol: Exfiltration Over Symmetric Encrypted Non-C2 Protocol | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1048.002 | Exfiltration Over Alternative Protocol: Exfiltration Over Asymmetric Encrypted Non-C2 Protocol | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | [T1048.003](simulations/T1048.003/T1048.003.md) | Exfiltration Over Alternative Protocol: Exfiltration Over Unencrypted Non-C2 Protocol | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
-| T1049 | System Network Connections Discovery | Not started | 7 | 0 | 0 | 0 | 0 | - |
+| [T1049](simulations/T1049/T1049.md) | System Network Connections Discovery | Curated | 7 | 7 | 0 | 0 | 0 | 0/7 |
 | T1052 | Exfiltration Over Physical Medium | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1052.001 | Exfiltration Over Physical Medium: Exfiltration over USB | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1053 | Scheduled Task/Job | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -173,7 +173,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1059.013 | Command and Scripting Interpreter: Container CLI/API | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1068 | Exploitation for Privilege Escalation | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1069 | Permission Groups Discovery | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1069.001 | Permission Groups Discovery: Local Groups | Not started | 7 | 0 | 0 | 0 | 0 | - |
+| [T1069.001](simulations/T1069.001/T1069.001.md) | Permission Groups Discovery: Local Groups | Curated | 7 | 7 | 0 | 0 | 0 | 0/7 |
 | [T1069.002](simulations/T1069.002/T1069.002.md) | Permission Groups Discovery: Domain Groups | Curated | 15 | 15 | 0 | 0 | 0 | 0/15 |
 | T1069.003 | Permission Groups Discovery: Cloud Groups | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1070 | Indicator Removal | Not started | 2 | 0 | 0 | 0 | 0 | - |
@@ -345,7 +345,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1480 | Execution Guardrails | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1480.001 | Execution Guardrails: Environmental Keying | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1480.002 | Execution Guardrails: Mutual Exclusion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1482 | Domain Trust Discovery | Not started | 8 | 0 | 0 | 0 | 0 | - |
+| [T1482](simulations/T1482/T1482.md) | Domain Trust Discovery | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1484 | Domain or Tenant Policy Modification | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1484.001 | Domain or Tenant Policy Modification: Group Policy Modification | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1484.002 | Domain or Tenant Policy Modification: Trust Modification | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -390,7 +390,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1528 | Steal Application Access Token | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | [T1529](simulations/T1529/T1529.md) | System Shutdown/Reboot | Curated | 16 | 16 | 0 | 0 | 0 | 0/16 |
 | T1530 | Data from Cloud Storage | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1531 | Account Access Removal | Not started | 8 | 0 | 0 | 0 | 0 | - |
+| [T1531](simulations/T1531/T1531.md) | Account Access Removal | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1534 | Internal Spearphishing | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1535 | Unused/Unsupported Cloud Regions | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1537 | Transfer Data to Cloud Account | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -412,7 +412,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1546.001 | Event Triggered Execution: Change Default File Association | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1546.002 | Event Triggered Execution: Screensaver | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1546.003 | Event Triggered Execution: Windows Management Instrumentation Event Subscription | Not started | 4 | 0 | 0 | 0 | 0 | - |
-| T1546.004 | Event Triggered Execution: Unix Shell Configuration Modification | Not started | 7 | 0 | 0 | 0 | 0 | - |
+| [T1546.004](simulations/T1546.004/T1546.004.md) | Event Triggered Execution: Unix Shell Configuration Modification | Curated | 7 | 7 | 0 | 0 | 0 | 0/7 |
 | T1546.005 | Event Triggered Execution: Trap | Not started | 5 | 0 | 0 | 0 | 0 | - |
 | T1546.006 | Event Triggered Execution: LC_LOAD_DYLIB Addition | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1546.007 | Event Triggered Execution: Netsh Helper DLL | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -467,7 +467,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1553.001 | Subvert Trust Controls: Gatekeeper Bypass | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1553.002 | Subvert Trust Controls: Code Signing | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1553.003 | Subvert Trust Controls: SIP and Trust Provider Hijacking | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1553.004 | Subvert Trust Controls: Install Root Certificate | Not started | 7 | 0 | 0 | 0 | 0 | - |
+| [T1553.004](simulations/T1553.004/T1553.004.md) | Subvert Trust Controls: Install Root Certificate | Curated | 7 | 6 | 1 | 0 | 0 | 0/6 |
 | T1553.005 | Subvert Trust Controls: Mark-of-the-Web Bypass | Not started | 4 | 0 | 0 | 0 | 0 | - |
 | T1553.006 | Subvert Trust Controls: Code Signing Policy Modification | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1554 | Compromise Host Software Binary | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -496,7 +496,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1558 | Steal or Forge Kerberos Tickets | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1558.001 | Steal or Forge Kerberos Tickets: Golden Ticket | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1558.002 | Steal or Forge Kerberos Tickets: Silver Ticket | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1558.003 | Steal or Forge Kerberos Tickets: Kerberoasting | Not started | 7 | 0 | 0 | 0 | 0 | - |
+| [T1558.003](simulations/T1558.003/T1558.003.md) | Steal or Forge Kerberos Tickets: Kerberoasting | Curated | 7 | 7 | 0 | 0 | 0 | 0/7 |
 | T1558.004 | Steal or Forge Kerberos Tickets: AS-REP Roasting | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1558.005 | Steal or Forge Kerberos Tickets: Ccache Files | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1559 | Inter-Process Communication | Not started | 7 | 0 | 0 | 0 | 0 | - |
@@ -548,8 +548,8 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1568.003 | Dynamic Resolution: DNS Calculation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1569 | System Services | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1569.001 | System Services: Launchctl | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1569.002 | System Services: Service Execution | Not started | 8 | 0 | 0 | 0 | 0 | - |
-| T1569.003 | System Services: Systemctl | Not started | 8 | 0 | 0 | 0 | 0 | - |
+| [T1569.002](simulations/T1569.002/T1569.002.md) | System Services: Service Execution | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
+| [T1569.003](simulations/T1569.003/T1569.003.md) | System Services: Systemctl | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1570 | Lateral Tool Transfer | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1571 | Non-Standard Port | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | [T1572](simulations/T1572/T1572.md) | Protocol Tunneling | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |

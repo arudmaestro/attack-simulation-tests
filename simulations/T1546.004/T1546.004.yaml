@@ -1,0 +1,429 @@
+attack_technique: T1546.004
+display_name: 'Event Triggered Execution: Unix Shell Configuration Modification'
+tactics:
+  - persistence
+  - privilege-escalation
+description: |
+  Adversaries add commands to shell start-up and logout files so they run every time a user, or every user, opens or closes a shell: per-user files such as ~/.bash_profile, ~/.bashrc and ~/.profile, and system-wide files such as /etc/profile and /etc/profile.d/*.
+
+  Each test saves the file it changes and puts it back byte for byte afterwards.
+defenses:
+  - File integrity monitoring of /etc/profile, /etc/profile.d and users' shell start-up files.
+  - Making system profile files writable only by root.
+tests:
+  - id: dfa61c17-ee0a-448c-8771-0a3ec85ae589
+    name: Command added to ~/.bash_profile and run by a login shell
+    description: Appends a command to the user's ~/.bash_profile and starts a bash login shell, which runs it.
+    source:
+      type: art
+      art_guid: 94500ae1-7e31-47e3-886b-c328da46872f
+      art_name: Add command to .bash_profile
+      changes: The file is saved first and put back byte for byte in cleanup (ART deletes the last two lines with
+        head -n -2, which fails on macOS and removes a line it did not add); success checks a new shell ran the command;
+        cleanup is verified.
+    platforms:
+      - macos
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      command_to_add:
+        description: Command to add. Success checks that it writes /tmp/simtest-T1546.004.out.
+        type: string
+        default: echo "Hello from SimTest T1546.004" > /tmp/simtest-T1546.004.out
+    execute:
+      shell: sh
+      command: |
+        f="$HOME/.bash_profile"
+        b="$HOME/.simtest-T1546.004-bash_profile.bak"
+        if [ ! -e "$b" ] && [ ! -e "$b.absent" ]; then
+          if [ -e "$f" ]; then cp -p "$f" "$b" || exit 1; else : > "$b.absent"; fi
+        fi
+        rm -f "/tmp/simtest-T1546.004.out"
+        echo '#{command_to_add}' >> "$f" || exit 1
+        bash -l -c true </dev/null
+        [ -s "/tmp/simtest-T1546.004.out" ] || exit 1
+    success_criteria: A new shell runs the added command.
+    cleanup:
+      shell: sh
+      command: |
+        f="$HOME/.bash_profile"
+        b="$HOME/.simtest-T1546.004-bash_profile.bak"
+        if [ -e "$b" ]; then cat "$b" > "$f" && cmp -s "$b" "$f" && rm -f "$b"
+        elif [ -e "$b.absent" ]; then rm -f "$f" && rm -f "$b.absent"
+        fi
+        true
+        rm -f "/tmp/simtest-T1546.004.out"
+      verify: '[ ! -e "$HOME/.simtest-T1546.004-bash_profile.bak" ] && [ ! -e "$HOME/.simtest-T1546.004-bash_profile.bak".absent
+        ] && [ ! -e "/tmp/simtest-T1546.004.out" ]'
+    analyst_notes:
+      triage: Writes to shell start-up files (~/.bash_profile, ~/.bashrc, ~/.profile, ~/.shrc, ~/.bash_logout, /etc/profile,
+        /etc/profile.d/*) by anything other than an editor or package manager (auditd watch rules, file integrity
+        monitoring, EDR file events); commands in those files that download, run binaries from /tmp or open network
+        connections.
+      false_positives: Users edit their own dotfiles and installers add PATH lines; writes by scripts, web servers
+        or unusual parents, and network or download commands in the files, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.004/T1546.004.yaml
+
+  - id: 20ce9bf7-0070-4922-bbf3-0cd66ec30bdd
+    name: Command added to ~/.bashrc and run by an interactive shell
+    description: Appends a command to the user's ~/.bashrc and starts an interactive bash, which runs it.
+    source:
+      type: art
+      art_guid: 0a898315-4cfa-4007-bafe-33a4646d115f
+      art_name: Add command to .bashrc
+      changes: The file is saved first and put back byte for byte in cleanup (ART deletes the last two lines with
+        head -n -2, which fails on macOS and removes a line it did not add); success checks a new shell ran the command;
+        cleanup is verified.
+    platforms:
+      - macos
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      command_to_add:
+        description: Command to add. Success checks that it writes /tmp/simtest-T1546.004.out.
+        type: string
+        default: echo "Hello from SimTest T1546.004" > /tmp/simtest-T1546.004.out
+    execute:
+      shell: sh
+      command: |
+        f="$HOME/.bashrc"
+        b="$HOME/.simtest-T1546.004-bashrc.bak"
+        if [ ! -e "$b" ] && [ ! -e "$b.absent" ]; then
+          if [ -e "$f" ]; then cp -p "$f" "$b" || exit 1; else : > "$b.absent"; fi
+        fi
+        rm -f "/tmp/simtest-T1546.004.out"
+        echo '#{command_to_add}' >> "$f" || exit 1
+        bash -i -c true </dev/null 2>/dev/null
+        [ -s "/tmp/simtest-T1546.004.out" ] || exit 1
+    success_criteria: A new shell runs the added command.
+    cleanup:
+      shell: sh
+      command: |
+        f="$HOME/.bashrc"
+        b="$HOME/.simtest-T1546.004-bashrc.bak"
+        if [ -e "$b" ]; then cat "$b" > "$f" && cmp -s "$b" "$f" && rm -f "$b"
+        elif [ -e "$b.absent" ]; then rm -f "$f" && rm -f "$b.absent"
+        fi
+        true
+        rm -f "/tmp/simtest-T1546.004.out"
+      verify: '[ ! -e "$HOME/.simtest-T1546.004-bashrc.bak" ] && [ ! -e "$HOME/.simtest-T1546.004-bashrc.bak".absent
+        ] && [ ! -e "/tmp/simtest-T1546.004.out" ]'
+    analyst_notes:
+      triage: Writes to shell start-up files (~/.bash_profile, ~/.bashrc, ~/.profile, ~/.shrc, ~/.bash_logout, /etc/profile,
+        /etc/profile.d/*) by anything other than an editor or package manager (auditd watch rules, file integrity
+        monitoring, EDR file events); commands in those files that download, run binaries from /tmp or open network
+        connections.
+      false_positives: Users edit their own dotfiles and installers add PATH lines; writes by scripts, web servers
+        or unusual parents, and network or download commands in the files, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.004/T1546.004.yaml
+
+  - id: 6cf9433c-e889-4b3f-9da5-f4605ffaa1cc
+    name: Command added to ~/.shrc
+    description: Appends a command to the user's ~/.shrc, which sh reads at start-up when ENV points to it (the default
+      on FreeBSD; on Linux only if ENV is set).
+    source:
+      type: art
+      art_guid: 41502021-591a-4649-8b6e-83c9192aff53
+      art_name: Add command to .shrc
+      changes: The file is saved first and put back byte for byte in cleanup; success checks the command was added;
+        cleanup is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      command_to_add:
+        description: Command to add.
+        type: string
+        default: echo "Hello from SimTest T1546.004" > /tmp/simtest-T1546.004.out
+    execute:
+      shell: sh
+      command: |
+        f="$HOME/.shrc"
+        b="$HOME/.simtest-T1546.004-shrc.bak"
+        if [ ! -e "$b" ] && [ ! -e "$b.absent" ]; then
+          if [ -e "$f" ]; then cp -p "$f" "$b" || exit 1; else : > "$b.absent"; fi
+        fi
+        echo '#{command_to_add}' >> "$f" || exit 1
+        grep -qF '#{command_to_add}' "$f" || exit 1
+    success_criteria: The command is in ~/.shrc.
+    cleanup:
+      shell: sh
+      command: |
+        f="$HOME/.shrc"
+        b="$HOME/.simtest-T1546.004-shrc.bak"
+        if [ -e "$b" ]; then cat "$b" > "$f" && cmp -s "$b" "$f" && rm -f "$b"
+        elif [ -e "$b.absent" ]; then rm -f "$f" && rm -f "$b.absent"
+        fi
+        true
+      verify: '[ ! -e "$HOME/.simtest-T1546.004-shrc.bak" ] && [ ! -e "$HOME/.simtest-T1546.004-shrc.bak".absent ]'
+    analyst_notes:
+      triage: Writes to shell start-up files (~/.bash_profile, ~/.bashrc, ~/.profile, ~/.shrc, ~/.bash_logout, /etc/profile,
+        /etc/profile.d/*) by anything other than an editor or package manager (auditd watch rules, file integrity
+        monitoring, EDR file events); commands in those files that download, run binaries from /tmp or open network
+        connections.
+      false_positives: Users edit their own dotfiles and installers add PATH lines; writes by scripts, web servers
+        or unusual parents, and network or download commands in the files, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.004/T1546.004.yaml
+
+  - id: 785660ac-eb67-4afd-9202-98a3510780fa
+    name: Line appended to /etc/profile
+    description: Appends a line to /etc/profile, which every login shell on the system runs.
+    source:
+      type: art
+      art_guid: 694b3cc8-6a78-4d35-9e74-0123d009e94b
+      art_name: Append to the system shell profile
+      changes: The file is saved first and put back byte for byte in cleanup (ART's sed cleanup looks for different
+        text from what it appends, so it never removes the line); success checks the line was added; cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      text_to_append:
+        description: Line to append.
+        type: string
+        default: '# SimTest was here T1546.004'
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+    execute:
+      shell: sh
+      command: |
+        f="/etc/profile"
+        b="/var/tmp/simtest-T1546.004-etc-profile.bak"
+        if [ ! -e "$b" ] && [ ! -e "$b.absent" ]; then
+          if [ -e "$f" ]; then cp -p "$f" "$b" || exit 1; else : > "$b.absent"; fi
+        fi
+        echo '#{text_to_append}' >> "$f" || exit 1
+        grep -qF '#{text_to_append}' "$f" || exit 1
+    success_criteria: The line is in the file.
+    cleanup:
+      shell: sh
+      command: |
+        f="/etc/profile"
+        b="/var/tmp/simtest-T1546.004-etc-profile.bak"
+        if [ -e "$b" ]; then cat "$b" > "$f" && cmp -s "$b" "$f" && rm -f "$b"
+        elif [ -e "$b.absent" ]; then rm -f "$f" && rm -f "$b.absent"
+        fi
+        true
+      verify: '[ ! -e "/var/tmp/simtest-T1546.004-etc-profile.bak" ] && [ ! -e "/var/tmp/simtest-T1546.004-etc-profile.bak".absent
+        ]'
+    analyst_notes:
+      triage: Writes to shell start-up files (~/.bash_profile, ~/.bashrc, ~/.profile, ~/.shrc, ~/.bash_logout, /etc/profile,
+        /etc/profile.d/*) by anything other than an editor or package manager (auditd watch rules, file integrity
+        monitoring, EDR file events); commands in those files that download, run binaries from /tmp or open network
+        connections.
+      false_positives: Users edit their own dotfiles and installers add PATH lines; writes by scripts, web servers
+        or unusual parents, and network or download commands in the files, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.004/T1546.004.yaml
+
+  - id: 0ecc8dc9-4939-42fa-8648-9a8846be02aa
+    name: Line appended to ~/.profile
+    description: Appends a line to the user's ~/.profile, which login shells run.
+    source:
+      type: art
+      art_guid: bbdb06bc-bab6-4f5b-8232-ba3fbed51d77
+      art_name: Append commands user shell profile
+      changes: The file is saved first and put back byte for byte in cleanup (ART's sed cleanup looks for different
+        text from what it appends, so it never removes the line); success checks the line was added; cleanup is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      text_to_append:
+        description: Line to append.
+        type: string
+        default: '# SimTest was here T1546.004'
+    execute:
+      shell: sh
+      command: |
+        f="$HOME/.profile"
+        b="$HOME/.simtest-T1546.004-profile.bak"
+        if [ ! -e "$b" ] && [ ! -e "$b.absent" ]; then
+          if [ -e "$f" ]; then cp -p "$f" "$b" || exit 1; else : > "$b.absent"; fi
+        fi
+        echo '#{text_to_append}' >> "$f" || exit 1
+        grep -qF '#{text_to_append}' "$f" || exit 1
+    success_criteria: The line is in the file.
+    cleanup:
+      shell: sh
+      command: |
+        f="$HOME/.profile"
+        b="$HOME/.simtest-T1546.004-profile.bak"
+        if [ -e "$b" ]; then cat "$b" > "$f" && cmp -s "$b" "$f" && rm -f "$b"
+        elif [ -e "$b.absent" ]; then rm -f "$f" && rm -f "$b.absent"
+        fi
+        true
+      verify: '[ ! -e "$HOME/.simtest-T1546.004-profile.bak" ] && [ ! -e "$HOME/.simtest-T1546.004-profile.bak".absent
+        ]'
+    analyst_notes:
+      triage: Writes to shell start-up files (~/.bash_profile, ~/.bashrc, ~/.profile, ~/.shrc, ~/.bash_logout, /etc/profile,
+        /etc/profile.d/*) by anything other than an editor or package manager (auditd watch rules, file integrity
+        monitoring, EDR file events); commands in those files that download, run binaries from /tmp or open network
+        connections.
+      false_positives: Users edit their own dotfiles and installers add PATH lines; writes by scripts, web servers
+        or unusual parents, and network or download commands in the files, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.004/T1546.004.yaml
+
+  - id: 9c6f0549-3203-41c2-b2d5-75ea0fb95200
+    name: Line appended to /etc/profile.d/bash_completion.sh
+    description: Appends a line to /etc/profile.d/bash_completion.sh, a script every login shell runs; the file is
+      created if it does not exist, as ART does.
+    source:
+      type: art
+      art_guid: 8fe2ccfd-f079-4c03-b1a9-bd9b362b67d4
+      art_name: System shell profile scripts
+      changes: The file is saved first and put back byte for byte in cleanup (ART's sed cleanup looks for different
+        text from what it appends, so it never removes the line); success checks the line was added; cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      text_to_append:
+        description: Line to append.
+        type: string
+        default: '# SimTest was here T1546.004'
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+    execute:
+      shell: sh
+      command: |
+        f="/etc/profile.d/bash_completion.sh"
+        b="/var/tmp/simtest-T1546.004-profile-d.bak"
+        if [ ! -e "$b" ] && [ ! -e "$b.absent" ]; then
+          if [ -e "$f" ]; then cp -p "$f" "$b" || exit 1; else : > "$b.absent"; fi
+        fi
+        echo '#{text_to_append}' >> "$f" || exit 1
+        grep -qF '#{text_to_append}' "$f" || exit 1
+    success_criteria: The line is in the file.
+    cleanup:
+      shell: sh
+      command: |
+        f="/etc/profile.d/bash_completion.sh"
+        b="/var/tmp/simtest-T1546.004-profile-d.bak"
+        if [ -e "$b" ]; then cat "$b" > "$f" && cmp -s "$b" "$f" && rm -f "$b"
+        elif [ -e "$b.absent" ]; then rm -f "$f" && rm -f "$b.absent"
+        fi
+        true
+      verify: '[ ! -e "/var/tmp/simtest-T1546.004-profile-d.bak" ] && [ ! -e "/var/tmp/simtest-T1546.004-profile-d.bak".absent
+        ]'
+    analyst_notes:
+      triage: Writes to shell start-up files (~/.bash_profile, ~/.bashrc, ~/.profile, ~/.shrc, ~/.bash_logout, /etc/profile,
+        /etc/profile.d/*) by anything other than an editor or package manager (auditd watch rules, file integrity
+        monitoring, EDR file events); commands in those files that download, run binaries from /tmp or open network
+        connections.
+      false_positives: Users edit their own dotfiles and installers add PATH lines; writes by scripts, web servers
+        or unusual parents, and network or download commands in the files, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.004/T1546.004.yaml
+
+  - id: bddcb7e6-a947-4b15-80e9-2949de58ed94
+    name: Command added to a new user's ~/.bash_logout and run at logout
+    description: Creates a user with a home folder, then, as that user, appends a command to ~/.bash_logout and exits
+      a login shell, which runs it.
+    source:
+      type: art
+      art_guid: 37ad2f24-7c53-4a50-92da-427a4ad13f58
+      art_name: Create/Append to .bash_logout
+      changes: The account must not exist beforehand and has no password; success checks the logout command wrote
+        its file; cleanup deletes the account and home folder and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      user_account:
+        description: Account to create.
+        type: string
+        default: simtest-t1546
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '! id "#{user_account}" >/dev/null 2>&1'
+        shell: sh
+        description: 'No account named #{user_account} exists'
+    execute:
+      shell: bash
+      command: |
+        useradd --create-home --shell /bin/bash "#{user_account}" || exit 1
+        h=$(getent passwd "#{user_account}" | cut -d: -f6)
+        su -l "#{user_account}" -c "echo 'echo \"SimTest was here T1546.004\" >> $h/simtest.txt' >> $h/.bash_logout; exit"
+        grep -q "SimTest was here" "$h/simtest.txt" || exit 1
+    success_criteria: The logout command runs.
+    cleanup:
+      shell: sh
+      command: |
+        userdel -fr "#{user_account}" 2>/dev/null
+        true
+      verify: '! id "#{user_account}" >/dev/null 2>&1 && [ ! -e "/home/#{user_account}" ]'
+    analyst_notes:
+      triage: Writes to shell start-up files (~/.bash_profile, ~/.bashrc, ~/.profile, ~/.shrc, ~/.bash_logout, /etc/profile,
+        /etc/profile.d/*) by anything other than an editor or package manager (auditd watch rules, file integrity
+        monitoring, EDR file events); commands in those files that download, run binaries from /tmp or open network
+        connections.
+      false_positives: Rare; few users have a .bash_logout.
+    references:
+      - https://attack.mitre.org/techniques/T1546/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.004/T1546.004.yaml

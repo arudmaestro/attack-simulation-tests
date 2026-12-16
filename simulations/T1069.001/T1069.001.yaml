@@ -1,0 +1,315 @@
+attack_technique: T1069.001
+display_name: 'Permission Groups Discovery: Local Groups'
+tactics:
+  - discovery
+description: |
+  Adversaries list local groups and their members, above all the local Administrators group, to find accounts with the rights they need and machines where their stolen accounts are administrators.
+defenses:
+  - 'Restricting remote SAM enumeration (the ''Network access: Restrict clients allowed to make remote calls to
+    SAM'' policy).'
+tests:
+  - id: f43b2100-9002-4ed2-99d2-a51a48d3cc88
+    name: Local groups listed with dscacheutil, dscl, groups, id and getent
+    description: Lists local groups and the current user's memberships with every tool available.
+    source:
+      type: art
+      art_guid: 952931a4-af0b-4335-bbbe-73c8c5b327ae
+      art_name: Permission Groups Discovery (Local)
+      changes: ART's command is used as is; success checks /etc/group was read.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        if [ -x "$(command -v dscacheutil)" ]; then dscacheutil -q group; else echo "dscacheutil is missing from the machine. skipping..."; fi;
+        if [ -x "$(command -v dscl)" ]; then dscl . -list /Groups; else echo "dscl is missing from the machine. skipping..."; fi;
+        if [ -x "$(command -v groups)" ]; then groups; else echo "groups is missing from the machine. skipping..."; fi;
+        if [ -x "$(command -v id)" ]; then id; else echo "id is missing from the machine. skipping..."; fi;
+        if [ -x "$(command -v getent)" ]; then getent group; else echo "getent is missing from the machine. skipping..."; fi;
+        cat /etc/group || exit 1
+    success_criteria: The groups are listed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Local group enumeration (net localgroup, Get-LocalGroup and Get-LocalGroupMember, Win32_Group, wmic
+        group, getent group, dscl, cat /etc/group) and SharpHound's LocalAdmin collection (SAMR queries to many hosts).
+      false_positives: Administrators and inventory tools list local groups; enumeration of Administrators from scripts
+        or new programs is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1069/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.001/T1069.001.yaml
+
+  - id: 2457d5e1-88e1-466b-9d6d-04c854b0f9ee
+    name: Local groups and Administrators listed with net localgroup
+    description: Lists local groups and members of Administrators with net localgroup.
+    source:
+      type: art
+      art_guid: 1f454dd6-e134-44df-bebb-67de70fb6cd8
+      art_name: Basic Permission Groups Discovery Windows (Local)
+      changes: Success checks net answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        net localgroup || exit /b 1
+        net localgroup "Administrators" || exit /b 1
+    success_criteria: net lists the groups and the administrators.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Local group enumeration (net localgroup, Get-LocalGroup and Get-LocalGroupMember, Win32_Group, wmic
+        group, getent group, dscl, cat /etc/group) and SharpHound's LocalAdmin collection (SAMR queries to many hosts).
+      false_positives: Administrators and inventory tools list local groups; enumeration of Administrators from scripts
+        or new programs is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1069/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.001/T1069.001.yaml
+
+  - id: a83184d7-e817-4104-b31d-00482f7b3944
+    name: Local groups and Administrators listed with Get-LocalGroup
+    description: Lists local groups and members of Administrators with Get-LocalGroup and Get-LocalGroupMember.
+    source:
+      type: art
+      art_guid: a580462d-2c19-4bc7-8b9a-57a41b7d3ba4
+      art_name: Permission Groups Discovery PowerShell (Local)
+      changes: Looks the Administrators group up by its well-known SID, so it also works on non-English Windows (ART
+        uses the English name); success checks groups came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $g = Get-LocalGroup
+        $g | Format-Table -AutoSize
+        Get-LocalGroupMember -SID S-1-5-32-544
+        if (-not $g) { exit 1 }
+        exit 0
+    success_criteria: The groups and administrators are listed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Local group enumeration (net localgroup, Get-LocalGroup and Get-LocalGroupMember, Win32_Group, wmic
+        group, getent group, dscl, cat /etc/group) and SharpHound's LocalAdmin collection (SAMR queries to many hosts).
+      false_positives: Administrators and inventory tools list local groups; enumeration of Administrators from scripts
+        or new programs is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1069/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.001/T1069.001.yaml
+
+  - id: cc9b2551-8d22-4705-9989-14d91344309c
+    name: Local administrators of domain computers collected with SharpHound
+    description: Runs SharpHound's LocalAdmin collection, which queries every domain computer for its local administrators.
+    source:
+      type: art
+      art_guid: e03ada14-0980-4107-aff1-7783b2b59bb1
+      art_name: SharpHound3 - LocalAdmin
+      changes: SharpHound comes from the hash-pinned manifest at the commit ART uses; output goes to the test's own
+        folder and is removed in cleanup, which is verified; skipped unless domain-joined; success checks SharpHound
+        wrote its results.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      domain:
+        description: Domain (DNS name).
+        type: string
+        default: $env:UserDnsDomain
+    dependencies:
+      - tool: sharphound-exe
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "$env:TEMP\simtest-SharpHound" -ItemType Directory -Force | Out-Null
+        & "#{tool:sharphound-exe}" -d "#{domain}" --CollectionMethod LocalAdmin --NoSaveCache --OutputDirectory "$env:TEMP\simtest-SharpHound"
+        if (-not (Get-ChildItem "$env:TEMP\simtest-SharpHound" -ErrorAction SilentlyContinue)) { exit 1 }
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: SharpHound writes the local admin results.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-SharpHound" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-SharpHound")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Local group enumeration (net localgroup, Get-LocalGroup and Get-LocalGroupMember, Win32_Group, wmic
+        group, getent group, dscl, cat /etc/group) and SharpHound's LocalAdmin collection (SAMR queries to many hosts).
+      false_positives: Administrators and inventory tools list local groups; enumeration of Administrators from scripts
+        or new programs is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1069/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.001/T1069.001.yaml
+
+  - id: a94a6e6c-dc41-468a-b86c-5334fb4fdb43
+    name: Groups listed with wmic group
+    description: Lists groups with wmic group get name.
+    source:
+      type: art
+      art_guid: 7413be50-be8e-430f-ad4d-07bf197884b2
+      art_name: Wmic Group Discovery
+      changes: Skipped where wmic.exe is missing; success checks wmic answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present
+    execute:
+      shell: cmd
+      command: |
+        wmic group get name || exit /b 1
+    success_criteria: wmic lists the groups.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Local group enumeration (net localgroup, Get-LocalGroup and Get-LocalGroupMember, Win32_Group, wmic
+        group, getent group, dscl, cat /etc/group) and SharpHound's LocalAdmin collection (SAMR queries to many hosts).
+      false_positives: Administrators and inventory tools list local groups; enumeration of Administrators from scripts
+        or new programs is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1069/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.001/T1069.001.yaml
+
+  - id: f5c55f68-5aa7-4c62-bb95-b8b59eb2522a
+    name: Groups listed through WMI with Get-WmiObject Win32_Group
+    description: Lists local (and on domain members, domain) groups through WMI's Win32_Group.
+    source:
+      type: art
+      art_guid: 69119e58-96db-4110-ad27-954e48f3bb13
+      art_name: WMIObject Group Discovery
+      changes: Success checks groups came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $g = Get-WmiObject Win32_Group
+        $g | Select-Object -First 30 Name, Domain, SID | Format-Table -AutoSize
+        if (-not $g) { exit 1 }
+        exit 0
+    success_criteria: WMI returns the groups.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Local group enumeration (net localgroup, Get-LocalGroup and Get-LocalGroupMember, Win32_Group, wmic
+        group, getent group, dscl, cat /etc/group) and SharpHound's LocalAdmin collection (SAMR queries to many hosts).
+      false_positives: Administrators and inventory tools list local groups; enumeration of Administrators from scripts
+        or new programs is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1069/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.001/T1069.001.yaml
+
+  - id: b9ebf50e-cfa5-420f-966c-81c4d10bbaad
+    name: Groups listed from inside a container
+    description: Builds a small Ubuntu image, starts a container and lists its groups with groups, id, getent and
+      /etc/group from inside.
+    source:
+      type: art
+      art_guid: 007d7aa4-8c4d-4f55-ba6a-7c965d51219c
+      art_name: Permission Groups Discovery for Containers- Local Groups
+      changes: Filed under Linux, where Docker runs, because ATT&CK v20 lists no Containers platform for T1069.001;
+        the Dockerfile is written inline and pinned to ubuntu:20.04 as in ART, with the script inline; the container
+        and image (simtest-t1069) are removed in cleanup, which is verified; skipped if an image or container of that
+        name exists.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: docker info >/dev/null 2>&1
+        shell: sh
+        description: Docker is installed and running
+      - check: '! docker image inspect simtest-t1069 >/dev/null 2>&1 && ! docker container inspect simtest-t1069 >/dev/null
+          2>&1'
+        shell: sh
+        description: No image or container named simtest-t1069 exists
+    execute:
+      shell: sh
+      command: |
+        B=$(mktemp -d) || exit 1
+        printf '%s\n' '#!/bin/sh' 'groups; id; getent group; cat /etc/group' > "$B/test.sh"
+        printf '%s\n' 'FROM ubuntu:20.04' 'COPY test.sh /test.sh' 'RUN chmod +x /test.sh' 'ENTRYPOINT ["tail", "-f", "/dev/null"]' > "$B/Dockerfile"
+        docker build -q -t simtest-t1069 "$B" || { rm -rf "$B"; exit 1; }
+        rm -rf "$B"
+        docker run --name simtest-t1069 -d simtest-t1069 >/dev/null || exit 1
+        docker exec simtest-t1069 /test.sh | tee /tmp/simtest-t1069.out
+        grep -q "^root:" /tmp/simtest-t1069.out || exit 1
+      timeout_seconds: 1200
+    success_criteria: The container lists its groups.
+    cleanup:
+      shell: sh
+      command: docker rm -f simtest-t1069 >/dev/null 2>&1; docker rmi -f simtest-t1069 >/dev/null 2>&1; rm -f /tmp/simtest-t1069.out;
+        true
+      verify: '! docker container inspect simtest-t1069 >/dev/null 2>&1 && ! docker image inspect simtest-t1069 >/dev/null
+        2>&1 && [ ! -e /tmp/simtest-t1069.out ]'
+    analyst_notes:
+      triage: Local group enumeration (net localgroup, Get-LocalGroup and Get-LocalGroupMember, Win32_Group, wmic
+        group, getent group, dscl, cat /etc/group) and SharpHound's LocalAdmin collection (SAMR queries to many hosts).
+        Container runtime telemetry for exec sessions.
+      false_positives: Administrators and inventory tools list local groups; enumeration of Administrators from scripts
+        or new programs is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1069/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1069.001/T1069.001.yaml

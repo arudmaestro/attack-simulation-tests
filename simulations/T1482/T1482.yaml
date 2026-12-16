@@ -1,0 +1,384 @@
+attack_technique: T1482
+display_name: Domain Trust Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries list domain and forest trusts to find paths into other domains and forests. Common tools are nltest, dsquery, AdFind, PowerView and the .NET directory classes; AdFind trust dumps have preceded many ransomware deployments.
+defenses:
+  - Alerting on trust enumeration from workstations and service accounts.
+  - Logging expensive and unusual LDAP queries on domain controllers.
+tests:
+  - id: a159de84-3190-43f3-9331-1c35450df016
+    name: Domain trusts listed with dsquery
+    description: Lists trustedDomain objects with all their attributes using dsquery.
+    source:
+      type: art
+      art_guid: 4700a710-c821-4e17-a3ec-9e4c81d6845f
+      art_name: Windows - Discover domain trusts with dsquery
+      changes: Skipped unless domain-joined with dsquery (RSAT) present; success checks dsquery answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: if (Get-Command dsquery.exe -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: dsquery.exe (RSAT) is installed
+    execute:
+      shell: cmd
+      command: |
+        dsquery * -filter "(objectClass=trustedDomain)" -attr * || exit /b 1
+    success_criteria: dsquery returns the trust objects.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Domain trust enumeration: nltest /domain_trusts and /trusted_domains, dsquery or LDAP queries for trustedDomain
+        objects, AdFind -sc trustdmp, PowerView Get-DomainTrust and Get-ForestTrust, .NET GetAllTrustRelationships,
+        TruffleSnout; LDAP query logging on domain controllers (event 1644).'
+      false_positives: Domain administrators and identity tools query trusts occasionally; the same queries from workstations
+        or service accounts are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1482/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1482/T1482.yaml
+
+  - id: a07df6a5-64f4-49e6-9c93-70d41c2b1707
+    name: Domain trusts listed with nltest
+    description: Lists domain trusts with nltest /domain_trusts and /trusted_domains.
+    source:
+      type: art
+      art_guid: 2e22641d-0498-48d2-b9ff-c71e496ccdbe
+      art_name: Windows - Discover domain trusts with nltest
+      changes: Skipped unless domain-joined; success checks nltest answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: if (Get-Command nltest.exe -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: nltest.exe is present
+    execute:
+      shell: cmd
+      command: |
+        nltest /domain_trusts || exit /b 1
+        nltest /trusted_domains
+        exit /b 0
+    success_criteria: nltest lists the trusts.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Domain trust enumeration: nltest /domain_trusts and /trusted_domains, dsquery or LDAP queries for trustedDomain
+        objects, AdFind -sc trustdmp, PowerView Get-DomainTrust and Get-ForestTrust, .NET GetAllTrustRelationships,
+        TruffleSnout; LDAP query logging on domain controllers (event 1644). nltest /domain_trusts on workstations
+        is a strong signal (TrickBot, ransomware precursors).'
+      false_positives: Domain administrators and identity tools query trusts occasionally; the same queries from workstations
+        or service accounts are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1482/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1482/T1482.yaml
+
+  - id: b2ef19f8-c804-4cd5-9411-429b63fadc67
+    name: Domains, forests and trusts listed with PowerView and the ActiveDirectory module
+    description: Loads PowerView and lists domain and forest trusts, the domain, the Administrators group and every
+      trust through .NET.
+    source:
+      type: art
+      art_guid: c58fbc62-8a62-489e-8f2d-3565d7d96f30
+      art_name: Powershell enumerate domains and forests
+      changes: PowerView comes from the hash-pinned manifest (Get-NetDomainTrust and Get-NetForestTrust are aliases
+        in this version); skipped unless domain-joined with RSAT; success checks the trust relationships were read.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: powerview-f94a5d2
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+      - check: if ((Get-Command Get-ADDomain -ErrorAction Ignore) -and (Get-Command Get-ADGroupMember -ErrorAction
+          Ignore)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The ActiveDirectory module (RSAT) is installed
+    execute:
+      shell: powershell
+      command: |
+        Import-Module "#{tool:powerview-f94a5d2}" -Force
+        Get-NetDomainTrust
+        Get-NetForestTrust
+        Get-ADDomain
+        Get-ADGroupMember Administrators -Recursive
+        $t = ([System.DirectoryServices.ActiveDirectory.Domain]::GetCurrentDomain()).GetAllTrustRelationships()
+        $t
+        if ($null -eq $t) { exit 1 }
+        exit 0
+    success_criteria: The domain, forest and trusts are listed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain trust enumeration: nltest /domain_trusts and /trusted_domains, dsquery or LDAP queries for trustedDomain
+        objects, AdFind -sc trustdmp, PowerView Get-DomainTrust and Get-ForestTrust, .NET GetAllTrustRelationships,
+        TruffleSnout; LDAP query logging on domain controllers (event 1644).'
+      false_positives: Domain administrators and identity tools query trusts occasionally; the same queries from workstations
+        or service accounts are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1482/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1482/T1482.yaml
+
+  - id: 1962e71a-e874-46fb-8001-8ba7cf597a11
+    name: Organizational units listed with AdFind
+    description: Lists every organizational unit in Active Directory with AdFind.
+    source:
+      type: art
+      art_guid: d1c73b96-ab87-4031-bad8-0e1b3b8bf3ec
+      art_name: Adfind - Enumerate Active Directory OUs
+      changes: AdFind comes from the hash-pinned manifest; skipped unless domain-joined; success checks AdFind answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      optional_args:
+        description: Extra AdFind switches.
+        type: string
+        default: ''
+    dependencies:
+      - tool: adfind
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:adfind}" -f (objectcategory=organizationalUnit) #{optional_args} || exit /b 1
+    success_criteria: AdFind lists the OUs.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Domain trust enumeration: nltest /domain_trusts and /trusted_domains, dsquery or LDAP queries for trustedDomain
+        objects, AdFind -sc trustdmp, PowerView Get-DomainTrust and Get-ForestTrust, .NET GetAllTrustRelationships,
+        TruffleSnout; LDAP query logging on domain controllers (event 1644).'
+      false_positives: Domain administrators and identity tools query trusts occasionally; the same queries from workstations
+        or service accounts are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1482/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1482/T1482.yaml
+
+  - id: 125625ae-e50e-4de5-9acc-0b2a5d2cd292
+    name: Domain trusts dumped with AdFind -sc trustdmp
+    description: Dumps domain trusts through the global catalog with AdFind -gcb -sc trustdmp, a command seen before
+      many ransomware deployments.
+    source:
+      type: art
+      art_guid: 15fe436d-e771-4ff3-b655-2dca9ba52834
+      art_name: Adfind - Enumerate Active Directory Trusts
+      changes: AdFind comes from the hash-pinned manifest; skipped unless domain-joined; success checks AdFind answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      optional_args:
+        description: Extra AdFind switches.
+        type: string
+        default: ''
+    dependencies:
+      - tool: adfind
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:adfind}" #{optional_args} -gcb -sc trustdmp || exit /b 1
+    success_criteria: AdFind dumps the trusts.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Domain trust enumeration: nltest /domain_trusts and /trusted_domains, dsquery or LDAP queries for trustedDomain
+        objects, AdFind -sc trustdmp, PowerView Get-DomainTrust and Get-ForestTrust, .NET GetAllTrustRelationships,
+        TruffleSnout; LDAP query logging on domain controllers (event 1644).'
+      false_positives: Domain administrators and identity tools query trusts occasionally; the same queries from workstations
+        or service accounts are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1482/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1482/T1482.yaml
+
+  - id: c39b2511-5449-42a9-8fca-f8c3ab55bd95
+    name: Domain trusts listed with PowerView Get-DomainTrust
+    description: Loads PowerView and lists the domain's trusts with Get-DomainTrust.
+    source:
+      type: art
+      art_guid: f974894c-5991-4b19-aaf5-7cc2fe298c5d
+      art_name: Get-DomainTrust with PowerView
+      changes: PowerView comes from the hash-pinned manifest at the commit ART uses (ART downloads it at run time);
+        skipped unless domain-joined; success checks the function loaded and ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: powerview-f94a5d2
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview-f94a5d2}")
+        if (-not (Get-Command Get-DomainTrust -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Get-DomainTrust -Verbose -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+        exit 0
+    success_criteria: Get-DomainTrust runs and returns its results.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain trust enumeration: nltest /domain_trusts and /trusted_domains, dsquery or LDAP queries for trustedDomain
+        objects, AdFind -sc trustdmp, PowerView Get-DomainTrust and Get-ForestTrust, .NET GetAllTrustRelationships,
+        TruffleSnout; LDAP query logging on domain controllers (event 1644).'
+      false_positives: Domain administrators and identity tools query trusts occasionally; the same queries from workstations
+        or service accounts are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1482/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1482/T1482.yaml
+
+  - id: bc1653a3-d040-4ef9-bf0e-a6ad6d1b63ea
+    name: Forest trusts listed with PowerView Get-ForestTrust
+    description: Loads PowerView and lists the forest's trusts with Get-ForestTrust.
+    source:
+      type: art
+      art_guid: 58ed10e8-0738-4651-8408-3a3e9a526279
+      art_name: Get-ForestTrust with PowerView
+      changes: PowerView comes from the hash-pinned manifest at the commit ART uses (ART downloads it at run time);
+        skipped unless domain-joined; success checks the function loaded and ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: powerview-f94a5d2
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:powerview-f94a5d2}")
+        if (-not (Get-Command Get-ForestTrust -ErrorAction SilentlyContinue)) { Write-Error "PowerView did not load (blocked?)"; exit 1 }
+        try { Get-ForestTrust -Verbose -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+        exit 0
+    success_criteria: Get-ForestTrust runs and returns its results.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Domain trust enumeration: nltest /domain_trusts and /trusted_domains, dsquery or LDAP queries for trustedDomain
+        objects, AdFind -sc trustdmp, PowerView Get-DomainTrust and Get-ForestTrust, .NET GetAllTrustRelationships,
+        TruffleSnout; LDAP query logging on domain controllers (event 1644).'
+      false_positives: Domain administrators and identity tools query trusts occasionally; the same queries from workstations
+        or service accounts are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1482/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1482/T1482.yaml
+
+  - id: cff861b5-74b0-4b63-be40-125230f4469b
+    name: Forest and domain infrastructure listed with TruffleSnout
+    description: 'Runs TruffleSnout to list the forest and domain: domain controllers, sites and trusts.'
+    source:
+      type: art
+      art_guid: ea1b4f2d-5b82-4006-b64f-f2845608a3bf
+      art_name: TruffleSnout - Listing AD Infrastructure
+      changes: TruffleSnout comes from the hash-pinned manifest (ART downloads it at run time); skipped unless domain-joined;
+        success checks it answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      domain:
+        description: Domain.
+        type: string
+        default: '%userdomain%'
+    dependencies:
+      - tool: trufflesnout
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    execute:
+      shell: cmd
+      command: |
+        "#{tool:trufflesnout}" forest -n #{domain} || exit /b 1
+        "#{tool:trufflesnout}" domain -n #{domain} || exit /b 1
+    success_criteria: TruffleSnout lists the forest and domain.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: 'Domain trust enumeration: nltest /domain_trusts and /trusted_domains, dsquery or LDAP queries for trustedDomain
+        objects, AdFind -sc trustdmp, PowerView Get-DomainTrust and Get-ForestTrust, .NET GetAllTrustRelationships,
+        TruffleSnout; LDAP query logging on domain controllers (event 1644).'
+      false_positives: Domain administrators and identity tools query trusts occasionally; the same queries from workstations
+        or service accounts are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1482/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1482/T1482.yaml

@@ -1868,3 +1868,143 @@ tools:
     archive: none
     entrypoint: InstallUtilTestHarness.ps1
     av_sensitive: true
+
+  trufflesnout:
+    description: TruffleSnout 0.5, lists Active Directory forest and domain infrastructure.
+    version: "0.5"
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/dsnezhkov/TruffleSnout
+    sources:
+      - mirror://trufflesnout/0.5/TruffleSnout.exe
+      - https://github.com/dsnezhkov/TruffleSnout/releases/download/0.5/TruffleSnout.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: TruffleSnout.exe
+    av_sensitive: true
+
+  sharpview:
+    description: SharpView, a C# port of PowerView, at the commit Atomic Red Team uses.
+    version: "b604562"
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/tevora-threat/SharpView
+    sources:
+      - mirror://sharpview/b604562/SharpView.exe
+      - https://github.com/tevora-threat/SharpView/raw/b60456286b41bb055ee7bc2a14d645410cca9b74/Compiled/SharpView.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: SharpView.exe
+    av_sensitive: true
+
+  sharphound-exe:
+    description: SharpHound collector (C#) for BloodHound, at the commit Atomic Red Team uses.
+    version: "e062fe7"
+    platforms: [windows]
+    license: GPL-3.0
+    homepage: https://github.com/BloodHoundAD/BloodHound
+    sources:
+      - mirror://sharphound-exe/e062fe7/SharpHound.exe
+      - https://github.com/BloodHoundAD/BloodHound/raw/e062fe73d73c015dccb37fae5089342d009b84b8/Collectors/SharpHound.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: SharpHound.exe
+    av_sensitive: true
+
+  rubeus-art:
+    description: Rubeus (morgansec build, .NET 4.5) at the commit Atomic Red Team uses for kerberoasting.
+    version: "de21c66"
+    platforms: [windows]
+    license: BSD 3-Clause (Rubeus)
+    homepage: https://github.com/GhostPack/Rubeus
+    sources:
+      - mirror://rubeus-art/de21c66/Rubeus45.exe
+      - https://github.com/morgansec/Rubeus/raw/de21c6607e9a07182a2d2eea20bb67a22d3fbf95/Rubeus/bin/Debug/Rubeus45.exe
+    sha256: REPLACE_WITH_VERIFIED_SHA256
+    archive: none
+    entrypoint: Rubeus45.exe
+    av_sensitive: true
+
+  invoke-kerberoast:
+    description: Empire's Invoke-Kerberoast.ps1 at the commit Atomic Red Team uses.
+    version: "08cbd27"
+    platforms: [windows]
+    license: BSD 3-Clause (Empire)
+    homepage: https://github.com/EmpireProject/Empire
+    sources:
+      - mirror://invoke-kerberoast/08cbd27/Invoke-Kerberoast.ps1
+      - https://raw.githubusercontent.com/EmpireProject/Empire/08cbd274bef78243d7a8ed6443b8364acd1fc48b/data/module_source/credentials/Invoke-Kerberoast.ps1
+    sha256: 4729c83292e034642fd1081ddd4d0329bc9f57b9be989b647a025ffacdd55036
+    archive: none
+    entrypoint: Invoke-Kerberoast.ps1
+    av_sensitive: true
+
+  invoke-rubeus:
+    description: PowerSharpPack Invoke-Rubeus.ps1 (Rubeus embedded in PowerShell), pinned to a fixed commit.
+    version: "c0c7f6f"
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/S3cur3Th1sSh1t/PowerSharpPack
+    sources:
+      - mirror://invoke-rubeus/c0c7f6f/Invoke-Rubeus.ps1
+      - https://raw.githubusercontent.com/S3cur3Th1sSh1t/PowerSharpPack/c0c7f6f9f775a02e1c86e543afcabfba4aa7e887/PowerSharpBinaries/Invoke-Rubeus.ps1
+    sha256: 4ac854633684170a9932155f6f389ac955c0b163127942f6df76d08e483fd7d6
+    archive: none
+    entrypoint: Invoke-Rubeus.ps1
+    av_sensitive: true
+
+  remcom:
+    description: RemCom, an open-source PsExec clone, pinned to a fixed commit (Atomic Red Team downloads master).
+    version: "45e902f"
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/kavika13/RemCom
+    sources:
+      - mirror://remcom/45e902f/RemCom.exe
+      - https://github.com/kavika13/RemCom/raw/45e902f957c2d1bba519f5c2d47d1e6e8de648d0/bin/Release/RemCom.exe
+    sha256: 85231ba8a267677791b7c2e77d957070430a9ea1be5eef8c0848c33ff6b0e88d
+    archive: none
+    entrypoint: RemCom.exe
+    av_sensitive: true
+
+  gsecdump:
+    description: gsecdump v2b5 (TrueSec), dumps SAM hashes, LSA secrets and wireless keys. Hash is the one Atomic Red Team verifies.
+    version: "2b5"
+    platforms: [windows]
+    license: Freeware (TrueSec); check it before mirroring or redistributing.
+    homepage: https://web.archive.org/web/20150606043951/http://www.truesec.se/
+    sources:
+      - mirror://gsecdump/2b5/gsecdump-v2b5.exe
+      - https://web.archive.org/web/20150606043951if_/http://www.truesec.se/Upload/Sakerhet/Tools/gsecdump-v2b5.exe
+    sha256: 94cae63dcbabb71c5dd43f55fd09caeffdcd7628a02a112fb3cba36698ef72bc
+    archive: none
+    entrypoint: gsecdump-v2b5.exe
+    av_sensitive: true
+
+  nppspy:
+    description: NPPSpy network provider DLL (PSBits) at the commit Atomic Red Team uses; captures cleartext passwords at logon.
+    version: "f221a6d"
+    platforms: [windows]
+    license: See the upstream repository; check it before mirroring or redistributing.
+    homepage: https://github.com/gtworek/PSBits/tree/master/PasswordStealing/NPPSpy
+    sources:
+      - mirror://nppspy/f221a6d/NPPSPY.dll
+      - https://github.com/gtworek/PSBits/raw/f221a6db08cb3b52d5f8a2a210692ea8912501bf/PasswordStealing/NPPSpy/NPPSPY.dll
+    sha256: b283415c9df06f0e53b7d452d3e5c840c5bd7a6ce734a30bae4a869a57974a0e
+    archive: none
+    entrypoint: NPPSPY.dll
+    av_sensitive: true
+
+  art-t1553-004-remotecerttrust:
+    description: Atomic Red Team's RemoteCertTrust.ps1, which writes a cloned Microsoft root certificate into the machine's Trusted Root store through the registry.
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1553-004-remotecerttrust/art-a0e3f9b/RemoteCertTrust.ps1
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1553.004/src/RemoteCertTrust.ps1
+    sha256: d8373122d0cbb078b79f0496b182cf5bd9e8bb9e7c42a8d3e42583de0cdffa93
+    archive: none
+    entrypoint: RemoteCertTrust.ps1
+    av_sensitive: true

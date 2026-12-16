@@ -1,0 +1,374 @@
+attack_technique: T1553.004
+display_name: 'Subvert Trust Controls: Install Root Certificate'
+tactics:
+  - defense-impairment
+description: |
+  Adversaries install their own root certificates so the system trusts certificates they issue: to intercept TLS traffic without warnings, or to make their own code look properly signed (for example with a clone of a Microsoft root). Every operating system has its own trust store and tools.
+
+  Each test removes exactly the certificate it added; private keys are deleted straight away.
+defenses:
+  - Monitoring trust store changes (CAPI2 4097, registry, anchor folders).
+  - Managing trusted roots centrally and alerting on any root not in the approved list.
+tests:
+  - id: 307d1972-7991-48cf-b819-5ef633116776
+    name: Self-signed root CA trusted on RHEL with update-ca-trust
+    description: Creates a self-signed root CA, copies it to /etc/pki/ca-trust/source/anchors and runs update-ca-trust,
+      so the system trusts it.
+    source:
+      type: art
+      art_guid: 9c096ec4-fd42-419d-a762-d64cc950627e
+      art_name: Install root CA on CentOS/RHEL
+      changes: The key and certificate are made in a private temporary folder, which is deleted afterwards (ART leaves
+        the private key in the working folder); the subject names SimTest; success checks the system trust bundle
+        now validates the certificate; cleanup removes the anchor, rebuilds the bundle and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      cert_filename:
+        description: File name for the anchor.
+        type: string
+        default: simtest-T1553.004.crt
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: command -v update-ca-trust >/dev/null 2>&1 && [ -d /etc/pki/ca-trust/source/anchors ] && command -v
+          openssl >/dev/null 2>&1
+        shell: sh
+        description: update-ca-trust and openssl are available (RHEL family)
+      - check: '[ ! -e /etc/pki/ca-trust/source/anchors/#{cert_filename} ]'
+        shell: sh
+        description: No anchor with that name exists
+    execute:
+      shell: sh
+      command: |
+        d=$(mktemp -d) || exit 1
+        openssl genrsa -out "$d/rootCA.key" 4096 2>/dev/null || exit 1
+        openssl req -x509 -new -nodes -key "$d/rootCA.key" -sha256 -days 365 -subj "/C=US/O=SimTest/CN=SimTest T1553.004 Root CA" -out "$d/rootCA.crt" || exit 1
+        cp "$d/rootCA.crt" /etc/pki/ca-trust/source/anchors/#{cert_filename} || { rm -rf "$d"; exit 1; }
+        update-ca-trust || { rm -rf "$d"; exit 1; }
+        openssl verify -CAfile /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem "$d/rootCA.crt"; r=$?
+        rm -rf "$d"
+        [ $r -eq 0 ] || exit 1
+    success_criteria: The system trusts the new root CA.
+    cleanup:
+      shell: sh
+      command: |
+        rm -f /etc/pki/ca-trust/source/anchors/#{cert_filename}
+        update-ca-trust
+        true
+      verify: '[ ! -e /etc/pki/ca-trust/source/anchors/#{cert_filename} ]'
+    analyst_notes:
+      triage: 'Root certificates added outside change management: update-ca-trust and update-ca-certificates with
+        new files in the anchor folders, security add-trusted-cert, Import-Certificate or certutil -addstore root,
+        and registry writes under HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates (Sysmon 12/13; CAPI2
+        event 4097).'
+      false_positives: Enterprise PKI rollouts, VPN, proxy and security products install roots; installs by users,
+        scripts or unusual parents, and self-signed roots with odd subjects, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1553/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.004/T1553.004.yaml
+
+  - id: 406f282f-7da3-4e03-a843-31e2b01138bc
+    name: Self-signed root CA trusted on Debian/Ubuntu with update-ca-certificates
+    description: Creates a self-signed root CA, copies it to /usr/local/share/ca-certificates and runs update-ca-certificates,
+      so the system trusts it.
+    source:
+      type: art
+      art_guid: 53bcf8a0-1549-4b85-b919-010c56d724ff
+      art_name: Install root CA on Debian/Ubuntu
+      changes: The key and certificate are made in a private temporary folder, which is deleted afterwards (ART generates
+        them in a prerequisite and leaves the key behind); the subject names SimTest; success checks update-ca-certificates
+        linked it into /etc/ssl/certs; cleanup removes it, rebuilds the store and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      cert_filename:
+        description: File name for the certificate (must end in .crt).
+        type: string
+        default: simtest-T1553.004.crt
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: command -v update-ca-certificates >/dev/null 2>&1 && [ -d /usr/local/share/ca-certificates ] && command
+          -v openssl >/dev/null 2>&1
+        shell: sh
+        description: update-ca-certificates and openssl are available (Debian family)
+      - check: '[ ! -e /usr/local/share/ca-certificates/#{cert_filename} ]'
+        shell: sh
+        description: No certificate with that name exists
+    execute:
+      shell: sh
+      command: |
+        d=$(mktemp -d) || exit 1
+        openssl genrsa -out "$d/rootCA.key" 4096 2>/dev/null || exit 1
+        openssl req -x509 -new -nodes -key "$d/rootCA.key" -sha256 -days 365 -subj "/C=US/O=SimTest/CN=SimTest T1553.004 Root CA" -out "$d/rootCA.crt" || exit 1
+        cp "$d/rootCA.crt" /usr/local/share/ca-certificates/#{cert_filename} || { rm -rf "$d"; exit 1; }
+        rm -rf "$d"
+        update-ca-certificates || exit 1
+        [ -e "/etc/ssl/certs/$(basename #{cert_filename} .crt).pem" ] || exit 1
+    success_criteria: The system trusts the new root CA.
+    cleanup:
+      shell: sh
+      command: |
+        rm -f /usr/local/share/ca-certificates/#{cert_filename}
+        update-ca-certificates --fresh >/dev/null
+        true
+      verify: '[ ! -e /usr/local/share/ca-certificates/#{cert_filename} ] && [ ! -e "/etc/ssl/certs/$(basename #{cert_filename}
+        .crt).pem" ]'
+    analyst_notes:
+      triage: 'Root certificates added outside change management: update-ca-trust and update-ca-certificates with
+        new files in the anchor folders, security add-trusted-cert, Import-Certificate or certutil -addstore root,
+        and registry writes under HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates (Sysmon 12/13; CAPI2
+        event 4097).'
+      false_positives: Enterprise PKI rollouts, VPN, proxy and security products install roots; installs by users,
+        scripts or unusual parents, and self-signed roots with odd subjects, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1553/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.004/T1553.004.yaml
+
+  - id: cd1bab50-d479-42e1-9daf-f8fa4bb9d1c8
+    name: Self-signed root CA trusted in the macOS System keychain
+    description: Creates a self-signed root CA and adds it to the System keychain as a trusted root with security
+      add-trusted-cert.
+    source:
+      type: art
+      art_guid: cc4a0b8c-426f-40ff-9426-4e10e5bf4c49
+      art_name: Install root CA on macOS
+      changes: The key is deleted right away and the certificate kept in a root-only folder for cleanup; the subject
+        names SimTest; current macOS asks a logged-in administrator to approve trust changes, so the test may fail
+        or wait on a headless Mac; success checks the certificate is in the System keychain with admin trust settings;
+        cleanup removes both and is verified.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '! security find-certificate -c "SimTest T1553.004 Root CA" /Library/Keychains/System.keychain >/dev/null
+          2>&1'
+        shell: sh
+        description: The SimTest root CA is not already installed
+    execute:
+      shell: sh
+      command: |
+        d=/var/root/simtest-T1553.004
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        openssl genrsa -out "$d/rootCA.key" 4096 2>/dev/null || exit 1
+        openssl req -x509 -new -nodes -key "$d/rootCA.key" -sha256 -days 365 -subj "/C=US/O=SimTest/CN=SimTest T1553.004 Root CA" -out "$d/rootCA.crt" || exit 1
+        rm -f "$d/rootCA.key"
+        security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$d/rootCA.crt" || exit 1
+        security find-certificate -c "SimTest T1553.004 Root CA" /Library/Keychains/System.keychain >/dev/null || exit 1
+        security dump-trust-settings -d 2>/dev/null | grep -q "SimTest T1553.004 Root CA" || exit 1
+    success_criteria: The System keychain trusts the new root CA.
+    cleanup:
+      shell: sh
+      command: |
+        d=/var/root/simtest-T1553.004
+        [ -f "$d/rootCA.crt" ] && security remove-trusted-cert -d "$d/rootCA.crt" 2>/dev/null
+        while security delete-certificate -c "SimTest T1553.004 Root CA" /Library/Keychains/System.keychain >/dev/null 2>&1; do :; done
+        rm -rf "$d"
+        true
+      verify: '! security find-certificate -c "SimTest T1553.004 Root CA" /Library/Keychains/System.keychain >/dev/null
+        2>&1 && ! security dump-trust-settings -d 2>/dev/null | grep -q "SimTest T1553.004 Root CA" && [ ! -e /var/root/simtest-T1553.004
+        ]'
+    analyst_notes:
+      triage: 'Root certificates added outside change management: update-ca-trust and update-ca-certificates with
+        new files in the anchor folders, security add-trusted-cert, Import-Certificate or certutil -addstore root,
+        and registry writes under HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates (Sysmon 12/13; CAPI2
+        event 4097).'
+      false_positives: Enterprise PKI rollouts, VPN, proxy and security products install roots; installs by users,
+        scripts or unusual parents, and self-signed roots with odd subjects, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1553/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.004/T1553.004.yaml
+
+  - id: 9ccd91c8-b35b-48ce-b5e3-350362e0cd9d
+    name: Self-signed certificate moved into the machine's Trusted Root store
+    description: Imports a certificate into LocalMachine\My and moves it into LocalMachine\Root with PowerShell's
+      certificate provider.
+    source:
+      type: art
+      art_guid: 76f49d86-5eb1-461a-a032-a480f86652f1
+      art_name: Install root CA on Windows
+      changes: The certificate is created and exported in the test itself and its private key deleted (ART's prerequisite
+        leaves the key in the machine store); its thumbprint is saved so cleanup removes exactly that certificate
+        and is verified; success checks it is in the Trusted Root store.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $c = New-SelfSignedCertificate -Subject "CN=SimTest T1553.004 Root CA" -CertStoreLocation Cert:\LocalMachine\My -KeyUsage CertSign -TextExtension @("2.5.29.19={critical}{text}ca=TRUE")
+        Set-Content -Path "$env:TEMP\simtest-T1553.004-thumbprint.txt" -Value $c.Thumbprint
+        Export-Certificate -Type CERT -Cert $c -FilePath "$env:TEMP\simtest-T1553.004.cer" | Out-Null
+        Remove-Item "Cert:\LocalMachine\My\$($c.Thumbprint)" -DeleteKey
+        $cert = Import-Certificate -FilePath "$env:TEMP\simtest-T1553.004.cer" -CertStoreLocation Cert:\LocalMachine\My
+        Move-Item -Path $cert.PSPath -Destination "Cert:\LocalMachine\Root"
+        if (-not (Test-Path "Cert:\LocalMachine\Root\$($c.Thumbprint)")) { exit 1 }
+        exit 0
+    success_criteria: The certificate is in the Trusted Root store.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1553.004-thumbprint.txt"
+        if (Test-Path $f) {
+          $t = (Get-Content $f -Raw).Trim()
+          foreach ($s in "Cert:\LocalMachine\Root", "Cert:\LocalMachine\My", "Cert:\CurrentUser\My") { Get-ChildItem "$s\$t" -ErrorAction SilentlyContinue | Remove-Item -DeleteKey -ErrorAction SilentlyContinue }
+          if (-not (Test-Path "Cert:\LocalMachine\Root\$t") -and -not (Test-Path "Cert:\LocalMachine\My\$t")) { Remove-Item $f -Force }
+        }
+        Remove-Item "$env:TEMP\simtest-T1553.004.cer" -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1553.004-thumbprint.txt") -or (Test-Path "$env:TEMP\simtest-T1553.004.cer"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Root certificates added outside change management: update-ca-trust and update-ca-certificates with
+        new files in the anchor folders, security add-trusted-cert, Import-Certificate or certutil -addstore root,
+        and registry writes under HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates (Sysmon 12/13; CAPI2
+        event 4097).'
+      false_positives: Enterprise PKI rollouts, VPN, proxy and security products install roots; installs by users,
+        scripts or unusual parents, and self-signed roots with odd subjects, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1553/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.004/T1553.004.yaml
+
+  - id: 6f1fcb45-ea09-45ee-a3a8-47440a18a5b2
+    name: Self-signed root CA added to the Trusted Root store with certutil
+    description: Adds a self-signed root CA to the machine's Trusted Root store with certutil -addstore root.
+    source:
+      type: art
+      art_guid: 5fdb1a7a-a93c-4fbe-aa29-ddd9ef94ed1f
+      art_name: Install root CA on Windows with certutil
+      changes: The certificate is created and exported in the test itself and its private key deleted; its thumbprint
+        is saved so cleanup removes exactly that certificate and is verified; success checks it is in the Trusted
+        Root store.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $c = New-SelfSignedCertificate -Subject "CN=SimTest T1553.004 Root CA" -CertStoreLocation Cert:\CurrentUser\My -KeyUsage CertSign -TextExtension @("2.5.29.19={critical}{text}ca=TRUE")
+        Set-Content -Path "$env:TEMP\simtest-T1553.004-thumbprint.txt" -Value $c.Thumbprint
+        Export-Certificate -Type CERT -Cert $c -FilePath "$env:TEMP\simtest-T1553.004.cer" | Out-Null
+        Remove-Item "Cert:\CurrentUser\My\$($c.Thumbprint)" -DeleteKey
+        certutil.exe -f -addstore root "$env:TEMP\simtest-T1553.004.cer"
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path "Cert:\LocalMachine\Root\$($c.Thumbprint)")) { exit 1 }
+        exit 0
+    success_criteria: The certificate is in the Trusted Root store.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1553.004-thumbprint.txt"
+        if (Test-Path $f) {
+          $t = (Get-Content $f -Raw).Trim()
+          foreach ($s in "Cert:\LocalMachine\Root", "Cert:\LocalMachine\My", "Cert:\CurrentUser\My") { Get-ChildItem "$s\$t" -ErrorAction SilentlyContinue | Remove-Item -DeleteKey -ErrorAction SilentlyContinue }
+          if (-not (Test-Path "Cert:\LocalMachine\Root\$t") -and -not (Test-Path "Cert:\LocalMachine\My\$t")) { Remove-Item $f -Force }
+        }
+        Remove-Item "$env:TEMP\simtest-T1553.004.cer" -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1553.004-thumbprint.txt") -or (Test-Path "$env:TEMP\simtest-T1553.004.cer"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Root certificates added outside change management: update-ca-trust and update-ca-certificates with
+        new files in the anchor folders, security add-trusted-cert, Import-Certificate or certutil -addstore root,
+        and registry writes under HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates (Sysmon 12/13; CAPI2
+        event 4097). certutil -addstore root is a common detection.'
+      false_positives: Enterprise PKI rollouts, VPN, proxy and security products install roots; installs by users,
+        scripts or unusual parents, and self-signed roots with odd subjects, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1553/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.004/T1553.004.yaml
+
+  - id: ea9058c6-d587-473e-8fda-96f7e8694737
+    name: Cloned Microsoft root certificate written to the Trusted Root store through the registry
+    description: Writes a clone of the Microsoft Root Certificate Authority 2010 certificate (same subject, attacker-made
+      key) straight into HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT through WMI's StdRegProv, a technique for
+      making attacker-signed code look Microsoft-signed. Despite ART's name, it writes the machine store.
+    source:
+      type: art
+      art_guid: ca20a3f1-42b5-4e21-ad3f-1049199ec2e0
+      art_name: Add Root Certificate to CurrentUser Certificate Store
+      changes: ART's RemoteCertTrust.ps1 comes from the hash-pinned manifest instead of being downloaded from master
+        at run time; the clone (thumbprint 1F3D38F280635F275BE92B87CF83E40E40458400) must not exist beforehand; cleanup
+        removes that one certificate (ART searches every store recursively) and is verified; success checks the certificate
+        is in the Trusted Root store.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1553-004-remotecerttrust
+      - check: if (Test-Path "Cert:\LocalMachine\Root\1F3D38F280635F275BE92B87CF83E40E40458400") { exit 1 } else {
+          exit 0 }
+        shell: powershell
+        description: The cloned certificate is not already installed
+    execute:
+      shell: powershell
+      command: |
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:art-t1553-004-remotecerttrust}")
+        if (-not (Test-Path "Cert:\LocalMachine\Root\1F3D38F280635F275BE92B87CF83E40E40458400")) { exit 1 }
+        exit 0
+    success_criteria: The cloned certificate is in the Trusted Root store.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "Cert:\LocalMachine\Root\1F3D38F280635F275BE92B87CF83E40E40458400" -ErrorAction SilentlyContinue
+        Remove-Item "HKLM:\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\1F3D38F280635F275BE92B87CF83E40E40458400" -Recurse -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "Cert:\LocalMachine\Root\1F3D38F280635F275BE92B87CF83E40E40458400") -or (Test-Path "HKLM:\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates\1F3D38F280635F275BE92B87CF83E40E40458400"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Root certificates added outside change management: update-ca-trust and update-ca-certificates with
+        new files in the anchor folders, security add-trusted-cert, Import-Certificate or certutil -addstore root,
+        and registry writes under HKLM\SOFTWARE\Microsoft\SystemCertificates\ROOT\Certificates (Sysmon 12/13; CAPI2
+        event 4097). A Root certificate with Microsoft''s subject but thumbprint 1F3D38F280635F275BE92B87CF83E40E40458400
+        is this clone.'
+      false_positives: None for this certificate.
+    references:
+      - https://attack.mitre.org/techniques/T1553/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.004/T1553.004.yaml
+      - https://posts.specterops.io/code-signing-certificate-cloning-attacks-and-defenses-6f98657fc6ec

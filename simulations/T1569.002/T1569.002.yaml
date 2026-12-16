@@ -1,0 +1,529 @@
+attack_technique: T1569.002
+display_name: 'System Services: Service Execution'
+tactics:
+  - execution
+description: |
+  Adversaries run commands and programs through the Windows Service Control Manager, by creating and starting a service locally or on another host over SMB. PsExec, Impacket's psexec.py, RemCom, Cobalt Strike and ransomware such as BlackCat all work this way.
+defenses:
+  - Alerting on new services (7045, 4697) with command interpreters or user-writable paths in their binPath.
+  - Restricting who can create services and access ADMIN$ remotely.
+tests:
+  - id: b1fd0602-23a3-41aa-a29a-2cc12bde16dd
+    name: Command run as SYSTEM through a new service
+    description: Creates a service whose binary path runs cmd.exe and PowerShell to write a marker file, starts it,
+      and deletes the service.
+    source:
+      type: art
+      art_guid: 2382dee2-a75f-49aa-9378-f52df6ed3fb1
+      art_name: Execute a Command as a Service
+      changes: The marker goes to C:\Windows\Temp instead of the root of C:; the service name must be free beforehand;
+        success checks the service ran and wrote the marker; cleanup removes the service and marker and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Name of the service to create.
+        type: string
+        default: SimTestT1569Svc
+    dependencies:
+      - check: |
+          sc.exe query "#{service_name}" >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: 'No service named #{service_name} exists'
+    execute:
+      shell: cmd
+      command: |
+        sc.exe create #{service_name} binPath= "%COMSPEC% /c powershell.exe -nop -w hidden -command New-Item -ItemType File C:\Windows\Temp\simtest-T1569.002-marker.txt" || exit /b 1
+        sc.exe start #{service_name}
+        ping -n 4 127.0.0.1 >nul
+        sc.exe delete #{service_name}
+        if not exist C:\Windows\Temp\simtest-T1569.002-marker.txt exit /b 1
+        exit /b 0
+    success_criteria: The service runs and writes the marker.
+    cleanup:
+      shell: cmd
+      command: |
+        sc.exe delete #{service_name} >nul 2>&1
+        del /q C:\Windows\Temp\simtest-T1569.002-marker.txt >nul 2>&1
+        exit /b 0
+      verify: |
+        sc.exe query #{service_name} >nul 2>&1 && exit /b 1
+        if exist C:\Windows\Temp\simtest-T1569.002-marker.txt exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Service creation and start (System 7045, Security 4697, Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services),
+        sc.exe create/start/sdset in process telemetry, services whose binPath runs cmd.exe or PowerShell, PSEXESVC,
+        RemComSvc or random-named services created over SMB with ADMIN$ writes (5145), and named pipes such as \PSEXESVC.
+      false_positives: Software installers and administration tools create services; PsExec is used by administrators.
+        Unusual binPaths, accounts and source hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1569/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.002/T1569.002.yaml
+
+  - id: 61cfc541-6fe6-4ab9-b14c-f6887ffc4f7d
+    name: Command run on a host with PsExec
+    description: Runs cmd.exe /c hostname on a host with Sysinternals PsExec, which copies PSEXESVC to ADMIN$ and
+      runs it as a service.
+    source:
+      type: art
+      art_guid: 873106b7-cfed-454b-8680-fa9f6400431c
+      art_name: Use PsExec to execute a command on a remote host
+      changes: Runs cmd /c hostname instead of an interactive calc.exe (-i), which keeps PsExec waiting until someone
+        closes it; uses the current account unless use_test_account is yes, so ART's default password input is gone;
+        PsExec comes from the hash-pinned manifest; success checks PsExec returned the command's exit code 0.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      remote_host:
+        description: Host to run the command on.
+        type: string
+        default: localhost
+      use_test_account:
+        description: Set to yes to sign in with SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD instead
+          of the current account.
+        type: string
+        default: 'no'
+    dependencies:
+      - tool: psexec
+      - check: if ("#{use_test_account}" -ne "yes" -or ($env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: If use_test_account is yes, SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD hold a
+          lab account that is an administrator on the target
+    execute:
+      shell: powershell
+      command: |
+        $a = @("\\#{remote_host}", "-accepteula", "-nobanner")
+        if ("#{use_test_account}" -eq "yes") { $a += @("-u", $env:SIMTEST_DOMAIN_TEST_USER, "-p", $env:SIMTEST_DOMAIN_TEST_PASSWORD) }
+        $a += @("cmd.exe", "/c", "hostname")
+        & "#{tool:psexec}" @a
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        exit 0
+    success_criteria: PsExec runs the command on the host.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Service creation and start (System 7045, Security 4697, Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services),
+        sc.exe create/start/sdset in process telemetry, services whose binPath runs cmd.exe or PowerShell, PSEXESVC,
+        RemComSvc or random-named services created over SMB with ADMIN$ writes (5145), and named pipes such as \PSEXESVC.
+      false_positives: Software installers and administration tools create services; PsExec is used by administrators.
+        Unusual binPaths, accounts and source hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1569/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.002/T1569.002.yaml
+
+  - id: 4c30c38c-c295-41ab-8484-92f7f01adecf
+    name: Command run on a host with Impacket psexec.py
+    description: Runs a command on a host with Impacket's psexec.py, which uploads a randomly named service binary
+      to ADMIN$ and runs it as a service.
+    source:
+      type: art
+      art_guid: edbcd8c9-3639-4844-afad-455c91e95a35
+      art_name: psexec.py (Impacket)
+      changes: ATT&CK v20 lists only Windows for T1569.002, so this runs Impacket from a Windows host with Python,
+        as the T1047 wmiexec test does; the service the target sees is the same as from Linux. Impacket must already
+        be installed (ART installs it with sudo pip3); the account comes from SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD
+        (ART's default password is P@ssw0rd1); as with a real attacker the password is visible in the command line,
+        so use a throwaway lab account; success checks psexec.py created its service and returned the command's output.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      remote_host:
+        description: Host to run the command on.
+        type: string
+        default: $env:COMPUTERNAME
+      target_domain:
+        description: Domain of the account.
+        type: string
+        default: $env:USERDNSDOMAIN
+      command:
+        description: Command to run.
+        type: string
+        default: whoami
+    dependencies:
+      - check: if ((Get-Command py -ErrorAction SilentlyContinue) -and (Get-Command psexec.py -ErrorAction SilentlyContinue))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Python (py) and Impacket's psexec.py are installed and on the PATH
+      - check: if ($env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD) { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD hold a lab account that is an administrator
+          on the target
+    execute:
+      shell: powershell
+      command: |
+        $script = (Get-Command psexec.py -ErrorAction Stop).Source
+        $out = py -3 $script "#{target_domain}/$($env:SIMTEST_DOMAIN_TEST_USER):$($env:SIMTEST_DOMAIN_TEST_PASSWORD)@#{remote_host}" "#{command}" 2>&1 | Out-String
+        Write-Output $out
+        if ($out -notmatch "Creating service" -or $out -match "(?m)^\[-\]") { exit 1 }
+        exit 0
+    success_criteria: psexec.py runs the command through a service.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Service creation and start (System 7045, Security 4697, Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services),
+        sc.exe create/start/sdset in process telemetry, services whose binPath runs cmd.exe or PowerShell, PSEXESVC,
+        RemComSvc or random-named services created over SMB with ADMIN$ writes (5145), and named pipes such as \PSEXESVC.
+        Impacket's service has a random four-letter name and a random .exe in ADMIN$.
+      false_positives: Software installers and administration tools create services; PsExec is used by administrators.
+        Unusual binPaths, accounts and source hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1569/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.002/T1569.002.yaml
+
+  - id: 53b57521-ab9e-43c7-bb99-74f61903f4ab
+    name: BlackCat ransomware preparation commands and PsExec
+    description: 'Runs the commands BlackCat (ALPHV) runs before encrypting: reads the machine UUID with wmic, enables
+      remote symbolic link evaluation with fsutil, raises the SMB server''s MaxMpxCt, and copies PsExec to TEMP to
+      run a command on a host. The tabs inside the wmic and fsutil commands are BlackCat''s.'
+    source:
+      type: art
+      art_guid: 31eb7828-97d7-4067-9c1e-c6feb85edc4b
+      art_name: BlackCat pre-encryption cmds with Lateral Movement
+      changes: The original symbolic link settings (SymlinkRemoteToLocalEvaluation and SymlinkRemoteToRemoteEvaluation)
+        are saved first and put back exactly in cleanup, instead of ART forcing both to 0; MaxMpxCt is saved and restored
+        by the runner; PsExec comes from the hash-pinned manifest and only the TEMP copy is deleted; success checks
+        both symbolic link settings were enabled and PsExec ran the command.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      targethost:
+        description: Host PsExec runs the command on.
+        type: string
+        default: $env:COMPUTERNAME
+    dependencies:
+      - tool: psexec
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters
+        value: MaxMpxCt
+    execute:
+      shell: powershell
+      command: "$st = \"$env:TEMP\\simtest-T1569.002-symlink.txt\"\n$fs = \"HKLM:\\SYSTEM\\CurrentControlSet\\Control\\\
+        FileSystem\"\nif (-not (Test-Path $st)) { $p = Get-ItemProperty $fs; Set-Content -Path $st -Value \"R2L=$($p.SymlinkRemoteToLocalEvaluation);R2R=$($p.SymlinkRemoteToRemoteEvaluation)\"\
+        \ }\ncmd.exe /c \"wmic \tcsproduct \tget UUID\"\ncmd.exe /c \"fsutil behavior \tset SymlinkEvaluation R2L:1\"\
+        \ncmd.exe /c \"fsutil behavior set \tSymlinkEvaluation R2R:1\"\nreg add HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\\
+        Services\\LanmanServer\\Parameters /v MaxMpxCt /d 65535 /t REG_DWORD /f\nCopy-Item \"#{tool:psexec}\" \"$env:TEMP\\\
+        psexec.exe\" -Force\n$out = cmd.exe /c \"$env:TEMP\\psexec.exe -accepteula -nobanner \\\\#{targethost} cmd.exe\
+        \ /c echo --access-token\" 2>&1 | Out-String\nWrite-Output $out\n$p = Get-ItemProperty $fs\nif ($p.SymlinkRemoteToLocalEvaluation\
+        \ -ne 1 -or $p.SymlinkRemoteToRemoteEvaluation -ne 1) { Write-Error \"symbolic link settings were not changed\"\
+        ; exit 1 }\nif ($out -notmatch \"--access-token\") { exit 1 }\nexit 0\n"
+    success_criteria: The settings change and PsExec runs the command.
+    cleanup:
+      shell: powershell
+      command: |
+        $st = "$env:TEMP\simtest-T1569.002-symlink.txt"
+        $fs = "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem"
+        if (Test-Path $st) {
+          $s = Get-Content $st -Raw
+          $r2l = if ($s -match "R2L=(\d+)") { $Matches[1] } else { $null }
+          $r2r = if ($s -match "R2R=(\d+)") { $Matches[1] } else { $null }
+          fsutil behavior set SymlinkEvaluation "R2L:$(if ($null -ne $r2l) { $r2l } else { 0 })" | Out-Null
+          fsutil behavior set SymlinkEvaluation "R2R:$(if ($null -ne $r2r) { $r2r } else { 0 })" | Out-Null
+          if ($null -eq $r2l) { Remove-ItemProperty -Path $fs -Name SymlinkRemoteToLocalEvaluation -ErrorAction SilentlyContinue }
+          if ($null -eq $r2r) { Remove-ItemProperty -Path $fs -Name SymlinkRemoteToRemoteEvaluation -ErrorAction SilentlyContinue }
+          $p = Get-ItemProperty $fs
+          if ("$($p.SymlinkRemoteToLocalEvaluation)" -eq "$r2l" -and "$($p.SymlinkRemoteToRemoteEvaluation)" -eq "$r2r") { Remove-Item $st -Force }
+        }
+        Remove-Item "$env:TEMP\psexec.exe" -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1569.002-symlink.txt") -or (Test-Path "$env:TEMP\psexec.exe")) {
+        exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Service creation and start (System 7045, Security 4697, Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services),
+        sc.exe create/start/sdset in process telemetry, services whose binPath runs cmd.exe or PowerShell, PSEXESVC,
+        RemComSvc or random-named services created over SMB with ADMIN$ writes (5145), and named pipes such as \PSEXESVC.
+        fsutil behavior set SymlinkEvaluation, wmic csproduct get UUID and MaxMpxCt changes together are a strong
+        ransomware precursor.
+      false_positives: Rare; fsutil symbolic link changes are uncommon outside file server setup.
+    references:
+      - https://attack.mitre.org/techniques/T1569/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.002/T1569.002.yaml
+      - https://www.microsoft.com/en-us/security/blog/2022/06/13/the-many-lives-of-blackcat-ransomware/
+
+  - id: 8733c481-df2b-4e0d-945d-27cafee0d4ed
+    name: Command run on a host with RemCom
+    description: Runs cmd.exe /c hostname on a host with RemCom, an open-source PsExec clone that installs RemComSvc
+      through ADMIN$.
+    source:
+      type: art
+      art_guid: a5d8cdeb-be90-43a9-8b26-cc618deac1e0
+      art_name: Use RemCom to execute a command on a remote host
+      changes: RemCom comes from the hash-pinned manifest at a fixed commit (ART downloads master at run time); runs
+        cmd /c hostname instead of an interactive cmd.exe; uses the current account unless use_test_account is yes,
+        so ART's default password input is gone; when the host is this computer, RemComSvc must not exist beforehand
+        and cleanup removes the service and its binary and is verified; success checks RemCom returned the hostname.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      remote_host:
+        description: Host to run the command on.
+        type: string
+        default: localhost
+      use_test_account:
+        description: Set to yes to sign in with SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD instead
+          of the current account.
+        type: string
+        default: 'no'
+    dependencies:
+      - tool: remcom
+      - check: if ("#{use_test_account}" -ne "yes" -or ($env:SIMTEST_DOMAIN_TEST_USER -and $env:SIMTEST_DOMAIN_TEST_PASSWORD))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: If use_test_account is yes, SIMTEST_DOMAIN_TEST_USER and SIMTEST_DOMAIN_TEST_PASSWORD hold a
+          lab account that is an administrator on the target
+      - check: if ("#{remote_host}" -in @("localhost", "127.0.0.1", ".", $env:COMPUTERNAME) -and (Get-Service RemComSvc
+          -ErrorAction SilentlyContinue)) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: RemComSvc does not already exist on this computer
+    execute:
+      shell: powershell
+      command: |
+        $a = @("\\#{remote_host}")
+        if ("#{use_test_account}" -eq "yes") { $a += @("/user:$($env:SIMTEST_DOMAIN_TEST_USER)", "/pwd:$($env:SIMTEST_DOMAIN_TEST_PASSWORD)") }
+        $a += @("cmd.exe", "/c", "hostname")
+        $out = & "#{tool:remcom}" @a 2>&1 | Out-String
+        Write-Output $out
+        if ($out -notmatch "\S") { exit 1 }
+        exit 0
+    success_criteria: RemCom runs the command on the host.
+    cleanup:
+      shell: powershell
+      command: |
+        if ("#{remote_host}" -in @("localhost", "127.0.0.1", ".", $env:COMPUTERNAME)) {
+          sc.exe stop RemComSvc *> $null
+          sc.exe delete RemComSvc *> $null
+          Start-Sleep 2
+          Remove-Item "$env:SystemRoot\RemComSvc.exe" -Force -ErrorAction SilentlyContinue
+        }
+      verify: if ("#{remote_host}" -in @("localhost", "127.0.0.1", ".", $env:COMPUTERNAME) -and ((Get-Service RemComSvc
+        -ErrorAction SilentlyContinue) -or (Test-Path "$env:SystemRoot\RemComSvc.exe"))) { exit 1 } else { exit 0
+        }
+    analyst_notes:
+      triage: Service creation and start (System 7045, Security 4697, Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services),
+        sc.exe create/start/sdset in process telemetry, services whose binPath runs cmd.exe or PowerShell, PSEXESVC,
+        RemComSvc or random-named services created over SMB with ADMIN$ writes (5145), and named pipes such as \PSEXESVC.
+      false_positives: Software installers and administration tools create services; PsExec is used by administrators.
+        Unusual binPaths, accounts and source hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1569/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.002/T1569.002.yaml
+
+  - id: 41c1b3ad-2858-4813-9a89-cff214ca9ef4
+    name: Service created with the Snake malware's WerFaultSvc name
+    description: Creates an auto-start service named WerFaultSvc pointing at a WerFault.exe in WinSxS, as the Turla
+      Snake implant does.
+    source:
+      type: art
+      art_guid: b8db787e-dbea-493c-96cb-9272296ddc49
+      art_name: Snake Malware Service Create
+      changes: ART's command uses $env:windir inside cmd.exe, where it is not expanded, so the service pointed at
+        a literal "$env:windir" path; this test uses %windir%; WerFaultSvc must not exist beforehand; success checks
+        the service was created; cleanup deletes it and is verified.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |
+          sc.exe query "WerFaultSvc" >nul 2>&1 && exit /b 1
+          exit /b 0
+        shell: cmd
+        description: No service named WerFaultSvc exists
+    execute:
+      shell: cmd
+      command: |
+        sc.exe create "WerFaultSvc" binPath= "%windir%\WinSxS\x86_microsoft-windows-errorreportingfaults_31bf3856ad364e35_4.0.9600.16384_none_a13f7e283339a050\WerFault.exe" DisplayName= "WerFault Service" start= auto || exit /b 1
+        sc.exe qc "WerFaultSvc" || exit /b 1
+    success_criteria: The WerFaultSvc service exists.
+    cleanup:
+      shell: cmd
+      command: |
+        sc.exe delete "WerFaultSvc" >nul 2>&1
+        exit /b 0
+      verify: |
+        sc.exe query "WerFaultSvc" >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Service creation and start (System 7045, Security 4697, Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services),
+        sc.exe create/start/sdset in process telemetry, services whose binPath runs cmd.exe or PowerShell, PSEXESVC,
+        RemComSvc or random-named services created over SMB with ADMIN$ writes (5145), and named pipes such as \PSEXESVC.
+        A service named WerFaultSvc is a published Snake indicator.
+      false_positives: None known.
+    references:
+      - https://attack.mitre.org/techniques/T1569/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.002/T1569.002.yaml
+      - https://www.cisa.gov/news-events/cybersecurity-advisories/aa23-129a
+
+  - id: 039f75f9-be9e-449f-a4dc-308a31ff2398
+    name: Service Control Manager opened to Everyone with sc sdset
+    description: Replaces the Service Control Manager's access list with one giving Everyone full control (sc sdset
+      scmanager D:(A;;KA;;;WD)), which lets any user create services and so run code as SYSTEM.
+    source:
+      type: art
+      art_guid: bf07f520-3909-4ef5-aa22-877a50f2f77b
+      art_name: Modifying ACL of Service Control Manager via SDET
+      changes: ART never restores the access list, leaving the machine open to privilege escalation; this test saves
+        the original to an admin-only folder first and cleanup puts the DACL back and checks it matches (only the
+        DACL is changed, so only the DACL is restored); while the test runs any local user can create services, so
+        it is high risk; success checks Everyone now has full control.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1569.002"
+        if (-not (Test-Path "$d\scmanager.sddl")) {
+          New-Item -ItemType Directory -Path $d -Force | Out-Null
+          icacls $d /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
+          $orig = (sc.exe sdshow scmanager | Where-Object { $_ -match "\S" }) -join ""
+          if ($orig -notmatch "^D:") { Write-Error "could not read the current access list"; exit 1 }
+          Set-Content -Path "$d\scmanager.sddl" -Value $orig
+        }
+        sc.exe sdset scmanager "D:(A;;KA;;;WD)"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $now = (sc.exe sdshow scmanager | Where-Object { $_ -match "\S" }) -join ""
+        Write-Output $now
+        if ($now -notmatch "\(A;;KA;;;WD\)") { exit 1 }
+        exit 0
+    success_criteria: Everyone has full control of the Service Control Manager.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1569.002"
+        $f = "$d\scmanager.sddl"
+        if (Test-Path $f) {
+          $dacl = (Get-Content $f -Raw).Trim() -replace "S:.*$", ""
+          sc.exe sdset scmanager $dacl | Out-Null
+          $now = ((sc.exe sdshow scmanager | Where-Object { $_ -match "\S" }) -join "") -replace "S:.*$", ""
+          if ($now -eq $dacl) { Remove-Item $d -Recurse -Force } else { Write-Error "the access list does not match the saved one; it is kept in $f" }
+        }
+      verify: if (Test-Path "$env:ProgramData\SimTest-T1569.002") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Service creation and start (System 7045, Security 4697, Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services),
+        sc.exe create/start/sdset in process telemetry, services whose binPath runs cmd.exe or PowerShell, PSEXESVC,
+        RemComSvc or random-named services created over SMB with ADMIN$ writes (5145), and named pipes such as \PSEXESVC.
+        sc.exe sdset scmanager is rare and high fidelity; check the SDDL for ACEs granting WD (Everyone), AU or BU
+        write access.
+      false_positives: Very rare.
+    references:
+      - https://attack.mitre.org/techniques/T1569/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.002/T1569.002.yaml
+
+  - id: 3fe276c0-f507-46e7-b05e-3a8b3e9b2c42
+    name: PsExec run as SYSTEM from C:\Users\Public\Temp
+    description: Copies PsExec to C:\Users\Public\Temp and runs whoami as SYSTEM with -s, creating the PSEXESVC service
+      and its named pipes from an unusual folder.
+    source:
+      type: art
+      art_guid: 004a5d68-627b-452d-af3d-43bd1fc75a3b
+      art_name: Pipe Creation - PsExec Tool Execution From Suspicious Locations
+      changes: 'ART''s prerequisite searches the whole C: drive for psexec and its command opens an interactive SYSTEM
+        cmd.exe (-i) that waits until someone closes it; this test copies PsExec from the hash-pinned manifest and
+        runs cmd /c whoami /user; an existing PsExec.exe there is never overwritten; cleanup removes the copy, and
+        the folder if the test created it, and is verified; success checks the command ran as SYSTEM (S-1-5-18).'
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: psexec
+      - check: if (Test-Path "C:\Users\Public\Temp\PsExec.exe") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: C:\Users\Public\Temp\PsExec.exe does not already exist
+    execute:
+      shell: powershell
+      command: |
+        $d = "C:\Users\Public\Temp"
+        if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null; New-Item -ItemType File -Path "$d\.simtest-created" -Force | Out-Null }
+        Copy-Item "#{tool:psexec}" "$d\PsExec.exe"
+        Push-Location $d
+        $out = .\PsExec.exe -accepteula -nobanner -s cmd.exe /c whoami /user 2>&1 | Out-String
+        Pop-Location
+        Write-Output $out
+        if ($out -notmatch "S-1-5-18") { exit 1 }
+        exit 0
+    success_criteria: PsExec runs the command as SYSTEM.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "C:\Users\Public\Temp"
+        Remove-Item "$d\PsExec.exe" -Force -ErrorAction SilentlyContinue
+        if (Test-Path "$d\.simtest-created") { Remove-Item $d -Recurse -Force }
+      verify: if ((Test-Path "C:\Users\Public\Temp\PsExec.exe") -or (Test-Path "C:\Users\Public\Temp\.simtest-created"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Service creation and start (System 7045, Security 4697, Sysmon 13 under HKLM\SYSTEM\CurrentControlSet\Services),
+        sc.exe create/start/sdset in process telemetry, services whose binPath runs cmd.exe or PowerShell, PSEXESVC,
+        RemComSvc or random-named services created over SMB with ADMIN$ writes (5145), and named pipes such as \PSEXESVC.
+        PsExec.exe running from Users\Public is a common Sigma rule.
+      false_positives: Software installers and administration tools create services; PsExec is used by administrators.
+        Unusual binPaths, accounts and source hosts are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1569/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.002/T1569.002.yaml

@@ -1,0 +1,543 @@
+attack_technique: T1531
+display_name: Account Access Removal
+tactics:
+  - impact
+description: |
+  Adversaries delete accounts, change their passwords or strip their group memberships to keep owners and defenders out, often just before encrypting or wiping systems (LockerGoga, Akira and others reset administrator passwords). This happens on hosts, in Active Directory and in cloud identity providers.
+
+  These tests only change accounts they create themselves, except the Domain Admins test, which needs a named lab account and your confirmation and puts it back.
+defenses:
+  - Alerting on mass password resets, account deletions and privileged group removals.
+  - Break-glass accounts kept outside the normal identity path.
+tests:
+  - id: 19c4c06f-89ab-46a1-9c47-dfabd10727b7
+    name: Password of a local account changed with net user
+    description: Creates a local test account, then changes its password with net user, as attackers do to lock owners
+      out of their accounts.
+    source:
+      type: art
+      art_guid: 1b99ef28-f83c-4ec5-8a08-1a56263a5bb2
+      art_name: Change User Password - Windows
+      changes: Both passwords are random instead of ART's fixed defaults; the account must not exist beforehand and
+        is deleted in cleanup, which is verified; success checks both net user calls worked.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      user_account:
+        description: Test account to create and change.
+        type: string
+        default: SimTestT1531
+    dependencies:
+      - check: if (Get-LocalUser -Name "#{user_account}" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: 'No local account named #{user_account} exists'
+    execute:
+      shell: powershell
+      command: |
+        $u = "#{user_account}"
+        $pw1 = "Sim1!" + [guid]::NewGuid().ToString("N").Substring(0, 16)
+        $pw2 = "Sim1!" + [guid]::NewGuid().ToString("N").Substring(0, 16)
+        net.exe user $u $pw1 /add | Out-Null
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        net.exe user $u $pw2
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        exit 0
+    success_criteria: The account's password is changed.
+    cleanup:
+      shell: cmd
+      command: |
+        net.exe user #{user_account} /delete >nul 2>&1
+        exit /b 0
+      verify: |
+        net.exe user #{user_account} >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'Account changes that lock users out: password resets (4724) and changes (4723), account deletions (4726),
+        removals from privileged groups (4729, 4733, 4757), passwd, chpasswd, userdel, dscl -delete and sysadminctl
+        -deleteUser on Unix, and Entra ID audit events ''Delete user'' and ''Reset password''.'
+      false_positives: Help desk resets, joiner-mover-leaver processes and identity governance tools; many changes
+        in a short time, or changes by an unusual account, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1531/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1531/T1531.yaml
+
+  - id: 451042ed-f4ab-424d-96d0-eb73afa38010
+    name: Local account deleted with net user
+    description: Creates a local test account and deletes it with net user /delete.
+    source:
+      type: art
+      art_guid: f21a1d7d-a62f-442a-8c3a-2440d43b19e5
+      art_name: Delete User - Windows
+      changes: The password is random instead of ART's fixed default; the account must not exist beforehand; success
+        checks it is gone; cleanup makes sure of it.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      user_account:
+        description: Test account to create and delete.
+        type: string
+        default: SimTestT1531Del
+    dependencies:
+      - check: if (Get-LocalUser -Name "#{user_account}" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: 'No local account named #{user_account} exists'
+    execute:
+      shell: powershell
+      command: |
+        $u = "#{user_account}"
+        $pw = "Sim1!" + [guid]::NewGuid().ToString("N").Substring(0, 16)
+        net.exe user $u $pw /add | Out-Null
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        net.exe user $u /delete
+        if (Get-LocalUser -Name $u -ErrorAction SilentlyContinue) { exit 1 }
+        exit 0
+    success_criteria: The account is deleted.
+    cleanup:
+      shell: cmd
+      command: |
+        net.exe user #{user_account} /delete >nul 2>&1
+        exit /b 0
+      verify: |
+        net.exe user #{user_account} >nul 2>&1 && exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: 'Account changes that lock users out: password resets (4724) and changes (4723), account deletions (4726),
+        removals from privileged groups (4729, 4733, 4757), passwd, chpasswd, userdel, dscl -delete and sysadminctl
+        -deleteUser on Unix, and Entra ID audit events ''Delete user'' and ''Reset password''.'
+      false_positives: Help desk resets, joiner-mover-leaver processes and identity governance tools; many changes
+        in a short time, or changes by an unusual account, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1531/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1531/T1531.yaml
+
+  - id: ab3764b7-9bae-4b44-bdcc-315e138033ef
+    name: Lab account removed from Domain Admins and added back
+    description: Removes a lab account from Domain Admins with Remove-ADGroupMember, as attackers do to cut defenders
+      off before ransomware runs.
+    source:
+      type: art
+      art_guid: 43f71395-6c37-498e-ab17-897d814a0947
+      art_name: Remove Account From Domain Admin Group
+      changes: remove_user has no default and must be a direct member of Domain Admins other than the account running
+        the test; you must set confirm_domain_admin_change=yes; Domain Admins is found by its well-known RID so it
+        also works on non-English domains; ART's plain-text super_pass input is replaced by optional SIMTEST_AD_USER
+        and SIMTEST_AD_PASSWORD (otherwise the current account is used); cleanup adds the account back and verifies
+        the membership.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      remove_user:
+        description: sAMAccountName of a lab account in Domain Admins. Required.
+        type: string
+        default: ''
+      confirm_domain_admin_change:
+        description: Set to yes to confirm this lab account may be removed from Domain Admins for the test.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: if (Get-Module -ListAvailable -Name ActiveDirectory) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The ActiveDirectory module (RSAT) is installed
+      - check: if ("#{confirm_domain_admin_change}" -eq "yes" -and "#{remove_user}" -and "#{remove_user}" -ne $env:USERNAME)
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: remove_user is set, is not the account running the test, and confirm_domain_admin_change is yes
+      - check: |-
+          $da = Get-ADGroup -Identity "$((Get-ADDomain).DomainSID.Value)-512"
+          if (Get-ADGroupMember -Identity $da | Where-Object { $_.SamAccountName -eq "#{remove_user}" }) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: remove_user is a direct member of Domain Admins
+    execute:
+      shell: powershell
+      command: |
+        $p = @{}
+        if ($env:SIMTEST_AD_USER -and $env:SIMTEST_AD_PASSWORD) { $p.Credential = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_AD_USER, (ConvertTo-SecureString -String $env:SIMTEST_AD_PASSWORD -AsPlainText -Force) }
+        $da = Get-ADGroup -Identity "$((Get-ADDomain).DomainSID.Value)-512"
+        Remove-ADGroupMember -Identity $da -Members "#{remove_user}" -Confirm:$false @p -ErrorAction Stop
+        $m = Get-ADGroupMember -Identity $da | Where-Object { $_.SamAccountName -eq "#{remove_user}" }
+        if ($m) { exit 1 }
+        exit 0
+    success_criteria: The account is no longer in Domain Admins.
+    cleanup:
+      shell: powershell
+      command: |
+        $p = @{}
+        if ($env:SIMTEST_AD_USER -and $env:SIMTEST_AD_PASSWORD) { $p.Credential = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_AD_USER, (ConvertTo-SecureString -String $env:SIMTEST_AD_PASSWORD -AsPlainText -Force) }
+        $da = Get-ADGroup -Identity "$((Get-ADDomain).DomainSID.Value)-512"
+        Add-ADGroupMember -Identity $da -Members "#{remove_user}" @p -ErrorAction SilentlyContinue
+      verify: |-
+        $da = Get-ADGroup -Identity "$((Get-ADDomain).DomainSID.Value)-512"
+        if (Get-ADGroupMember -Identity $da | Where-Object { $_.SamAccountName -eq "#{remove_user}" }) { exit 0 } else { exit 1 }
+    analyst_notes:
+      triage: 'Account changes that lock users out: password resets (4724) and changes (4723), account deletions (4726),
+        removals from privileged groups (4729, 4733, 4757), passwd, chpasswd, userdel, dscl -delete and sysadminctl
+        -deleteUser on Unix, and Entra ID audit events ''Delete user'' and ''Reset password''. Event 4729 on domain
+        controllers for Domain Admins is high fidelity.'
+      false_positives: Planned clean-up of privileged groups.
+    references:
+      - https://attack.mitre.org/techniques/T1531/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1531/T1531.yaml
+
+  - id: b1b5e809-005a-4fe2-8139-c27a1f154c06
+    name: Password of a test account changed with passwd
+    description: 'Creates a test account and changes its password: with passwd on Linux, and with dscl . -passwd on
+      macOS, where passwd needs a terminal.'
+    source:
+      type: art
+      art_guid: 3c717bf3-2ecc-4d79-8ac8-0bfbf08fbce6
+      art_name: Change User Password via passwd
+      changes: ART's test is interactive and changes the password of an existing account; this one creates its own
+        account (no home folder, no login shell), sets a random password non-interactively, and deletes the account
+        in cleanup, which is verified; success checks the password works (macOS) or a password hash was stored (Linux).
+    platforms:
+      - linux
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      user_account:
+        description: Test account to create and change.
+        type: string
+        default: simtest-t1531
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '! id "#{user_account}" >/dev/null 2>&1'
+        shell: sh
+        description: 'No account named #{user_account} exists'
+    execute:
+      shell: sh
+      command: |
+        u="#{user_account}"
+        pw="Sim1!$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 16)"
+        if [ "$(uname)" = Darwin ]; then
+        uid=$(( $(dscl . -list /Users UniqueID | awk '{print $2}' | sort -n | tail -1) + 1 ))
+        dscl . -create "/Users/$u" || exit 1
+        dscl . -create "/Users/$u" UserShell /usr/bin/false
+        dscl . -create "/Users/$u" UniqueID "$uid"
+        dscl . -create "/Users/$u" PrimaryGroupID 20
+        dscl . -create "/Users/$u" NFSHomeDirectory /var/empty
+          dscl . -passwd "/Users/$u" "$pw" || exit 1
+          dscl . -authonly "$u" "$pw" || exit 1
+        else
+          useradd -M -s /usr/sbin/nologin "$u" || exit 1
+          printf '%s\n%s\n' "$pw" "$pw" | passwd "$u" || printf '%s' "$pw" | passwd --stdin "$u" || exit 1
+          getent shadow "$u" | cut -d: -f2 | grep -q '^\$' || exit 1
+        fi
+    success_criteria: The account's password is changed.
+    cleanup:
+      shell: sh
+      command: |
+        u="#{user_account}"
+        if [ "$(uname)" = Darwin ]; then dscl . -delete "/Users/$u" 2>/dev/null; else userdel "$u" 2>/dev/null; fi
+        true
+      verify: '! id "#{user_account}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: 'Account changes that lock users out: password resets (4724) and changes (4723), account deletions (4726),
+        removals from privileged groups (4729, 4733, 4757), passwd, chpasswd, userdel, dscl -delete and sysadminctl
+        -deleteUser on Unix, and Entra ID audit events ''Delete user'' and ''Reset password''.'
+      false_positives: Help desk resets, joiner-mover-leaver processes and identity governance tools; many changes
+        in a short time, or changes by an unusual account, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1531/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1531/T1531.yaml
+
+  - id: 7d429e1a-a85b-435c-b964-66ba7cfccafb
+    name: Account deleted with dscl
+    description: Creates a test account and deletes it with dscl . -delete.
+    source:
+      type: art
+      art_guid: 4d938c43-2fe8-4d70-a5b3-5bf239aa7846
+      art_name: Delete User via dscl utility
+      changes: ART deletes an existing account and recreates it in cleanup with a fixed password and UID 503; this
+        test creates its own account with the next free UID and deletes it; success checks it is gone.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      user_account:
+        description: Test account to create and delete.
+        type: string
+        default: simtest-t1531-dscl
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '! id "#{user_account}" >/dev/null 2>&1'
+        shell: sh
+        description: 'No account named #{user_account} exists'
+    execute:
+      shell: sh
+      command: |
+        u="#{user_account}"
+        uid=$(( $(dscl . -list /Users UniqueID | awk '{print $2}' | sort -n | tail -1) + 1 ))
+        dscl . -create "/Users/$u" || exit 1
+        dscl . -create "/Users/$u" UserShell /usr/bin/false
+        dscl . -create "/Users/$u" UniqueID "$uid"
+        dscl . -create "/Users/$u" PrimaryGroupID 20
+        dscl . -create "/Users/$u" NFSHomeDirectory /var/empty
+        dscl . -delete "/Users/$u" || exit 1
+        if id "$u" >/dev/null 2>&1; then exit 1; fi
+        exit 0
+    success_criteria: The account is deleted.
+    cleanup:
+      shell: sh
+      command: |
+        u="#{user_account}"
+        if [ "$(uname)" = Darwin ]; then dscl . -delete "/Users/$u" 2>/dev/null; else userdel "$u" 2>/dev/null; fi
+        true
+      verify: '! id "#{user_account}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: 'Account changes that lock users out: password resets (4724) and changes (4723), account deletions (4726),
+        removals from privileged groups (4729, 4733, 4757), passwd, chpasswd, userdel, dscl -delete and sysadminctl
+        -deleteUser on Unix, and Entra ID audit events ''Delete user'' and ''Reset password''.'
+      false_positives: Help desk resets, joiner-mover-leaver processes and identity governance tools; many changes
+        in a short time, or changes by an unusual account, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1531/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1531/T1531.yaml
+
+  - id: a7013d35-20f2-45b3-8fe8-bb6ffcbd6c41
+    name: Account deleted with sysadminctl
+    description: Creates a test account with sysadminctl -addUser and deletes it with sysadminctl -deleteUser.
+    source:
+      type: art
+      art_guid: d3812c4e-30ee-466a-a0aa-07e355b561d6
+      art_name: Delete User via sysadminctl utility
+      changes: ART deletes an existing account and recreates it in cleanup with a fixed password; this test creates
+        its own account with a random password and deletes it; success checks it is gone.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      user_account:
+        description: Test account to create and delete.
+        type: string
+        default: simtest-t1531-sys
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '! id "#{user_account}" >/dev/null 2>&1'
+        shell: sh
+        description: 'No account named #{user_account} exists'
+    execute:
+      shell: sh
+      command: |
+        u="#{user_account}"
+        pw="Sim1!$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 16)"
+        sysadminctl -addUser "$u" -fullName "SimTest T1531" -password "$pw" || exit 1
+        id "$u" >/dev/null 2>&1 || exit 1
+        sysadminctl -deleteUser "$u" || exit 1
+        if id "$u" >/dev/null 2>&1; then exit 1; fi
+        exit 0
+    success_criteria: The account is deleted.
+    cleanup:
+      shell: sh
+      command: |
+        id "#{user_account}" >/dev/null 2>&1 && sysadminctl -deleteUser "#{user_account}"
+        true
+      verify: '! id "#{user_account}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: 'Account changes that lock users out: password resets (4724) and changes (4723), account deletions (4726),
+        removals from privileged groups (4729, 4733, 4757), passwd, chpasswd, userdel, dscl -delete and sysadminctl
+        -deleteUser on Unix, and Entra ID audit events ''Delete user'' and ''Reset password''.'
+      false_positives: Help desk resets, joiner-mover-leaver processes and identity governance tools; many changes
+        in a short time, or changes by an unusual account, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1531/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1531/T1531.yaml
+
+  - id: ba81b622-ffe7-48e2-9f0e-cc5b540b2177
+    name: Entra ID user deleted with the AzureAD module
+    description: Creates a disabled test user in Entra ID and deletes it with Remove-AzureADUser.
+    source:
+      type: art
+      art_guid: 4f577511-dc1c-4045-bcb8-75d2457f01f4
+      art_name: Azure AD - Delete user via Azure AD PowerShell
+      changes: Filed under Microsoft 365 (ATT&CK's Office Suite), because ATT&CK v20 does not list Identity Provider
+        for T1531; ART deletes a real user named in an input, so this test creates its own disabled user with a random
+        password; it signs in with SIMTEST_M365_USER and SIMTEST_M365_PASSWORD instead of an interactive prompt; cleanup
+        also removes the user from the deleted-items recycle bin and is verified; the AzureAD module is retired by
+        Microsoft, so sign-in may fail on new tenants.
+    platforms:
+      - m365
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      user_prefix:
+        description: Prefix for the test user's name.
+        type: string
+        default: simtest-t1531
+    dependencies:
+      - check: if ((Get-Module -ListAvailable AzureAD) -and $env:SIMTEST_M365_USER -and $env:SIMTEST_M365_PASSWORD)
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The AzureAD module is installed and SIMTEST_M365_USER and SIMTEST_M365_PASSWORD hold a lab account
+          allowed to create and delete users
+    execute:
+      shell: powershell
+      command: |
+        Import-Module AzureAD -ErrorAction Stop
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $cred = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-AzureAD -Credential $cred -ErrorAction Stop | Out-Null } catch { Write-Error "could not sign in to Entra ID: $_"; exit 1 }
+        $dom = (Get-AzureADDomain | Where-Object IsDefault).Name
+        $nick = "#{user_prefix}-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
+        $prof = New-Object Microsoft.Open.AzureAD.Model.PasswordProfile
+        $prof.Password = "Sim1!" + [guid]::NewGuid().ToString("N")
+        $prof.ForceChangePasswordNextLogin = $true
+        $u = New-AzureADUser -DisplayName "SimTest T1531" -UserPrincipalName "$nick@$dom" -MailNickName $nick -PasswordProfile $prof -AccountEnabled $false -ErrorAction Stop
+        Set-Content -Path "$env:TEMP\simtest-T1531-aad.txt" -Value $u.ObjectId
+        Remove-AzureADUser -ObjectId $u.ObjectId -ErrorAction Stop
+        if (Get-AzureADUser -ObjectId $u.ObjectId -ErrorAction SilentlyContinue) { exit 1 }
+        exit 0
+      timeout_seconds: 600
+    success_criteria: The test user is deleted.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1531-aad.txt"
+        if (Test-Path $f) {
+        Import-Module AzureAD -ErrorAction Stop
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $cred = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-AzureAD -Credential $cred -ErrorAction Stop | Out-Null } catch { Write-Error "could not sign in to Entra ID: $_"; exit 1 }
+          $id = (Get-Content $f -Raw).Trim()
+          Remove-AzureADUser -ObjectId $id -ErrorAction SilentlyContinue
+          for ($i = 0; $i -lt 6; $i++) {
+            try { Remove-AzureADMSDeletedDirectoryObject -Id $id -ErrorAction Stop; Remove-Item $f; break } catch { if ("$_" -match "does not exist|ResourceNotFound|Request_ResourceNotFound") { Remove-Item $f; break } ; Start-Sleep 10 }
+          }
+        }
+      verify: if (Test-Path "$env:TEMP\simtest-T1531-aad.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Account changes that lock users out: password resets (4724) and changes (4723), account deletions (4726),
+        removals from privileged groups (4729, 4733, 4757), passwd, chpasswd, userdel, dscl -delete and sysadminctl
+        -deleteUser on Unix, and Entra ID audit events ''Delete user'' and ''Reset password''.'
+      false_positives: Help desk resets, joiner-mover-leaver processes and identity governance tools; many changes
+        in a short time, or changes by an unusual account, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1531/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1531/T1531.yaml
+
+  - id: e8a550d8-e27e-4f7a-9e88-4408e2431e4e
+    name: Entra ID user deleted with the Azure CLI
+    description: Creates a test user in Entra ID and deletes it with az ad user delete.
+    source:
+      type: art
+      art_guid: c955c1c7-3145-4a22-af2d-63eea0d967f0
+      art_name: Azure AD - Delete user via Azure CLI
+      changes: Filed under Microsoft 365 (ATT&CK's Office Suite), because ATT&CK v20 does not list Identity Provider
+        for T1531; ART deletes a real user named in an input, so this test creates its own user with a random password;
+        the Azure CLI must already be signed in (az login) instead of prompting; cleanup also removes the user from
+        the deleted-items recycle bin and is verified.
+    platforms:
+      - m365
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      user_prefix:
+        description: Prefix for the test user's name.
+        type: string
+        default: simtest-t1531
+      graph_url:
+        description: Microsoft Graph endpoint.
+        type: string
+        default: https://graph.microsoft.com/v1.0
+    dependencies:
+      - check: command -v az >/dev/null 2>&1 && az account show >/dev/null 2>&1
+        shell: sh
+        description: The Azure CLI is installed and signed in to a lab tenant (az login)
+    execute:
+      shell: sh
+      command: |
+        dom=$(az rest --method get --url "#{graph_url}/domains" --query "value[?isDefault].id" -o tsv) || exit 1
+        nick="#{user_prefix}-$(LC_ALL=C tr -dc a-z0-9 </dev/urandom | head -c 8)"
+        pw="Sim1!$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 16)"
+        id=$(az ad user create --display-name "SimTest T1531" --user-principal-name "$nick@$dom" --password "$pw" --force-change-password-next-sign-in true --query id -o tsv) || exit 1
+        echo "$id" > "${TMPDIR:-/tmp}/simtest-T1531-az.txt"
+        az ad user delete --id "$id" || exit 1
+        if az ad user show --id "$id" >/dev/null 2>&1; then exit 1; fi
+        exit 0
+      timeout_seconds: 600
+    success_criteria: The test user is deleted.
+    cleanup:
+      shell: sh
+      command: |
+        f="${TMPDIR:-/tmp}/simtest-T1531-az.txt"
+        if [ -f "$f" ]; then
+          id=$(cat "$f")
+          az ad user delete --id "$id" >/dev/null 2>&1
+          for i in 1 2 3 4 5 6; do
+            if az rest --method delete --url "#{graph_url}/directory/deletedItems/$id" >/dev/null 2>&1 || ! az rest --method get --url "#{graph_url}/directory/deletedItems/$id" >/dev/null 2>&1; then rm -f "$f"; break; fi
+            sleep 10
+          done
+        fi
+        true
+      verify: '[ ! -f "${TMPDIR:-/tmp}/simtest-T1531-az.txt" ]'
+    analyst_notes:
+      triage: 'Account changes that lock users out: password resets (4724) and changes (4723), account deletions (4726),
+        removals from privileged groups (4729, 4733, 4757), passwd, chpasswd, userdel, dscl -delete and sysadminctl
+        -deleteUser on Unix, and Entra ID audit events ''Delete user'' and ''Reset password''.'
+      false_positives: Help desk resets, joiner-mover-leaver processes and identity governance tools; many changes
+        in a short time, or changes by an unusual account, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1531/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1531/T1531.yaml

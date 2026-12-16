@@ -1,0 +1,534 @@
+attack_technique: T1569.003
+display_name: 'System Services: Systemctl'
+tactics:
+  - execution
+description: |
+  Adversaries create, change and start systemd services with systemctl and systemd-run to run commands as root, often with units in unusual folders, names that imitate system services, or Restart=always to keep a payload running.
+defenses:
+  - File integrity monitoring of systemd unit folders.
+  - Auditing systemctl and systemd-run use by interactive users.
+tests:
+  - id: bc29ec4d-1cb0-4db6-bcf6-1217413f48d0
+    name: Service unit written to /etc/systemd/system, enabled and started
+    description: Writes a unit file to /etc/systemd/system that runs a shell command, enables it at boot and starts
+      it.
+    source:
+      type: art
+      art_guid: e58c8723-5503-4533-b642-535cd20ec648
+      art_name: Create and Enable a Malicious systemd Service Unit
+      changes: ART's echo line for ExecStart breaks on the quotes in its own default command, so its unit had no ExecStart
+        and the output was redirected by the shell instead; this test writes the unit with printf; the unit name must
+        be free beforehand; success checks the service ran and wrote its output; cleanup stops, disables and removes
+        the unit and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Name of the unit to create.
+        type: string
+        default: simtest-t1569-svc
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
+        shell: sh
+        description: systemd is running and systemctl is available
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ "$(systemctl show -p LoadState --value #{service_name}.service)" = not-found ] && [ ! -e /etc/systemd/system/#{service_name}.service
+          ]'
+        shell: sh
+        description: 'No unit named #{service_name}.service exists'
+    execute:
+      shell: sh
+      command: |
+        printf '%s\n' '[Unit]' 'Description=SimTest service (T1569.003)' 'After=network.target' '' '[Service]' 'ExecStart=/bin/bash -c "echo simtest > /tmp/simtest-T1569.003-1.out"' 'Restart=on-failure' '' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/#{service_name}.service || exit 1
+        systemctl daemon-reload
+        systemctl enable #{service_name}.service || exit 1
+        systemctl start #{service_name}.service || exit 1
+        systemctl status #{service_name}.service --no-pager
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do grep -q "simtest" "/tmp/simtest-T1569.003-1.out" 2>/dev/null && exit 0; sleep 1; done
+        exit 1
+    success_criteria: The service runs and writes its output.
+    cleanup:
+      shell: sh
+      command: |
+        systemctl stop #{service_name}.service 2>/dev/null
+        systemctl disable #{service_name}.service 2>/dev/null
+        rm -f /etc/systemd/system/#{service_name}.service
+        systemctl daemon-reload
+        systemctl reset-failed #{service_name}.service 2>/dev/null
+        rm -f "/tmp/simtest-T1569.003-1.out"
+        true
+      verify: '[ ! -e /etc/systemd/system/#{service_name}.service ] && [ ! -e /etc/systemd/system/multi-user.target.wants/#{service_name}.service
+        ] && [ ! -e "/tmp/simtest-T1569.003-1.out" ]'
+    analyst_notes:
+      triage: systemctl and systemd-run in process telemetry (auditd execve, EDR), new or changed unit files under
+        /etc/systemd/system, /tmp or /dev/shm (file integrity monitoring), systemctl link of units outside the standard
+        paths, and journald 'Started' messages for unfamiliar units.
+      false_positives: Package installs and configuration management create and start services; units in /tmp or /dev/shm,
+        or created by interactive users, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1569/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.003/T1569.003.yaml
+
+  - id: d6ffd4e3-c32b-4ac3-9d69-264b0dacf35c
+    name: Service unit linked from /tmp and started
+    description: Writes a unit file to /tmp, links it into systemd with systemctl link and starts it.
+    source:
+      type: art
+      art_guid: a1fa406e-2354-4a24-b6d6-94157e7564d4
+      art_name: Create systemd Service Unit from /tmp (Unusual Location)
+      changes: ART's cleanup leaves the link systemctl link creates in /etc/systemd/system; this test removes it and
+        reloads systemd; the unit is written with printf; the unit name must be free beforehand; success checks the
+        service ran and wrote its output; cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      unit_name:
+        description: Name of the unit to create.
+        type: string
+        default: simtest-t1569-tmp
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
+        shell: sh
+        description: systemd is running and systemctl is available
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ "$(systemctl show -p LoadState --value #{unit_name}.service)" = not-found ] && [ ! -e /etc/systemd/system/#{unit_name}.service
+          ]'
+        shell: sh
+        description: 'No unit named #{unit_name}.service exists'
+      - check: '[ -d /tmp ] && [ -w /tmp ]'
+        shell: sh
+        description: /tmp exists and is writable
+    execute:
+      shell: sh
+      command: |
+        printf '%s\n' '[Unit]' 'Description=SimTest unit outside the standard paths (T1569.003)' '' '[Service]' 'ExecStart=/bin/bash -c "id > /tmp/simtest-T1569.003-2.out"' '' '[Install]' 'WantedBy=multi-user.target' > "/tmp/#{unit_name}.service" || exit 1
+        systemctl link "/tmp/#{unit_name}.service" || exit 1
+        systemctl start #{unit_name}.service || exit 1
+        systemctl status #{unit_name}.service --no-pager
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do grep -q "uid=" "/tmp/simtest-T1569.003-2.out" 2>/dev/null && exit 0; sleep 1; done
+        exit 1
+    success_criteria: The linked service runs and writes its output.
+    cleanup:
+      shell: sh
+      command: |
+        systemctl stop #{unit_name}.service 2>/dev/null
+        rm -f /etc/systemd/system/#{unit_name}.service "/tmp/#{unit_name}.service" "/tmp/simtest-T1569.003-2.out"
+        systemctl daemon-reload
+        systemctl reset-failed #{unit_name}.service 2>/dev/null
+        true
+      verify: '[ ! -e /etc/systemd/system/#{unit_name}.service ] && [ ! -e "/tmp/#{unit_name}.service" ] && [ ! -e
+        "/tmp/simtest-T1569.003-2.out" ]'
+    analyst_notes:
+      triage: systemctl and systemd-run in process telemetry (auditd execve, EDR), new or changed unit files under
+        /etc/systemd/system, /tmp or /dev/shm (file integrity monitoring), systemctl link of units outside the standard
+        paths, and journald 'Started' messages for unfamiliar units. Units loaded from /tmp are a strong signal.
+      false_positives: Package installs and configuration management create and start services; units in /tmp or /dev/shm,
+        or created by interactive users, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1569/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.003/T1569.003.yaml
+
+  - id: 8f008e2b-592c-4668-ac6f-0cbd7260f3d1
+    name: Service unit linked from /dev/shm and started
+    description: Writes a unit file to /dev/shm, links it into systemd with systemctl link and starts it.
+    source:
+      type: art
+      art_guid: dce49381-a26b-4d95-bdfa-c607ffe8bee5
+      art_name: Create systemd Service Unit from /dev/shm (Unusual Location)
+      changes: ART's cleanup leaves the link systemctl link creates in /etc/systemd/system; this test removes it and
+        reloads systemd; the unit is written with printf; the unit name must be free beforehand; success checks the
+        service ran and wrote its output; cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      unit_name:
+        description: Name of the unit to create.
+        type: string
+        default: simtest-t1569-dev-shm
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
+        shell: sh
+        description: systemd is running and systemctl is available
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ "$(systemctl show -p LoadState --value #{unit_name}.service)" = not-found ] && [ ! -e /etc/systemd/system/#{unit_name}.service
+          ]'
+        shell: sh
+        description: 'No unit named #{unit_name}.service exists'
+      - check: '[ -d /dev/shm ] && [ -w /dev/shm ]'
+        shell: sh
+        description: /dev/shm exists and is writable
+    execute:
+      shell: sh
+      command: |
+        printf '%s\n' '[Unit]' 'Description=SimTest unit outside the standard paths (T1569.003)' '' '[Service]' 'ExecStart=/bin/bash -c "id > /tmp/simtest-T1569.003-3.out"' '' '[Install]' 'WantedBy=multi-user.target' > "/dev/shm/#{unit_name}.service" || exit 1
+        systemctl link "/dev/shm/#{unit_name}.service" || exit 1
+        systemctl start #{unit_name}.service || exit 1
+        systemctl status #{unit_name}.service --no-pager
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do grep -q "uid=" "/tmp/simtest-T1569.003-3.out" 2>/dev/null && exit 0; sleep 1; done
+        exit 1
+    success_criteria: The linked service runs and writes its output.
+    cleanup:
+      shell: sh
+      command: |
+        systemctl stop #{unit_name}.service 2>/dev/null
+        rm -f /etc/systemd/system/#{unit_name}.service "/dev/shm/#{unit_name}.service" "/tmp/simtest-T1569.003-3.out"
+        systemctl daemon-reload
+        systemctl reset-failed #{unit_name}.service 2>/dev/null
+        true
+      verify: '[ ! -e /etc/systemd/system/#{unit_name}.service ] && [ ! -e "/dev/shm/#{unit_name}.service" ] && [
+        ! -e "/tmp/simtest-T1569.003-3.out" ]'
+    analyst_notes:
+      triage: systemctl and systemd-run in process telemetry (auditd execve, EDR), new or changed unit files under
+        /etc/systemd/system, /tmp or /dev/shm (file integrity monitoring), systemctl link of units outside the standard
+        paths, and journald 'Started' messages for unfamiliar units. Units loaded from /dev/shm are a strong signal.
+      false_positives: Package installs and configuration management create and start services; units in /tmp or /dev/shm,
+        or created by interactive users, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1569/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.003/T1569.003.yaml
+
+  - id: ad042b7d-2869-4004-9789-2f23c50626d7
+    name: Service unit's ExecStart changed with sed and started
+    description: Creates a harmless-looking unit, then rewrites its ExecStart with sed to run a shell command, reloads
+      systemd and starts it.
+    source:
+      type: art
+      art_guid: 6123928f-6389-4914-8d25-a5d69bd657fa
+      art_name: Modify Existing systemd Service to Execute Malicious Command
+      changes: Uses its own unit, as ART does; the unit name must be free beforehand; success checks the changed command
+        ran; cleanup stops and removes the unit and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Name of the unit to create and change.
+        type: string
+        default: simtest-t1569-modify
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
+        shell: sh
+        description: systemd is running and systemctl is available
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ "$(systemctl show -p LoadState --value #{service_name}.service)" = not-found ] && [ ! -e /etc/systemd/system/#{service_name}.service
+          ]'
+        shell: sh
+        description: 'No unit named #{service_name}.service exists'
+    execute:
+      shell: sh
+      command: |
+        printf '%s\n' '[Unit]' 'Description=Legitimate Looking Service' '' '[Service]' 'ExecStart=/bin/true' '' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/#{service_name}.service || exit 1
+        systemctl daemon-reload
+        sed -i 's|^ExecStart=.*|ExecStart=/bin/bash -c "echo hijacked > /tmp/simtest-T1569.003-4.out"|' /etc/systemd/system/#{service_name}.service || exit 1
+        systemctl daemon-reload
+        systemctl start #{service_name}.service || exit 1
+        systemctl status #{service_name}.service --no-pager
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do grep -q "hijacked" "/tmp/simtest-T1569.003-4.out" 2>/dev/null && exit 0; sleep 1; done
+        exit 1
+    success_criteria: The changed service runs the new command.
+    cleanup:
+      shell: sh
+      command: |
+        systemctl stop #{service_name}.service 2>/dev/null
+        systemctl disable #{service_name}.service 2>/dev/null
+        rm -f /etc/systemd/system/#{service_name}.service
+        systemctl daemon-reload
+        systemctl reset-failed #{service_name}.service 2>/dev/null
+        rm -f "/tmp/simtest-T1569.003-4.out"
+        true
+      verify: '[ ! -e /etc/systemd/system/#{service_name}.service ] && [ ! -e /etc/systemd/system/multi-user.target.wants/#{service_name}.service
+        ] && [ ! -e "/tmp/simtest-T1569.003-4.out" ]'
+    analyst_notes:
+      triage: systemctl and systemd-run in process telemetry (auditd execve, EDR), new or changed unit files under
+        /etc/systemd/system, /tmp or /dev/shm (file integrity monitoring), systemctl link of units outside the standard
+        paths, and journald 'Started' messages for unfamiliar units. sed -i on unit files is a strong signal.
+      false_positives: Package installs and configuration management create and start services; units in /tmp or /dev/shm,
+        or created by interactive users, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1569/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.003/T1569.003.yaml
+
+  - id: a6fa5e21-5fb5-4482-abfa-612ac2c5b674
+    name: Command run as a transient service with systemd-run
+    description: Runs a shell command as a transient systemd service with systemd-run --wait, leaving no unit file
+      on disk.
+    source:
+      type: art
+      art_guid: a73a886f-23c5-4e8f-b1ab-b1bbc1f5e236
+      art_name: Execute Command via Transient systemd Service (systemd-run)
+      changes: The unit name must be free beforehand; success checks the command ran as a service and wrote its output;
+        cleanup stops and resets the unit and removes the output, and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      unit_name:
+        description: Name of the transient unit.
+        type: string
+        default: simtest-t1569-transient
+    dependencies:
+      - check: command -v systemd-run >/dev/null 2>&1 && [ -d /run/systemd/system ]
+        shell: sh
+        description: systemd is running and systemd-run is available
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ "$(systemctl show -p LoadState --value #{unit_name}.service)" = not-found ] && [ ! -e /etc/systemd/system/#{unit_name}.service
+          ]'
+        shell: sh
+        description: 'No unit named #{unit_name}.service exists'
+    execute:
+      shell: sh
+      command: |
+        systemd-run --unit=#{unit_name} --wait /bin/bash -c "id > /tmp/simtest-T1569.003-5.out" || exit 1
+        systemctl status #{unit_name}.service --no-pager 2>/dev/null || echo "The transient service has already finished."
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do grep -q "uid=" "/tmp/simtest-T1569.003-5.out" 2>/dev/null && exit 0; sleep 1; done
+        exit 1
+    success_criteria: The transient service runs the command.
+    cleanup:
+      shell: sh
+      command: |
+        systemctl stop #{unit_name}.service 2>/dev/null
+        systemctl reset-failed #{unit_name}.service 2>/dev/null
+        rm -f "/tmp/simtest-T1569.003-5.out"
+        true
+      verify: '! systemctl is-active --quiet #{unit_name}.service && [ ! -e "/tmp/simtest-T1569.003-5.out" ]'
+    analyst_notes:
+      triage: systemctl and systemd-run in process telemetry (auditd execve, EDR), new or changed unit files under
+        /etc/systemd/system, /tmp or /dev/shm (file integrity monitoring), systemctl link of units outside the standard
+        paths, and journald 'Started' messages for unfamiliar units. systemd-run from interactive shells or web servers.
+      false_positives: Administrators and some packages use systemd-run.
+    references:
+      - https://attack.mitre.org/techniques/T1569/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.003/T1569.003.yaml
+
+  - id: 7af6474f-94f5-4041-adef-ea2cdb16746a
+    name: systemd services listed with systemctl
+    description: Lists every service unit and unit file with systemctl, as attackers do to find services to hijack
+      or stop.
+    source:
+      type: art
+      art_guid: 1e5be8d4-605a-4acb-8709-2f80b2d8ea95
+      art_name: Enumerate All systemd Services Using systemctl
+      changes: Success checks systemctl answered.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
+        shell: sh
+        description: systemd is running and systemctl is available
+    execute:
+      shell: sh
+      command: |
+        systemctl list-units --type=service --all --no-pager || exit 1
+        systemctl list-unit-files --type=service --no-pager || exit 1
+    success_criteria: systemctl lists the services.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: systemctl and systemd-run in process telemetry (auditd execve, EDR), new or changed unit files under
+        /etc/systemd/system, /tmp or /dev/shm (file integrity monitoring), systemctl link of units outside the standard
+        paths, and journald 'Started' messages for unfamiliar units.
+      false_positives: Administrators and monitoring list services constantly.
+    references:
+      - https://attack.mitre.org/techniques/T1569/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.003/T1569.003.yaml
+
+  - id: 738e25b5-c50a-445b-a040-f7778310d8bb
+    name: Service with Restart=always enabled to run a script from /tmp
+    description: Writes a script to /tmp and a unit that runs it with Restart=always every 10 seconds, enables the
+      unit at boot and starts it.
+    source:
+      type: art
+      art_guid: 2fc6c0ab-4f88-4eb8-ab1b-f739fc22bba7
+      art_name: Enable systemd Service for Persistence with Auto-Restart
+      changes: The script is written by the test (ART writes it in a prerequisite); /tmp must not be mounted noexec;
+        the unit name must be free beforehand; success checks the script ran as a service; cleanup stops, disables
+        and removes the unit, script and output and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Name of the unit and script.
+        type: string
+        default: simtest-t1569-persist
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
+        shell: sh
+        description: systemd is running and systemctl is available
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ "$(systemctl show -p LoadState --value #{service_name}.service)" = not-found ] && [ ! -e /etc/systemd/system/#{service_name}.service
+          ]'
+        shell: sh
+        description: 'No unit named #{service_name}.service exists'
+      - check: '! awk ''$2=="/tmp"{print $4}'' /proc/mounts | grep -qw noexec'
+        shell: sh
+        description: /tmp is not mounted noexec
+    execute:
+      shell: sh
+      command: |
+        printf '%s\n' '#!/bin/bash' 'echo persistent >> /tmp/simtest-T1569.003-7.out' > "/tmp/#{service_name}.sh" || exit 1
+        chmod +x "/tmp/#{service_name}.sh"
+        printf '%s\n' '[Unit]' 'Description=SimTest persistence service (T1569.003)' 'After=network.target' '' '[Service]' 'ExecStart=/tmp/#{service_name}.sh' 'Restart=always' 'RestartSec=10' '' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/#{service_name}.service || exit 1
+        systemctl daemon-reload
+        systemctl enable #{service_name}.service || exit 1
+        systemctl start #{service_name}.service || exit 1
+        systemctl status #{service_name}.service --no-pager
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do grep -q "persistent" "/tmp/simtest-T1569.003-7.out" 2>/dev/null && exit 0; sleep 1; done
+        exit 1
+    success_criteria: The service runs the script.
+    cleanup:
+      shell: sh
+      command: |
+        systemctl stop #{service_name}.service 2>/dev/null
+        systemctl disable #{service_name}.service 2>/dev/null
+        rm -f /etc/systemd/system/#{service_name}.service
+        systemctl daemon-reload
+        systemctl reset-failed #{service_name}.service 2>/dev/null
+        rm -f "/tmp/#{service_name}.sh" "/tmp/simtest-T1569.003-7.out"
+        true
+      verify: '[ ! -e /etc/systemd/system/#{service_name}.service ] && [ ! -e /etc/systemd/system/multi-user.target.wants/#{service_name}.service
+        ] && [ ! -e "/tmp/#{service_name}.sh" ] && [ ! -e "/tmp/simtest-T1569.003-7.out" ]'
+    analyst_notes:
+      triage: systemctl and systemd-run in process telemetry (auditd execve, EDR), new or changed unit files under
+        /etc/systemd/system, /tmp or /dev/shm (file integrity monitoring), systemctl link of units outside the standard
+        paths, and journald 'Started' messages for unfamiliar units. Restart=always units running scripts from /tmp
+        are a strong signal.
+      false_positives: Package installs and configuration management create and start services; units in /tmp or /dev/shm,
+        or created by interactive users, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1569/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.003/T1569.003.yaml
+
+  - id: b4e6a247-62a3-4c50-a75c-d1c7b506ba86
+    name: Service masquerading as a systemd network helper
+    description: Creates and starts a unit with a name and description that look like part of systemd's networking.
+    source:
+      type: art
+      art_guid: 6fec8560-ff64-4bbf-bc79-734fea48f7ca
+      art_name: Masquerade Malicious Service as Legitimate System Service
+      changes: The unit is written with printf; the name must not already exist; success checks the service ran; cleanup
+        stops and removes the unit and is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      masquerade_name:
+        description: Name that looks like a system service.
+        type: string
+        default: systemd-network-helper
+    dependencies:
+      - check: command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
+        shell: sh
+        description: systemd is running and systemctl is available
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ "$(systemctl show -p LoadState --value #{masquerade_name}.service)" = not-found ] && [ ! -e /etc/systemd/system/#{masquerade_name}.service
+          ]'
+        shell: sh
+        description: 'No unit named #{masquerade_name}.service exists'
+    execute:
+      shell: sh
+      command: |
+        printf '%s\n' '[Unit]' 'Description=Network connectivity helper service' 'After=network.target' 'Before=network-online.target' '' '[Service]' 'ExecStart=/bin/bash -c "echo masquerade > /tmp/simtest-T1569.003-8.out"' 'Restart=on-failure' 'RestartSec=5' '' '[Install]' 'WantedBy=multi-user.target' > /etc/systemd/system/#{masquerade_name}.service || exit 1
+        systemctl daemon-reload
+        systemctl start #{masquerade_name}.service || exit 1
+        systemctl status #{masquerade_name}.service --no-pager
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do grep -q "masquerade" "/tmp/simtest-T1569.003-8.out" 2>/dev/null && exit 0; sleep 1; done
+        exit 1
+    success_criteria: The masquerading service runs.
+    cleanup:
+      shell: sh
+      command: |
+        systemctl stop #{masquerade_name}.service 2>/dev/null
+        systemctl disable #{masquerade_name}.service 2>/dev/null
+        rm -f /etc/systemd/system/#{masquerade_name}.service
+        systemctl daemon-reload
+        systemctl reset-failed #{masquerade_name}.service 2>/dev/null
+        rm -f "/tmp/simtest-T1569.003-8.out"
+        true
+      verify: '[ ! -e /etc/systemd/system/#{masquerade_name}.service ] && [ ! -e /etc/systemd/system/multi-user.target.wants/#{masquerade_name}.service
+        ] && [ ! -e "/tmp/simtest-T1569.003-8.out" ]'
+    analyst_notes:
+      triage: systemctl and systemd-run in process telemetry (auditd execve, EDR), new or changed unit files under
+        /etc/systemd/system, /tmp or /dev/shm (file integrity monitoring), systemctl link of units outside the standard
+        paths, and journald 'Started' messages for unfamiliar units. Units named like systemd components but not owned
+        by a package (dpkg -S, rpm -qf) are suspicious.
+      false_positives: Package installs and configuration management create and start services; units in /tmp or /dev/shm,
+        or created by interactive users, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1569/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.003/T1569.003.yaml

@@ -1,0 +1,301 @@
+attack_technique: T1049
+display_name: System Network Connections Discovery
+tactics:
+  - discovery
+description: |
+  Adversaries list the network connections to and from a host to learn what it talks to, who is connected, and which services are in use, using netstat, PowerShell, ss, lsof, sockstat and tools such as SharpView.
+defenses:
+  - Alerting on connection discovery from unusual parents and accounts.
+tests:
+  - id: 34e6c2ed-dfe0-43b9-b642-38edf4838388
+    name: Connections, mapped drives and sessions listed with netstat, net use and net sessions
+    description: Lists TCP/UDP connections with owning processes, mapped drives and inbound SMB sessions.
+    source:
+      type: art
+      art_guid: 0940a971-809a-48f1-9c4d-b1d785e96ee5
+      art_name: System Network Connections Discovery
+      changes: Success checks netstat answered; net sessions needs admin rights and its error is ignored as in ART.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        netstat -ano || exit /b 1
+        net use
+        net sessions 2>nul
+        exit /b 0
+    success_criteria: netstat lists the connections.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Connection listings (netstat, Get-NetTCPConnection, ss, lsof -i, sockstat, net use, net sessions,
+        who -a) and SharpView queries, in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list connections constantly; listings from Office, script
+        hosts or web servers are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1049/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1049/T1049.yaml
+  - id: 609d6654-99ed-4495-b829-5739f89e2f56
+    name: Connections listed with Get-NetTCPConnection
+    description: Lists TCP connections with Get-NetTCPConnection.
+    source:
+      type: art
+      art_guid: f069f0f1-baad-4831-aa2b-eddac4baac4a
+      art_name: System Network Connections Discovery with PowerShell
+      changes: Success checks connections came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $c = Get-NetTCPConnection
+        $c | Select-Object -First 30 | Format-Table -AutoSize
+        if (-not $c) { exit 1 }
+        exit 0
+    success_criteria: Get-NetTCPConnection lists the connections.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Connection listings (netstat, Get-NetTCPConnection, ss, lsof -i, sockstat, net use, net sessions,
+        who -a) and SharpView queries, in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list connections constantly; listings from Office, script
+        hosts or web servers are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1049/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1049/T1049.yaml
+  - id: d7bbf0e6-f297-4f0c-b828-e9f357b3f269
+    name: Connections mapped to their processes with PowerShell
+    description: Lists TCP connections with the name of the process owning each one.
+    source:
+      type: art
+      art_guid: b52c8233-8f71-4bd7-9928-49fec8215cf5
+      art_name: System Network Connections Discovery via PowerShell (Process Mapping)
+      changes: ART's command is used as is; success checks connections came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $r = @(Get-NetTCPConnection | ForEach-Object {
+          $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue
+          [pscustomobject]@{
+            Local   = "$($_.LocalAddress):$($_.LocalPort)"
+            Remote  = "$($_.RemoteAddress):$($_.RemotePort)"
+            State   = $_.State
+            PID     = $_.OwningProcess
+            Process = if ($p) { $p.ProcessName } else { $null }
+          }
+        })
+        $r | Sort-Object State, Process | Select-Object -First 30 | Format-Table -AutoSize
+        if ($r.Count -eq 0) { exit 1 }
+        exit 0
+    success_criteria: The connections are listed with their processes.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Connection listings (netstat, Get-NetTCPConnection, ss, lsof -i, sockstat, net use, net sessions,
+        who -a) and SharpView queries, in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list connections constantly; listings from Office, script
+        hosts or web servers are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1049/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1049/T1049.yaml
+  - id: f6fc5192-9b85-46a1-8179-9506e1311764
+    name: Connections listed with ss or lsof
+    description: Lists TCP and UDP sockets with ss, or with lsof -i where ss is missing (macOS).
+    source:
+      type: art
+      art_guid: bcf05343-ef1d-4052-8a27-b00c9be42b9f
+      art_name: System Network Connections Discovery via ss or lsof (Linux/MacOS)
+      changes: Success checks one of them answered.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: bash
+      command: |
+        if command -v ss >/dev/null 2>&1; then ss -antp 2>/dev/null || ss -ant || exit 1; ss -aunp 2>/dev/null || true; else lsof -i -nP | head -50; lsof -i -nP >/dev/null || exit 1; fi
+    success_criteria: ss or lsof lists the sockets.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Connection listings (netstat, Get-NetTCPConnection, ss, lsof -i, sockstat, net use, net sessions,
+        who -a) and SharpView queries, in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list connections constantly; listings from Office, script
+        hosts or web servers are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1049/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1049/T1049.yaml
+  - id: 2a1c3fe7-d3e0-480e-a9a7-2e9a710931a9
+    name: Connections and logins listed with netstat and who -a
+    description: Lists connections with netstat -an and logins and run levels with who -a.
+    source:
+      type: art
+      art_guid: 9ae28d3f-190f-4fa0-b023-c7bd3e0eabf2
+      art_name: System Network Connections Discovery FreeBSD, Linux & MacOS
+      changes: Uses netstat -an, because plain netstat looks up the DNS name of every connection and can take many
+        minutes; success checks netstat answered.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v netstat >/dev/null 2>&1
+        shell: sh
+        description: netstat is installed
+    execute:
+      shell: sh
+      command: |
+        netstat -an | head -50
+        netstat -an > /dev/null || exit 1
+        who -a
+    success_criteria: netstat lists the connections.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Connection listings (netstat, Get-NetTCPConnection, ss, lsof -i, sockstat, net use, net sessions,
+        who -a) and SharpView queries, in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list connections constantly; listings from Office, script
+        hosts or web servers are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1049/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1049/T1049.yaml
+  - id: a8911ff5-1045-4f65-af23-d381bd353a94
+    name: Sockets listed with sockstat
+    description: Lists IPv4 and IPv6 sockets and listening sockets with sockstat.
+    source:
+      type: art
+      art_guid: 997bb0a6-421e-40c7-b5d2-0f493904ef9b
+      art_name: System Network Connections Discovery via sockstat (Linux, FreeBSD)
+      changes: Skipped where sockstat is not installed (most Linux distributions); success checks it answered.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v sockstat >/dev/null 2>&1
+        shell: sh
+        description: sockstat is installed
+    execute:
+      shell: sh
+      command: |
+        sockstat -4 || exit 1
+        sockstat -6 2>/dev/null || true
+        sockstat -l 2>/dev/null || true
+    success_criteria: sockstat lists the sockets.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Connection listings (netstat, Get-NetTCPConnection, ss, lsof -i, sockstat, net use, net sessions,
+        who -a) and SharpView queries, in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list connections constantly; listings from Office, script
+        hosts or web servers are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1049/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1049/T1049.yaml
+  - id: 91a9cc65-b236-4ac2-bd88-464563d41b90
+    name: Domain ACLs, SPNs and shares queried with SharpView
+    description: Runs SharpView, a C# port of PowerView, for Invoke-ACLScanner, Invoke-Kerberoast and Find-DomainShare.
+      Output is not stored in reports.
+    source:
+      type: art
+      art_guid: 96f974bb-a0da-4d87-a744-ff33e73367e9
+      art_name: System Discovery using SharpView
+      changes: SharpView comes from the hash-pinned manifest at the commit ART uses (ART downloads it at run time);
+        skipped unless domain-joined; output is never stored (Invoke-Kerberoast returns crackable ticket hashes);
+        success checks SharpView ran each method.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      syntax:
+        description: SharpView methods to run, as a PowerShell list.
+        type: string
+        default: '"Invoke-ACLScanner", "Invoke-Kerberoast", "Find-DomainShare"'
+    dependencies:
+      - tool: sharpview
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $n = 0
+        foreach ($syntax in @(#{syntax})) {
+          & "#{tool:sharpview}" $syntax -
+          $n++
+        }
+        if ($n -eq 0) { exit 1 }
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: SharpView runs each query.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Connection listings (netstat, Get-NetTCPConnection, ss, lsof -i, sockstat, net use, net sessions,
+        who -a) and SharpView queries, in bursts from scripts or new processes.
+      false_positives: Administrators and monitoring tools list connections constantly; listings from Office, script
+        hosts or web servers are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1049/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1049/T1049.yaml
