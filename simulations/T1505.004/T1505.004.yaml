@@ -1,0 +1,130 @@
+attack_technique: T1505.004
+display_name: 'Server Software Component: IIS Components'
+tactics:
+  - persistence
+description: Adversaries install malicious native or managed IIS modules so every request to the web server passes
+  through their code.
+defenses:
+  - Monitoring applicationHost.config and new IIS modules.
+  - Restricting administrator access on web servers.
+tests:
+  - id: 05b4e888-a806-44fc-b914-ab641334f37b
+    name: Native IIS module installed with appcmd.exe
+    description: Installs a native IIS module (an existing IIS DLL under a new name) with appcmd install module, the
+      way IIS backdoors are registered.
+    source:
+      type: art
+      art_guid: 53adbdfa-8200-490c-871c-d3b1ab3324b2
+      art_name: Install IIS Module using AppCmd.exe
+      changes: Skipped if a module with the name exists; success checks IIS lists the module; cleanup uninstalls it
+        and checks both the module and the global module entry are gone.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      module_name:
+        description: Module name.
+        type: string
+        default: DefaultDocumentModule_SimTest
+      dll_path:
+        description: Module DLL.
+        type: path
+        default: '%windir%\system32\inetsrv\defdoc.dll'
+    dependencies:
+      - check: if ((Get-Service w3svc -ErrorAction SilentlyContinue) -and -not ((& "$env:windir\system32\inetsrv\appcmd.exe"
+          list module /name:"#{module_name}") -match "#{module_name}")) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: IIS is installed and no module with the name exists
+    execute:
+      shell: powershell
+      command: |
+        & "$env:windir\system32\inetsrv\appcmd.exe" install module /name:"#{module_name}" /image:"#{dll_path}"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if (-not ((& "$env:windir\system32\inetsrv\appcmd.exe" list module /name:"#{module_name}") -match "#{module_name}")) { exit 1 }
+        exit 0
+    success_criteria: IIS lists the new module.
+    cleanup:
+      shell: powershell
+      command: |
+        & "$env:windir\system32\inetsrv\appcmd.exe" uninstall module "#{module_name}" | Out-Null
+      verify: |
+        if ((& "$env:windir\system32\inetsrv\appcmd.exe" list module /name:"#{module_name}") -match "#{module_name}") { exit 1 }
+        $g = & "$env:windir\system32\inetsrv\appcmd.exe" list config -section:system.webServer/globalModules
+        if ($g -match "#{module_name}") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: appcmd install module, New-WebGlobalModule, and new entries in applicationHost.config <globalModules>,
+        especially DLLs outside %windir%\system32\inetsrv; w3wp.exe loading new native modules.
+      false_positives: Web server administrators install modules (URL Rewrite, ARR); check the DLL path and signer.
+    references:
+      - https://attack.mitre.org/techniques/T1505/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1505.004/T1505.004.yaml
+
+  - id: f5a1f53d-8509-48d2-83b8-24c13f5415dd
+    name: Native IIS module registered with New-WebGlobalModule
+    description: Registers a native IIS global module with the WebAdministration cmdlet New-WebGlobalModule.
+    source:
+      type: art
+      art_guid: cc3381fb-4bd0-405c-a8e4-6cacfac3b06c
+      art_name: Install IIS Module using PowerShell Cmdlet New-WebGlobalModule
+      changes: Skipped if a module with the name exists; success checks IIS lists the global module; cleanup removes
+        it and verifies.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      module_name:
+        description: Module name.
+        type: string
+        default: DefaultDocumentModule_SimTest
+      dll_path:
+        description: Module DLL.
+        type: path
+        default: '%windir%\system32\inetsrv\defdoc.dll'
+    dependencies:
+      - check: if ((Get-Service w3svc -ErrorAction SilentlyContinue) -and -not ((& "$env:windir\system32\inetsrv\appcmd.exe"
+          list module /name:"#{module_name}") -match "#{module_name}")) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: IIS is installed and no module with the name exists
+      - check: if (Get-Module -ListAvailable WebAdministration) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The WebAdministration module is installed
+    execute:
+      shell: powershell
+      command: |
+        Import-Module WebAdministration
+        New-WebGlobalModule -Name "#{module_name}" -Image "#{dll_path}" -ErrorAction Stop | Out-Null
+        if (-not (Get-WebGlobalModule -Name "#{module_name}")) { exit 1 }
+        exit 0
+    success_criteria: IIS lists the new global module.
+    cleanup:
+      shell: powershell
+      command: |
+        Import-Module WebAdministration
+        Remove-WebGlobalModule -Name "#{module_name}" -ErrorAction SilentlyContinue
+      verify: |
+        if ((& "$env:windir\system32\inetsrv\appcmd.exe" list module /name:"#{module_name}") -match "#{module_name}") { exit 1 }
+        $g = & "$env:windir\system32\inetsrv\appcmd.exe" list config -section:system.webServer/globalModules
+        if ($g -match "#{module_name}") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: appcmd install module, New-WebGlobalModule, and new entries in applicationHost.config <globalModules>,
+        especially DLLs outside %windir%\system32\inetsrv; w3wp.exe loading new native modules.
+      false_positives: Web server administrators install modules (URL Rewrite, ARR); check the DLL path and signer.
+    references:
+      - https://attack.mitre.org/techniques/T1505/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1505.004/T1505.004.yaml

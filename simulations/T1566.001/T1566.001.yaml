@@ -1,0 +1,127 @@
+attack_technique: T1566.001
+display_name: 'Phishing: Spearphishing Attachment'
+tactics:
+  - initial-access
+description: Adversaries send malicious attachments (macro documents, archives, disk images, scripts) that run code
+  when the user opens them.
+defenses:
+  - Blocking macros from the internet and macro-enabled attachments at the mail gateway.
+  - Attack surface reduction rules for Office child processes.
+tests:
+  - id: 87f2c389-d086-4b28-a563-c85f5d791e84
+    name: Macro-enabled phishing workbook downloaded
+    description: Downloads ART's macro-enabled Excel workbook, whose Workbook_Open macro opens a web page through
+      Shell.Application, the way a user saves a phishing attachment.
+    source:
+      type: art
+      art_guid: 114ccff9-ae6d-4547-9ead-4cd69f687306
+      art_name: Download Macro-Enabled Phishing Attachment
+      changes: The URL is pinned to ART's commit (ART uses master); the file goes to a private folder and is not opened;
+        success checks it was saved (antivirus removing it on arrival counts as prevented).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1566.001"
+        New-Item -ItemType Directory -Force -Path $d | Out-Null
+        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1566.001/bin/PhishingAttachment.xlsm" -OutFile "$d\PhishingAttachment.xlsm" -UseBasicParsing
+        Start-Sleep -Seconds 3
+        if (-not (Test-Path "$d\PhishingAttachment.xlsm")) { Write-Output "the file has been blocked by antivirus on arrival"; exit 1 }
+        exit 0
+    success_criteria: The workbook is saved to disk.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1566.001" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1566.001")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Macro-enabled Office files (.xlsm, .docm) arriving by mail or download, Office applications starting
+        shells or network tools (ping, powershell) and writing script files (.jse, .vbs).
+      false_positives: Some business workbooks use macros; macros that start shells are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1566/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1566.001/T1566.001.yaml
+
+  - id: d1cd69af-ed38-490f-80ae-a0162734fd07
+    name: Word macro writes a script file and runs ping with an IP address
+    description: 'Adds a macro to a new Word document and runs it: the macro writes a .jse file and runs ping 8.8.8.8
+      through Shell, the behaviour of many malicious documents.'
+    source:
+      type: art
+      art_guid: cbb6799a-425c-4f83-9194-5447a909d67f
+      art_name: Word spawned a command shell and used an IP address in the command line
+      changes: Builds the document through COM with trust access to the VBA object model turned on only for the run
+        (ART downloads Invoke-MalDoc from master and runs it with IEX); the script file goes to TEMP instead of C:\Users\Public;
+        success checks the macro wrote it; cleanup turns trust access back off and deletes the file.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      jse_path:
+        description: Script file the macro writes.
+        type: path
+        default: $env:TEMP\simtest-art.jse
+    dependencies:
+      - check: try { $a = New-Object -ComObject "Word.Application"; $a.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($a);
+          exit 0 } catch { exit 1 }
+        shell: powershell
+        description: Microsoft Word is installed
+      - check: |-
+          $on = Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | Where-Object {
+              (Get-ItemProperty -Path "$($_.PSPath)\Word\Security" -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM -eq 1 }
+          if ($on) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Trust access to the VBA project object model (AccessVBOM) is not already enabled
+    execute:
+      shell: powershell
+      command: |
+        $app = New-Object -ComObject "Word.Application"
+        $key = "HKCU:\Software\Microsoft\Office\$($app.Version)\Word\Security"
+        if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+        Set-ItemProperty -Path $key -Name AccessVBOM -Value 1
+        try {
+          $doc = $app.Documents.Add()
+          $comp = $doc.VBProject.VBComponents.Add(1)
+          $comp.CodeModule.AddFromString("Sub SimTest()`n   Open `"#{jse_path}`" For Output As #1`n   Write #1, `"WScript.Quit`"`n   Close #1`n   Shell`$ `"ping 8.8.8.8`"`nEnd Sub`n")
+          $app.Run("SimTest")
+          $doc.Close(0)
+        } finally {
+          $app.Quit()
+          Remove-ItemProperty -Path $key -Name AccessVBOM -ErrorAction SilentlyContinue
+          [void][Runtime.InteropServices.Marshal]::ReleaseComObject($app)
+        }
+        if (-not (Test-Path "#{jse_path}")) { exit 1 }
+        exit 0
+    success_criteria: The macro writes the .jse file (and starts ping).
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "#{jse_path}" -Force -ErrorAction SilentlyContinue
+        Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | ForEach-Object { Remove-ItemProperty -Path "$($_.PSPath)\Word\Security" -Name AccessVBOM -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "#{jse_path}") { exit 1 }
+        if (Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty -Path "$($_.PSPath)\Word\Security" -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM -eq 1 }) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: Macro-enabled Office files (.xlsm, .docm) arriving by mail or download, Office applications starting
+        shells or network tools (ping, powershell) and writing script files (.jse, .vbs).
+      false_positives: Some business workbooks use macros; macros that start shells are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1566/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1566.001/T1566.001.yaml

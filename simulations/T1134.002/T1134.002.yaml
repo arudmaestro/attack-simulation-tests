@@ -1,0 +1,122 @@
+attack_technique: T1134.002
+display_name: 'Access Token Manipulation: Create Process with Token'
+tactics:
+  - privilege-escalation
+  - stealth
+description: Adversaries start processes with a token taken from another process (duplicated, or inherited by spoofing
+  the parent) to run as that user, often SYSTEM.
+defenses:
+  - Restricting SeDebugPrivilege and administrator rights.
+  - Alerting on processes whose parent is lsass.exe or winlogon.exe.
+tests:
+  - id: 6fe2b341-4ce2-4ed2-96f5-4292f37fb939
+    name: cmd.exe started as SYSTEM with lsass.exe as its parent (PPID spoofing)
+    description: Lists processes with their owners, then uses ART's GetToken.ps1 to start cmd.exe with lsass.exe as
+      its parent, so it inherits a SYSTEM token.
+    source:
+      type: art
+      art_guid: dbf4f5a9-b8e0-46a3-9841-9ad71247239e
+      art_name: Access Token Manipulation
+      changes: The script comes from the hash-pinned manifest; success checks a new cmd.exe owned by SYSTEM appeared;
+        cleanup stops only the SYSTEM cmd.exe the test started (ART leaves the SYSTEM console open).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1134-002-gettoken
+    execute:
+      shell: powershell
+      command: |
+        $before = @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | ForEach-Object { [string]$_.ProcessId })
+        $before | Set-Content "$env:TEMP\simtest-T1134.002-cmd.txt"
+        $owners = @{}
+        Get-CimInstance Win32_Process | ForEach-Object { $owners[[string]$_.ProcessId] = (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User }
+        Get-Process | Select-Object ProcessName, Id, @{l = "Owner"; e = { $owners[[string]$_.Id] }} | Select-Object -First 20 | Format-Table -AutoSize | Out-String | Write-Output
+        . "#{tool:art-t1134-002-gettoken}"
+        [MyProcess]::CreateProcessFromParent((Get-Process lsass).Id, "C:\Windows\System32\cmd.exe")
+        Start-Sleep -Seconds 3
+        $n = @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { $before -notcontains [string]$_.ProcessId -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq "SYSTEM" }).Count
+        Write-Output "$n new SYSTEM cmd.exe process(es)"
+        if ($n -lt 1) { exit 1 }
+        exit 0
+    success_criteria: A new cmd.exe owned by SYSTEM, child of lsass.exe, appears.
+    cleanup:
+      shell: powershell
+      command: |
+        $before = @(Get-Content "$env:TEMP\simtest-T1134.002-cmd.txt" -ErrorAction SilentlyContinue)
+        @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { $before -notcontains [string]$_.ProcessId -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq "SYSTEM" }) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1134.002-cmd.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1134.002-cmd.txt")
+        if (@(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { $before -notcontains [string]$_.ProcessId -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq "SYSTEM" }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1134.002-cmd.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Processes whose parent is lsass.exe or winlogon.exe (PPID spoofing, event 4688 creator vs parent), new
+        SYSTEM shells started by user-run PowerShell, and token duplication by non-system processes.
+      false_positives: 'None expected: lsass and winlogon do not start cmd.exe.'
+    references:
+      - https://attack.mitre.org/techniques/T1134/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1134.002/T1134.002.yaml
+
+  - id: 8b872d1f-8ebc-4a77-8773-14e9cd869ff6
+    name: SYSTEM shell started with winlogon's token (Get-WinlogonTokenSystem)
+    description: Runs Get-WinlogonTokenSystem, which reflectively loads an embedded program that duplicates winlogon.exe's
+      token and starts a SYSTEM shell.
+    source:
+      type: art
+      art_guid: ccf4ac39-ec93-42be-9035-90e2f26bcd92
+      art_name: WinPwn - Get SYSTEM shell - Pop System Shell using Token Manipulation technique
+      changes: The script comes from the manifest pinned to a fixed commit (ART loads it from master with IEX); it
+        contains an embedded program that cannot be reviewed, so run it on lab hosts; success checks a new SYSTEM
+        cmd.exe appeared; cleanup stops only the SYSTEM cmd.exe the test started.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: get-winlogontokensystem
+    execute:
+      shell: powershell
+      command: |
+        $before = @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | ForEach-Object { [string]$_.ProcessId })
+        $before | Set-Content "$env:TEMP\simtest-T1134.002-cmd.txt"
+        . "#{tool:get-winlogontokensystem}"
+        Get-WinLogonTokenSystem
+        Start-Sleep -Seconds 5
+        $n = @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { $before -notcontains [string]$_.ProcessId -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq "SYSTEM" }).Count
+        Write-Output "$n new SYSTEM cmd.exe process(es)"
+        if ($n -lt 1) { exit 1 }
+        exit 0
+    success_criteria: A new cmd.exe owned by SYSTEM appears.
+    cleanup:
+      shell: powershell
+      command: |
+        $before = @(Get-Content "$env:TEMP\simtest-T1134.002-cmd.txt" -ErrorAction SilentlyContinue)
+        @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { $before -notcontains [string]$_.ProcessId -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq "SYSTEM" }) | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1134.002-cmd.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1134.002-cmd.txt")
+        if (@(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { $before -notcontains [string]$_.ProcessId -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User -eq "SYSTEM" }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1134.002-cmd.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Processes whose parent is lsass.exe or winlogon.exe (PPID spoofing, event 4688 creator vs parent), new
+        SYSTEM shells started by user-run PowerShell, and token duplication by non-system processes.
+      false_positives: 'None expected: lsass and winlogon do not start cmd.exe.'
+    references:
+      - https://attack.mitre.org/techniques/T1134/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1134.002/T1134.002.yaml

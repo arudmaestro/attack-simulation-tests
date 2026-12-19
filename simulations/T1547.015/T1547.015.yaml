@@ -1,0 +1,57 @@
+attack_technique: T1547.015
+display_name: 'Boot or Logon Autostart Execution: Login Items'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries add login items on macOS so their application or script opens every time the user logs
+  in.
+defenses:
+  - Reviewing login items and background items (System Settings, sfltool dumpbtm).
+  - MDM profiles that manage allowed login items.
+tests:
+  - id: be979755-86f7-4514-9a5b-df748e6d35a1
+    name: Safari added as a login item through System Events
+    description: Uses ART's AppleScript to have System Events add Safari as a login item for the current user, so
+      it opens at every login.
+    source:
+      type: art
+      art_guid: 716e756a-607b-41f3-8204-b214baf37c1d
+      art_name: Add macOS LoginItem using Applescript
+      changes: The scripts come from the hash-pinned manifest; skipped if a Safari login item already exists, so cleanup
+        never removes yours; the first run may need you to allow your terminal to control System Events; success checks
+        the login item exists; cleanup removes it and verifies.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1547-015-add-osa
+      - tool: art-t1547-015-remove-osa
+      - check: '! osascript -e ''tell application "System Events" to get the name of every login item'' 2>/dev/null
+          | grep -q Safari'
+        shell: sh
+        description: No Safari login item exists yet
+    execute:
+      shell: sh
+      command: |
+        osascript "#{tool:art-t1547-015-add-osa}" || exit 1
+        osascript -e 'tell application "System Events" to get the name of every login item' | grep -q Safari || exit 1
+    success_criteria: System Events lists a Safari login item.
+    cleanup:
+      shell: sh
+      command: osascript "#{tool:art-t1547-015-remove-osa}" 2>/dev/null; true
+      verify: '! osascript -e ''tell application "System Events" to get the name of every login item'' 2>/dev/null
+        | grep -q Safari'
+    analyst_notes:
+      triage: Login items added through System Events by scripts (osascript), and new entries in the background task
+        management database (BTM) for apps the user did not add.
+      false_positives: Users add login items through System Settings; scripted additions are rarer.
+    references:
+      - https://attack.mitre.org/techniques/T1547/015/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.015/T1547.015.yaml

@@ -1,0 +1,113 @@
+attack_technique: T1218.008
+display_name: 'System Binary Proxy Execution: Odbcconf'
+tactics:
+  - stealth
+description: Adversaries use odbcconf.exe, which can register DLLs, to load their DLL under a signed Microsoft binary.
+defenses:
+  - Blocking odbcconf.exe where ODBC configuration is not done by users.
+  - Alerting on REGSVR actions outside driver installs.
+tests:
+  - id: 9f97c6e6-a410-4bb0-af93-15ebef803475
+    name: DLL loaded through an odbcconf.exe response file
+    description: Runs odbcconf.exe -f with a response file containing REGSVR o.dll, which loads ART's .NET DLL from
+      the same folder.
+    source:
+      type: art
+      art_guid: 331ce274-f9c9-440b-9f8c-a1006e1fce0b
+      art_name: Odbcconf.exe - Load Response File
+      changes: The response file and DLL come from the hash-pinned manifest and are copied into a private folder;
+        success checks odbcconf completed; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-008-rsp
+      - tool: art-t1218-008-odll
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1218.008-rsp" | Out-Null
+        Copy-Item "#{tool:art-t1218-008-rsp}" "$env:TEMP\simtest-T1218.008-rsp\T1218.008.rsp"
+        Copy-Item "#{tool:art-t1218-008-odll}" "$env:TEMP\simtest-T1218.008-rsp\o.dll"
+        Push-Location "$env:TEMP\simtest-T1218.008-rsp"
+        $out = & odbcconf.exe -f T1218.008.rsp 2>&1 | Out-String
+        $rc = $LASTEXITCODE
+        Pop-Location
+        $out
+        if ($rc -ne 0) { exit 1 }
+        exit 0
+    success_criteria: odbcconf processes the response file and exits 0.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.008-rsp" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1218.008-rsp")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: odbcconf.exe with /A {REGSVR ...} or -f response files, especially loading DLLs from user or temp folders.
+      false_positives: ODBC driver installers use odbcconf; REGSVR of DLLs outside driver folders is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.008/T1218.008.yaml
+
+  - id: f89c730e-64af-423a-9425-64ae37566479
+    name: DLL registered (and run) with odbcconf.exe REGSVR
+    description: Uses odbcconf.exe /A {REGSVR <dll>} to load ART's DLL, which starts the calculator.
+    source:
+      type: art
+      art_guid: 2430498b-06c0-4b92-a448-8ad263c388e2
+      art_name: Odbcconf.exe - Execute Arbitrary DLL
+      changes: The DLL comes from the hash-pinned manifest; it is 32-bit, so the 32-bit odbcconf.exe in SysWOW64 is
+        used (ART calls the 64-bit one, which cannot load it); success checks a calculator started; cleanup stops
+        only calculators the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-008-dll32
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1218.008-calc.txt"
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1218.008" | Out-Null
+        Copy-Item "#{tool:art-t1218-008-dll32}" "$env:TEMP\simtest-T1218.008\T1218-2.dll"
+        & "$env:SystemRoot\SysWOW64\odbcconf.exe" /S /A "{REGSVR `"$env:TEMP\simtest-T1218.008\T1218-2.dll`"}"
+        $n = 0
+        for ($i = 0; $i -lt 15; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1218.008-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "no calculator started"; exit 1 }
+        exit 0
+    success_criteria: A calculator starts from the DLL.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1218.008-calc.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1218.008-calc.txt") { @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        Remove-Item "$env:TEMP\simtest-T1218.008" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1218.008") { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1218.008-calc.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1218.008-calc.txt")
+          if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1218.008-calc.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: odbcconf.exe with /A {REGSVR ...} or -f response files, especially loading DLLs from user or temp folders.
+      false_positives: ODBC driver installers use odbcconf; REGSVR of DLLs outside driver folders is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.008/T1218.008.yaml

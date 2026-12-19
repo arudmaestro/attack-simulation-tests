@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 225 |
+| Curated | 249 |
 | In progress | 0 |
 | Drafted | 0 |
-| Not started | 128 |
+| Not started | 104 |
 | No ART coverage | 353 |
-| ART tests ported or excluded | 1786 / 1950 |
+| ART tests ported or excluded | 1834 / 1950 |
 | Original tests (beyond ART) | 1 |
-| Tests lab validated | 0 / 1757 |
+| Tests lab validated | 0 / 1804 |
 
 ## By tactic
 
@@ -23,19 +23,19 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|---|---|
 | reconnaissance | 46 | 0 | 2 |
 | resource-development | 51 | 0 | 0 |
-| initial-access | 22 | 3 | 9 |
-| execution | 66 | 25 | 19 |
-| persistence | 113 | 42 | 40 |
-| privilege-escalation | 96 | 43 | 35 |
-| stealth | 151 | 58 | 34 |
-| defense-impairment | 57 | 19 | 14 |
-| credential-access | 68 | 28 | 23 |
+| initial-access | 22 | 4 | 7 |
+| execution | 66 | 26 | 17 |
+| persistence | 113 | 50 | 24 |
+| privilege-escalation | 96 | 50 | 21 |
+| stealth | 151 | 63 | 24 |
+| defense-impairment | 57 | 21 | 10 |
+| credential-access | 68 | 35 | 9 |
 | discovery | 49 | 30 | 14 |
-| lateral-movement | 23 | 7 | 7 |
-| collection | 41 | 11 | 10 |
+| lateral-movement | 23 | 8 | 5 |
+| collection | 41 | 12 | 8 |
 | command-and-control | 45 | 11 | 8 |
 | exfiltration | 20 | 7 | 3 |
-| impact | 33 | 7 | 2 |
+| impact | 33 | 8 | 0 |
 
 ## Techniques
 
@@ -250,7 +250,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1124](simulations/T1124/T1124.md) | System Time Discovery | Curated | 6 | 6 | 0 | 0 | 0 | 0/6 |
 | T1125 | Video Capture | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1127](simulations/T1127/T1127.md) | Trusted Developer Utilities Proxy Execution | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
-| T1127.001 | Trusted Developer Utilities Proxy Execution: MSBuild | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1127.001](simulations/T1127.001/T1127.001.md) | Trusted Developer Utilities Proxy Execution: MSBuild | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | T1127.002 | Trusted Developer Utilities Proxy Execution: ClickOnce | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1127.003](simulations/T1127.003/T1127.003.md) | Trusted Developer Utilities Proxy Execution: JamPlus | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1129 | Shared Modules | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -260,7 +260,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1133 | External Remote Services | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1134 | Access Token Manipulation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1134.001](simulations/T1134.001/T1134.001.md) | Access Token Manipulation: Token Impersonation/Theft | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
-| T1134.002 | Access Token Manipulation: Create Process with Token | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1134.002](simulations/T1134.002/T1134.002.md) | Access Token Manipulation: Create Process with Token | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | T1134.003 | Access Token Manipulation: Make and Impersonate Token | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1134.004](simulations/T1134.004/T1134.004.md) | Access Token Manipulation: Parent PID Spoofing | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1134.005 | Access Token Manipulation: SID-History Injection | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -321,12 +321,12 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1218](simulations/T1218/T1218.md) | System Binary Proxy Execution | Curated | 16 | 16 | 0 | 0 | 0 | 0/16 |
 | [T1218.001](simulations/T1218.001/T1218.001.md) | System Binary Proxy Execution: Compiled HTML File | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1218.002 | System Binary Proxy Execution: Control Panel | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1218.003 | System Binary Proxy Execution: CMSTP | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1218.003](simulations/T1218.003/T1218.003.md) | System Binary Proxy Execution: CMSTP | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1218.004](simulations/T1218.004/T1218.004.md) | System Binary Proxy Execution: InstallUtil | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | [T1218.005](simulations/T1218.005/T1218.005.md) | System Binary Proxy Execution: Mshta | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | [T1218.007](simulations/T1218.007/T1218.007.md) | System Binary Proxy Execution: Msiexec | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
-| T1218.008 | System Binary Proxy Execution: Odbcconf | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1218.009 | System Binary Proxy Execution: Regsvcs/Regasm | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1218.008](simulations/T1218.008/T1218.008.md) | System Binary Proxy Execution: Odbcconf | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
+| [T1218.009](simulations/T1218.009/T1218.009.md) | System Binary Proxy Execution: Regsvcs/Regasm | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1218.010](simulations/T1218.010/T1218.010.md) | System Binary Proxy Execution: Regsvr32 | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1218.011](simulations/T1218.011/T1218.011.md) | System Binary Proxy Execution: Rundll32 | Curated | 16 | 16 | 0 | 0 | 0 | 0/16 |
 | T1218.012 | System Binary Proxy Execution: Verclsid | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -347,7 +347,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1480.002 | Execution Guardrails: Mutual Exclusion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1482](simulations/T1482/T1482.md) | Domain Trust Discovery | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1484 | Domain or Tenant Policy Modification | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1484.001 | Domain or Tenant Policy Modification: Group Policy Modification | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1484.001](simulations/T1484.001/T1484.001.md) | Domain or Tenant Policy Modification: Group Policy Modification | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | T1484.002 | Domain or Tenant Policy Modification: Trust Modification | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1485](simulations/T1485/T1485.md) | Data Destruction | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1485.001 | Data Destruction: Lifecycle-Triggered Deletion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -358,7 +358,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1491.001](simulations/T1491.001/T1491.001.md) | Defacement: Internal Defacement | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1491.002 | Defacement: External Defacement | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1495 | Firmware Corruption | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1496 | Resource Hijacking | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1496](simulations/T1496/T1496.md) | Resource Hijacking | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | T1496.001 | Resource Hijacking: Compute Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1496.002 | Resource Hijacking: Bandwidth Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1496.003 | Resource Hijacking: SMS Pumping | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -379,17 +379,17 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1505.001 | Server Software Component: SQL Stored Procedures | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1505.002 | Server Software Component: Transport Agent | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1505.003 | Server Software Component: Web Shell | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1505.004 | Server Software Component: IIS Components | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1505.005 | Server Software Component: Terminal Services DLL | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1505.004](simulations/T1505.004/T1505.004.md) | Server Software Component: IIS Components | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
+| [T1505.005](simulations/T1505.005/T1505.005.md) | Server Software Component: Terminal Services DLL | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | T1505.006 | Server Software Component: vSphere Installation Bundles | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1518](simulations/T1518/T1518.md) | Software Discovery | Curated | 6 | 6 | 0 | 0 | 0 | 0/6 |
 | [T1518.001](simulations/T1518.001/T1518.001.md) | Software Discovery: Security Software Discovery | Curated | 12 | 12 | 0 | 0 | 0 | 0/12 |
 | T1518.002 | Software Discovery: Backup Software Discovery | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1525 | Implant Internal Image | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1526](simulations/T1526/T1526.md) | Cloud Service Discovery | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
-| T1528 | Steal Application Access Token | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1528](simulations/T1528/T1528.md) | Steal Application Access Token | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1529](simulations/T1529/T1529.md) | System Shutdown/Reboot | Curated | 16 | 16 | 0 | 0 | 0 | 0/16 |
-| T1530 | Data from Cloud Storage | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1530](simulations/T1530/T1530.md) | Data from Cloud Storage | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1531](simulations/T1531/T1531.md) | Account Access Removal | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1534 | Internal Spearphishing | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1535 | Unused/Unsupported Cloud Regions | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -421,7 +421,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1546.010 | Event Triggered Execution: AppInit DLLs | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1546.011](simulations/T1546.011/T1546.011.md) | Event Triggered Execution: Application Shimming | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | [T1546.012](simulations/T1546.012/T1546.012.md) | Event Triggered Execution: Image File Execution Options Injection | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
-| T1546.013 | Event Triggered Execution: PowerShell Profile | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1546.013](simulations/T1546.013/T1546.013.md) | Event Triggered Execution: PowerShell Profile | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | T1546.014 | Event Triggered Execution: Emond | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1546.015](simulations/T1546.015/T1546.015.md) | Event Triggered Execution: Component Object Model Hijacking | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1546.016 | Event Triggered Execution: Installer Packages | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -430,18 +430,18 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1547](simulations/T1547/T1547.md) | Boot or Logon Autostart Execution | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | [T1547.001](simulations/T1547.001/T1547.001.md) | Boot or Logon Autostart Execution: Registry Run Keys / Startup Folder | Curated | 21 | 21 | 0 | 0 | 0 | 0/21 |
 | T1547.002 | Boot or Logon Autostart Execution: Authentication Package | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1547.003 | Boot or Logon Autostart Execution: Time Providers | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1547.003](simulations/T1547.003/T1547.003.md) | Boot or Logon Autostart Execution: Time Providers | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1547.004](simulations/T1547.004/T1547.004.md) | Boot or Logon Autostart Execution: Winlogon Helper DLL | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
-| T1547.005 | Boot or Logon Autostart Execution: Security Support Provider | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1547.005](simulations/T1547.005/T1547.005.md) | Boot or Logon Autostart Execution: Security Support Provider | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1547.006](simulations/T1547.006/T1547.006.md) | Boot or Logon Autostart Execution: Kernel Modules and Extensions | Curated | 4 | 3 | 1 | 0 | 0 | 0/3 |
 | [T1547.007](simulations/T1547.007/T1547.007.md) | Boot or Logon Autostart Execution: Re-opened Applications | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | T1547.008 | Boot or Logon Autostart Execution: LSASS Driver | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1547.009 | Boot or Logon Autostart Execution: Shortcut Modification | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1547.009](simulations/T1547.009/T1547.009.md) | Boot or Logon Autostart Execution: Shortcut Modification | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | T1547.010 | Boot or Logon Autostart Execution: Port Monitors | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1547.012 | Boot or Logon Autostart Execution: Print Processors | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1547.013 | Boot or Logon Autostart Execution: XDG Autostart Entries | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1547.014](simulations/T1547.014/T1547.014.md) | Boot or Logon Autostart Execution: Active Setup | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
-| T1547.015 | Boot or Logon Autostart Execution: Login Items | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1547.015](simulations/T1547.015/T1547.015.md) | Boot or Logon Autostart Execution: Login Items | Curated | 2 | 1 | 1 | 0 | 0 | 0/1 |
 | T1548 | Abuse Elevation Control Mechanism | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1548.001](simulations/T1548.001/T1548.001.md) | Abuse Elevation Control Mechanism: Setuid and Setgid | Curated | 10 | 7 | 3 | 0 | 0 | 0/7 |
 | [T1548.002](simulations/T1548.002/T1548.002.md) | Abuse Elevation Control Mechanism: Bypass User Account Control | Curated | 28 | 28 | 0 | 0 | 0 | 0/28 |
@@ -452,15 +452,15 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1550 | Use Alternate Authentication Material | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1550.001 | Use Alternate Authentication Material: Application Access Token | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1550.002](simulations/T1550.002/T1550.002.md) | Use Alternate Authentication Material: Pass the Hash | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
-| T1550.003 | Use Alternate Authentication Material: Pass the Ticket | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1550.003](simulations/T1550.003/T1550.003.md) | Use Alternate Authentication Material: Pass the Ticket | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | T1550.004 | Use Alternate Authentication Material: Web Session Cookie | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1552 | Unsecured Credentials | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1552](simulations/T1552/T1552.md) | Unsecured Credentials | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1552.001](simulations/T1552.001/T1552.001.md) | Unsecured Credentials: Credentials In Files | Curated | 32 | 32 | 0 | 0 | 0 | 0/32 |
-| T1552.002 | Unsecured Credentials: Credentials in Registry | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1552.002](simulations/T1552.002/T1552.002.md) | Unsecured Credentials: Credentials in Registry | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1552.003](simulations/T1552.003/T1552.003.md) | Unsecured Credentials: Shell History | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | [T1552.004](simulations/T1552.004/T1552.004.md) | Unsecured Credentials: Private Keys | Curated | 17 | 17 | 0 | 0 | 0 | 0/17 |
 | [T1552.005](simulations/T1552.005/T1552.005.md) | Unsecured Credentials: Cloud Instance Metadata API | Curated | 3 | 2 | 1 | 0 | 0 | 0/2 |
-| T1552.006 | Unsecured Credentials: Group Policy Preferences | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1552.006](simulations/T1552.006/T1552.006.md) | Unsecured Credentials: Group Policy Preferences | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1552.007](simulations/T1552.007/T1552.007.md) | Unsecured Credentials: Container API | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | T1552.008 | Unsecured Credentials: Chat Messages | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1553 | Subvert Trust Controls | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -475,12 +475,12 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1555.001](simulations/T1555.001/T1555.001.md) | Credentials from Password Stores: Keychain | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1555.002 | Credentials from Password Stores: Securityd Memory | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1555.003](simulations/T1555.003/T1555.003.md) | Credentials from Password Stores: Credentials from Web Browsers | Curated | 18 | 18 | 0 | 0 | 0 | 0/18 |
-| T1555.004 | Credentials from Password Stores: Windows Credential Manager | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1555.004](simulations/T1555.004/T1555.004.md) | Credentials from Password Stores: Windows Credential Manager | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1555.005](simulations/T1555.005/T1555.005.md) | Credentials from Password Stores: Password Managers | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1555.006 | Credentials from Password Stores: Cloud Secrets Management Stores | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1556 | Modify Authentication Process | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1556.001 | Modify Authentication Process: Domain Controller Authentication | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1556.002 | Modify Authentication Process: Password Filter DLL | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1556.002](simulations/T1556.002/T1556.002.md) | Modify Authentication Process: Password Filter DLL | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1556.003](simulations/T1556.003/T1556.003.md) | Modify Authentication Process: Pluggable Authentication Modules | Curated | 3 | 2 | 1 | 0 | 0 | 0/2 |
 | T1556.004 | Modify Authentication Process: Network Device Authentication | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1556.005 | Modify Authentication Process: Reversible Encryption | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -494,7 +494,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1557.003 | Adversary-in-the-Middle: DHCP Spoofing | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1557.004 | Adversary-in-the-Middle: Evil Twin | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1558 | Steal or Forge Kerberos Tickets | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1558.001 | Steal or Forge Kerberos Tickets: Golden Ticket | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1558.001](simulations/T1558.001/T1558.001.md) | Steal or Forge Kerberos Tickets: Golden Ticket | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | T1558.002 | Steal or Forge Kerberos Tickets: Silver Ticket | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1558.003](simulations/T1558.003/T1558.003.md) | Steal or Forge Kerberos Tickets: Kerberoasting | Curated | 7 | 7 | 0 | 0 | 0 | 0/7 |
 | [T1558.004](simulations/T1558.004/T1558.004.md) | Steal or Forge Kerberos Tickets: AS-REP Roasting | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
@@ -533,7 +533,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1565.002 | Data Manipulation: Transmitted Data Manipulation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1565.003 | Data Manipulation: Runtime Data Manipulation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1566 | Phishing | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1566.001 | Phishing: Spearphishing Attachment | Not started | 2 | 0 | 0 | 0 | 0 | - |
+| [T1566.001](simulations/T1566.001/T1566.001.md) | Phishing: Spearphishing Attachment | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | T1566.002 | Phishing: Spearphishing Link | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1566.003 | Phishing: Spearphishing via Service | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1566.004 | Phishing: Spearphishing Voice | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |

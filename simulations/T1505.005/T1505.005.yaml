@@ -1,0 +1,118 @@
+attack_technique: T1505.005
+display_name: 'Server Software Component: Terminal Services DLL'
+tactics:
+  - persistence
+description: Adversaries replace or patch the Remote Desktop service DLL (termsrv.dll) or point the service at their
+  own DLL to persist inside a SYSTEM service, or enable multiple RDP sessions.
+defenses:
+  - File integrity monitoring on termsrv.dll and the TermService ServiceDll value.
+  - Keeping administrator rights limited.
+tests:
+  - id: 3d97d8eb-0380-4aa9-b128-0288a5f6f6f0
+    name: termsrv.dll taken over, its ACL changed and a write attempted
+    description: 'Takes ownership of termsrv.dll, grants Administrators full control, backs it up and appends to it,
+      then puts the backup back: the sequence used by RDP multi-session patchers and implants.'
+    source:
+      type: art
+      art_guid: 0b2eadeb-4a64-4449-9d43-3d999f4a317b
+      art_name: Simulate Patching termsrv.dll
+      changes: Takes ownership first (Windows does not let administrators change the ACL of a TrustedInstaller-owned
+        file, so ART's Set-Acl fails silently); saves the file's security descriptor and puts the owner and ACL back
+        exactly in cleanup (ART leaves the changed ACL); checks the file is byte-for-byte unchanged afterwards; success
+        checks the ACL change took effect.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:ProgramData\simtest-T1505.005") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No earlier run left its backup folder behind
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:ProgramData\simtest-T1505.005" | Out-Null
+        $f = "C:\Windows\System32\termsrv.dll"
+        (Get-FileHash $f -Algorithm SHA256).Hash | Set-Content "$env:ProgramData\simtest-T1505.005\hash.txt"
+        icacls $f /save "$env:ProgramData\simtest-T1505.005\acl.txt" | Out-Null
+        takeown /f $f /a | Out-Null
+        icacls $f /grant "*S-1-5-32-544:F" | Out-Null
+        Copy-Item -Path $f -Destination "$env:ProgramData\simtest-T1505.005\termsrv_backup.dll" -Force
+        Add-Content -Path $f -Value "`n" -NoNewline -ErrorAction SilentlyContinue
+        Copy-Item -Path "$env:ProgramData\simtest-T1505.005\termsrv_backup.dll" -Destination $f -Force -ErrorAction SilentlyContinue
+        $granted = (Get-Acl $f).Access | Where-Object { $_.IdentityReference -match "Administrators" -and $_.FileSystemRights -match "FullControl" }
+        if (-not $granted) { Write-Error "the ACL change did not take effect"; exit 1 }
+        Write-Output "termsrv.dll taken over and full control granted to Administrators"
+        exit 0
+    success_criteria: Administrators hold full control of termsrv.dll.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "C:\Windows\System32\termsrv.dll"
+        if (Test-Path "$env:ProgramData\simtest-T1505.005\termsrv_backup.dll") { if ((Get-FileHash $f).Hash -ne (Get-Content "$env:ProgramData\simtest-T1505.005\hash.txt")) { Copy-Item "$env:ProgramData\simtest-T1505.005\termsrv_backup.dll" $f -Force -ErrorAction SilentlyContinue } }
+        if (Test-Path "$env:ProgramData\simtest-T1505.005\acl.txt") { icacls $f /setowner "NT SERVICE\TrustedInstaller" | Out-Null; icacls (Split-Path $f) /restore "$env:ProgramData\simtest-T1505.005\acl.txt" | Out-Null }
+        $ok = ((Get-FileHash $f).Hash -eq (Get-Content "$env:ProgramData\simtest-T1505.005\hash.txt" -ErrorAction SilentlyContinue)) -and ((Get-Acl $f).Owner -eq "NT SERVICE\TrustedInstaller")
+        if ($ok) { Remove-Item "$env:ProgramData\simtest-T1505.005" -Recurse -Force }
+      verify: |
+        if (Test-Path "$env:ProgramData\simtest-T1505.005") { exit 1 }
+        if ((Get-Acl "C:\Windows\System32\termsrv.dll").Owner -ne "NT SERVICE\TrustedInstaller") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: Ownership or ACL changes on termsrv.dll (takeown, icacls, Set-Acl), writes to it (RDP multi-session
+        patches) and changes to TermService\Parameters\ServiceDll.
+      false_positives: Windows servicing replaces termsrv.dll through TrustedInstaller; other writers are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1505/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1505.005/T1505.005.yaml
+
+  - id: a363a063-fbac-4a1e-9700-148cf52fc1b2
+    name: TermService ServiceDll pointed at a copy of termsrv.dll in the user's folder
+    description: Copies termsrv.dll to the user's folder and changes TermService\Parameters\ServiceDll to point at
+      the copy, so the Remote Desktop service would load it at its next start.
+    source:
+      type: art
+      art_guid: 18136e38-0530-49b2-b309-eed173787471
+      art_name: Modify Terminal Services DLL Path
+      changes: Does not change termsrv.dll's ACL (ART does, unnecessarily, and never restores it); the runner saves
+        ServiceDll and restores it exactly (ART writes a fixed path back); the service is not restarted; success checks
+        ServiceDll points at the copy; cleanup deletes the copy.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\System\CurrentControlSet\services\TermService\Parameters
+        value: ServiceDll
+    execute:
+      shell: powershell
+      command: |
+        Copy-Item -Path "C:\Windows\System32\termsrv.dll" -Destination "$HOME\AtomicTest.dll" -Force
+        $p = "HKLM:\System\CurrentControlSet\services\TermService\Parameters"
+        Set-ItemProperty -Path $p -Name "ServiceDll" -Value "$HOME\AtomicTest.dll"
+        if ((Get-ItemProperty $p).ServiceDll -ne "$HOME\AtomicTest.dll") { exit 1 }
+        exit 0
+    success_criteria: ServiceDll points at the copy.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$HOME\AtomicTest.dll" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$HOME\AtomicTest.dll") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Ownership or ACL changes on termsrv.dll (takeown, icacls, Set-Acl), writes to it (RDP multi-session
+        patches) and changes to TermService\Parameters\ServiceDll.
+      false_positives: Windows servicing replaces termsrv.dll through TrustedInstaller; other writers are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1505/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1505.005/T1505.005.yaml

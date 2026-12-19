@@ -1,0 +1,125 @@
+attack_technique: T1484.001
+display_name: 'Domain or Tenant Policy Modification: Group Policy Modification'
+tactics:
+  - privilege-escalation
+  - defense-impairment
+description: Adversaries change Group Policy (in the domain or its local effects) to push malware, weaken defences
+  or speed up policy refresh across hosts.
+defenses:
+  - Restricting who can edit Group Policy objects and auditing changes.
+  - Alerting on direct writes to policy keys.
+tests:
+  - id: 1f588164-fecd-4b51-bd04-4e3800c93a0b
+    name: LockBit Black's Group Policy refresh and SmartScreen values set with reg.exe
+    description: Sets Group Policy refresh intervals to zero and turns SmartScreen off with reg add, as LockBit Black
+      does before pushing itself through Group Policy.
+    source:
+      type: art
+      art_guid: 9ab80952-74ee-43da-a98c-1e740a985f28
+      art_name: LockBit Black - Modify Group policy settings -cmd
+      changes: The runner saves all six values and restores them exactly (ART deletes them, removing any your policy
+        set); success checks they read back.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\System
+        value: GroupPolicyRefreshTimeDC
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\System
+        value: GroupPolicyRefreshTimeOffsetDC
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\System
+        value: GroupPolicyRefreshTime
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\System
+        value: GroupPolicyRefreshTimeOffset
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\System
+        value: EnableSmartScreen
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\System
+        value: ShellSmartScreenLevel
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v GroupPolicyRefreshTimeDC /t REG_DWORD /d 0 /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v GroupPolicyRefreshTimeOffsetDC /t REG_DWORD /d 0 /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v GroupPolicyRefreshTime /t REG_DWORD /d 0 /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v GroupPolicyRefreshTimeOffset /t REG_DWORD /d 0 /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v EnableSmartScreen /t REG_DWORD /d 0 /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v ShellSmartScreenLevel /t REG_SZ /d Block /f || exit /b 1
+        reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v EnableSmartScreen | findstr /c:"0x0" >nul || exit /b 1
+        exit /b 0
+    success_criteria: All six values are set.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Writes to Group Policy refresh intervals and SmartScreen policy values under HKLM\SOFTWARE\Policies
+        by processes other than the Group Policy client, as LockBit does before spreading through GPO.
+      false_positives: Group Policy processing writes these values; direct writes by reg.exe or PowerShell are not
+        legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1484/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1484.001/T1484.001.yaml
+
+  - id: fc0fadda-08ae-4438-8512-4a41058c1afc
+    name: LockBit Black's Group Policy refresh and SmartScreen values set with PowerShell
+    description: Sets the same Group Policy refresh and SmartScreen values with New-ItemProperty.
+    source:
+      type: art
+      art_guid: b51eae65-5441-4789-b8e8-64783c26c1d1
+      art_name: LockBit Black - Modify Group policy settings -Powershell
+      changes: The runner saves all six values and restores them exactly (ART deletes them, removing any your policy
+        set); success checks they read back. Sets ShellSmartScreenLevel to Block (ART creates it empty).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\System
+        value: GroupPolicyRefreshTimeDC
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\System
+        value: GroupPolicyRefreshTimeOffsetDC
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\System
+        value: GroupPolicyRefreshTime
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\System
+        value: GroupPolicyRefreshTimeOffset
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\System
+        value: EnableSmartScreen
+      - key: HKLM\SOFTWARE\Policies\Microsoft\Windows\System
+        value: ShellSmartScreenLevel
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty $k -Name GroupPolicyRefreshTimeDC -PropertyType DWord -Value 0 -Force | Out-Null
+        New-ItemProperty $k -Name GroupPolicyRefreshTimeOffsetDC -PropertyType DWord -Value 0 -Force | Out-Null
+        New-ItemProperty $k -Name GroupPolicyRefreshTime -PropertyType DWord -Value 0 -Force | Out-Null
+        New-ItemProperty $k -Name GroupPolicyRefreshTimeOffset -PropertyType DWord -Value 0 -Force | Out-Null
+        New-ItemProperty $k -Name EnableSmartScreen -PropertyType DWord -Value 0 -Force | Out-Null
+        New-ItemProperty $k -Name ShellSmartScreenLevel -PropertyType String -Value Block -Force | Out-Null
+        if ((Get-ItemProperty $k).EnableSmartScreen -ne 0) { exit 1 }
+        exit 0
+    success_criteria: All six values are set.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Writes to Group Policy refresh intervals and SmartScreen policy values under HKLM\SOFTWARE\Policies
+        by processes other than the Group Policy client, as LockBit does before spreading through GPO.
+      false_positives: Group Policy processing writes these values; direct writes by reg.exe or PowerShell are not
+        legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1484/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1484.001/T1484.001.yaml

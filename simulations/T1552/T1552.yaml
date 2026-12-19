@@ -1,0 +1,105 @@
+attack_technique: T1552
+display_name: Unsecured Credentials
+tactics:
+  - credential-access
+description: 'Adversaries search for credentials stored insecurely: in files, history, cloud metadata and services
+  that hand out passwords.'
+defenses:
+  - Keeping secrets out of command lines and files.
+  - Least privilege for APIs that reveal credentials (ec2:GetPasswordData).
+tests:
+  - id: 08364a0b-5354-4149-bdfd-036cc34558da
+    name: Every user's PowerShell history searched for passwords
+    description: Searches every user's PSReadLine history file for lines containing password, pass, pwd, key or -p.
+    source:
+      type: art
+      art_guid: f9c3d0ab-479b-4019-945f-22ace2b1731a
+      art_name: Search for Passwords in Powershell History
+      changes: Matching lines can be real secrets, so only the number of matches per file is reported; success checks
+        the search ran.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $files = @(Get-ChildItem -Path "C:\Users\*\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt" -ErrorAction SilentlyContinue)
+        try { foreach ($f in $files) { $m = @(Select-String -Path $f.FullName -Pattern "password", "-p", "key", "pwd", "pass" -SimpleMatch -ErrorAction Stop).Count; Write-Output "$($f.FullName): $m matching lines" } } catch { Write-Error $_; exit 1 }
+        Write-Output "$($files.Count) history files searched"
+        exit 0
+    success_criteria: The search runs over every history file found.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Reads of other users' PowerShell history files searched for password words, and ec2:GetPasswordData
+        calls from unusual identities.
+      false_positives: Administrators search history occasionally; GetPasswordData is used by some Windows-on-EC2
+        workflows.
+    references:
+      - https://attack.mitre.org/techniques/T1552/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552/T1552.yaml
+
+  - id: 8a36cd38-4446-4922-8335-87a82c8bed91
+    name: EC2 Windows password data requested with Stratus Red Team
+    description: Uses Stratus Red Team to set up and detonate aws.credential-access.ec2-get-password-data, which calls
+      ec2:GetPasswordData on instances.
+    source:
+      type: art
+      art_guid: a21118de-b11e-4ebd-b655-42f11142df0c
+      art_name: AWS - Retrieve EC2 Password Data using stratus
+      changes: Stratus must already be installed (ART downloads whatever release is latest); warmup creates billable
+        AWS resources, which cleanup tears down with stratus cleanup for this technique only (ART runs cleanup --all,
+        tearing down every Stratus technique you have warmed up, and deletes the binary); success checks detonation
+        completed.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      aws_region:
+        description: Region.
+        type: string
+        default: us-west-2
+    dependencies:
+      - check: command -v stratus >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
+        shell: sh
+        description: Stratus Red Team is installed and AWS credentials are configured
+    execute:
+      shell: sh
+      command: |
+        export AWS_REGION=#{aws_region}
+        stratus warmup aws.credential-access.ec2-get-password-data || exit 1
+        stratus detonate aws.credential-access.ec2-get-password-data --force || exit 1
+      timeout_seconds: 1800
+    success_criteria: Stratus detonates the technique.
+    cleanup:
+      shell: sh
+      command: |-
+        export AWS_REGION=#{aws_region}
+        stratus cleanup aws.credential-access.ec2-get-password-data; true
+      verify: |-
+        export AWS_REGION=#{aws_region}
+        ! stratus status 2>/dev/null | grep "ec2-get-password-data" | grep -qiE "WARM|DETONATED"
+    analyst_notes:
+      triage: Reads of other users' PowerShell history files searched for password words, and ec2:GetPasswordData
+        calls from unusual identities.
+      false_positives: Administrators search history occasionally; GetPasswordData is used by some Windows-on-EC2
+        workflows.
+    references:
+      - https://attack.mitre.org/techniques/T1552/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552/T1552.yaml

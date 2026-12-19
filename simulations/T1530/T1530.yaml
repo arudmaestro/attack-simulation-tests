@@ -1,0 +1,141 @@
+attack_technique: T1530
+display_name: Data from Cloud Storage
+tactics:
+  - collection
+description: Adversaries read data from cloud storage (buckets, blob containers, file shares), with stolen keys
+  or through anonymous access.
+defenses:
+  - Blocking public access at the account level and disabling shared-key access.
+  - Data event logging and alerting on bulk downloads.
+tests:
+  - id: 217c260f-f09c-4049-bc39-f68b6cd5936e
+    name: Azure blobs and files downloaded with account keys
+    description: Reads the storage inventory written by the T1619 Azure CLI test and downloads blobs and file-share
+      files with each account's key.
+    source:
+      type: art
+      art_guid: 67374845-b4c8-4204-adcc-9b217b65d4f1
+      art_name: Azure - Dump Azure Storage Account Objects via Azure CLI
+      changes: Uses the existing az login session; downloads at most max_items blobs per container and files per share
+        (ART downloads everything) into a private folder, deleted in cleanup; the data stays out of reports; success
+        checks at least one object was downloaded.
+    platforms:
+      - azure
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      output_folder:
+        description: Download folder.
+        type: path
+        default: $env:TEMP\simtest-T1530_storage_account_objects
+      storage_account_objects_csv_file_path:
+        description: Inventory CSV from the T1619 Azure CLI test.
+        type: path
+        default: $env:TEMP\simtest-T1619_storage_account_objects.csv
+      max_items:
+        description: Most objects to download per container or share.
+        type: integer
+        default: '20'
+    dependencies:
+      - check: if (Test-Path "#{storage_account_objects_csv_file_path}") { az account show --output none 2>$null;
+          if ($LASTEXITCODE -eq 0) { exit 0 } }; exit 1
+        shell: powershell
+        description: The T1619 inventory CSV exists and the Azure CLI is signed in
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $rows = Import-Csv -Path "#{storage_account_objects_csv_file_path}"
+        $out = "#{output_folder}"
+        New-Item -ItemType Directory -Force -Path $out | Out-Null
+        $n = 0
+        foreach ($row in $rows) {
+          if (-not $row.FileShareName -and -not ($row.ContainerName -and -not $row.BlobName)) { continue }
+          if ((az storage account show --name $row.StorageAccountName --resource-group $row.ResourceGroup --query allowSharedKeyAccess) -eq "false") { Write-Output "shared key access disabled for $($row.StorageAccountName)"; continue }
+          $cs = az storage account show-connection-string --name $row.StorageAccountName --resource-group $row.ResourceGroup --query connectionString --output tsv
+          $dest = Join-Path $out "$($row.ResourceGroup)_$($row.StorageAccountName)"
+          if ($row.FileShareName) {
+            $d = Join-Path $dest $row.FileShareName; New-Item -ItemType Directory -Force -Path $d | Out-Null
+            foreach ($f in (az storage file list --connection-string $cs --share-name $row.FileShareName --query "[?type=='file'].name" --num-results #{max_items} --output json | ConvertFrom-Json)) {
+              az storage file download --connection-string $cs --share-name $row.FileShareName -p $f --dest (Join-Path $d $f) --only-show-errors; $n++ } }
+          else {
+            $d = Join-Path $dest $row.ContainerName; New-Item -ItemType Directory -Force -Path $d | Out-Null
+            foreach ($b in (az storage blob list --connection-string $cs --container-name $row.ContainerName --num-results #{max_items} --query "[].name" --output json | ConvertFrom-Json)) {
+              az storage blob download --connection-string $cs --container-name $row.ContainerName --name $b --file (Join-Path $d ($b -replace "[/\\]", "_")) --output none; $n++ } }
+        }
+        Write-Output "$n objects downloaded (kept private)"
+        if ($n -lt 1) { exit 1 }
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: At least one blob or file is downloaded.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "#{output_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "#{output_folder}")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Anonymous S3 GetObject and ListBucket requests (CloudTrail data events with no principal), and bulk
+        blob or file downloads with account keys (StorageRead in Azure logs) from unusual addresses.
+      false_positives: Public websites served from buckets are read anonymously by design; bulk downloads of private
+        data are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1530/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1530/T1530.yaml
+
+  - id: b5d86aaa-d3ae-4e6a-9ae6-5de6dd1e96b7
+    name: S3 bucket read without credentials
+    description: Downloads the contents of an S3 bucket with aws --no-sign-request, which only works if the bucket
+      allows anonymous access.
+    source:
+      type: art
+      art_guid: 979356b9-b588-4e49-bba4-c35517c484f5
+      art_name: AWS - Scan for Anonymous Access to S3
+      changes: The bucket has no default and is never created or deleted by the test (ART creates a public bucket
+        with a fixed name in its prerequisite and its cleanup deletes the named bucket with s3 rb --force, destroying
+        it if it was yours); downloads into a private folder, deleted in cleanup; success checks the anonymous download
+        worked.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      s3_bucket_name:
+        description: Bucket to read anonymously (one you made public for testing). Required.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && [ -n "#{s3_bucket_name}" ]
+        shell: sh
+        description: The AWS CLI is installed and s3_bucket_name is set
+    execute:
+      shell: sh
+      command: |
+        D="${TMPDIR:-/tmp}/simtest-T1530"
+        mkdir -p "$D" && chmod 700 "$D"
+        aws --no-sign-request s3 cp --recursive "s3://#{s3_bucket_name}" "$D/#{s3_bucket_name}" || exit 1
+        echo "$(find "$D" -type f | wc -l | tr -d " ") objects downloaded anonymously"
+    success_criteria: The anonymous download completes.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1530"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1530" ]'
+    analyst_notes:
+      triage: Anonymous S3 GetObject and ListBucket requests (CloudTrail data events with no principal), and bulk
+        blob or file downloads with account keys (StorageRead in Azure logs) from unusual addresses.
+      false_positives: Public websites served from buckets are read anonymously by design; bulk downloads of private
+        data are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1530/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1530/T1530.yaml

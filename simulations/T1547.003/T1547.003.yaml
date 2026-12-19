@@ -1,0 +1,150 @@
+attack_technique: T1547.003
+display_name: 'Boot or Logon Autostart Execution: Time Providers'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries register DLLs as W32Time time providers, which the Windows Time service loads at startup
+  as LocalService.
+defenses:
+  - Monitoring the TimeProviders keys.
+  - Restricting administrator rights.
+tests:
+  - id: 48b750fd-44b3-4df8-b0a7-f0da1af1c990
+    name: New W32Time time provider registered and loaded
+    description: Registers a new time provider (DllName, Enabled, InputProvider) under W32Time\TimeProviders and restarts
+      W32Time, which loads the DLL.
+    source:
+      type: art
+      art_guid: df1efab7-bc6d-4b88-8be9-91f55ae017aa
+      art_name: Create a new time provider
+      changes: The DLL comes from the hash-pinned manifest and is placed in a folder the test owns (ART uses C:\Users\Public,
+        where any user can replace a DLL that W32Time then loads); the runner saves and restores the provider's values
+        exactly; W32Time is started again only if it was running; success checks the DLL ran inside W32Time and wrote
+        its marker. The provider key the test creates is removed by the restore.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1547-003-dll
+      - check: if ((Test-Path "C:\Users\Public\AtomicTest.txt") -or (Test-Path "$env:ProgramData\simtest-T1547.003"))
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The marker file and the test's folder do not exist yet
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\AtomicTest
+        value: DllName
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\AtomicTest
+        value: Enabled
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\AtomicTest
+        value: InputProvider
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:ProgramData\simtest-T1547.003" | Out-Null
+        (Get-Service w32time).Status | Set-Content "$env:ProgramData\simtest-T1547.003\state.txt"
+        net stop w32time 2>&1 | Out-Null
+        Copy-Item "#{tool:art-t1547-003-dll}" "$env:ProgramData\simtest-T1547.003\AtomicTest.dll" -Force
+        reg add "HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\AtomicTest" /t REG_SZ /v DllName /d "%ProgramData%\simtest-T1547.003\AtomicTest.dll" /f | Out-Null
+        reg add "HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\AtomicTest" /t REG_DWORD /v Enabled /d 1 /f | Out-Null
+        reg add "HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\AtomicTest" /t REG_DWORD /v InputProvider /d 1 /f | Out-Null
+        net start w32time 2>&1 | Out-Null
+        for ($i = 0; $i -lt 15 -and -not (Test-Path "C:\Users\Public\AtomicTest.txt"); $i++) { Start-Sleep -Seconds 1 }
+        if (-not (Test-Path "C:\Users\Public\AtomicTest.txt")) { Write-Error "W32Time did not load the provider DLL"; exit 1 }
+        Write-Output "W32Time loaded the provider and it wrote C:\Users\Public\AtomicTest.txt"
+        exit 0
+    success_criteria: W32Time loads the DLL, which writes C:\Users\Public\AtomicTest.txt.
+    cleanup:
+      shell: powershell
+      command: |
+        net stop w32time 2>&1 | Out-Null
+        Start-Sleep -Seconds 2
+        Remove-Item "$env:ProgramData\simtest-T1547.003\AtomicTest.dll", "C:\Users\Public\AtomicTest.txt" -Force -ErrorAction SilentlyContinue
+      after_restore: |
+        if ((Get-Content "$env:ProgramData\simtest-T1547.003\state.txt" -ErrorAction SilentlyContinue) -eq "Running") { net start w32time 2>&1 | Out-Null }
+        if (-not (Test-Path "$env:ProgramData\simtest-T1547.003\AtomicTest.dll")) { Remove-Item "$env:ProgramData\simtest-T1547.003" -Recurse -Force -ErrorAction SilentlyContinue }
+      verify: if ((Test-Path "$env:ProgramData\simtest-T1547.003") -or (Test-Path "C:\Users\Public\AtomicTest.txt"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: New or changed DllName values under W32Time\TimeProviders, DLLs outside System32 loaded by svchost hosting
+        W32Time, and W32Time restarts by scripts.
+      false_positives: Rare; some hardware time sources register providers through their installers.
+    references:
+      - https://attack.mitre.org/techniques/T1547/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.003/T1547.003.yaml
+
+  - id: 86774853-9a71-45b2-9763-d6145b1eb452
+    name: Existing NtpServer time provider pointed at another DLL
+    description: Points the existing NtpServer time provider at another DLL, enables it and restarts W32Time.
+    source:
+      type: art
+      art_guid: 29e0afca-8d1d-471a-8d34-25512fc48315
+      art_name: Edit an existing time provider
+      changes: The DLL comes from the hash-pinned manifest and is placed in a folder the test owns (ART uses C:\Users\Public,
+        where any user can replace a DLL that W32Time then loads); the runner saves and restores the provider's values
+        exactly; W32Time is started again only if it was running; success checks the DLL ran inside W32Time and wrote
+        its marker. ART's cleanup writes fixed values (NtpServer disabled), which is wrong on domain controllers where
+        it is enabled.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1547-003-dll
+      - check: if ((Test-Path "C:\Users\Public\AtomicTest.txt") -or (Test-Path "$env:ProgramData\simtest-T1547.003"))
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The marker file and the test's folder do not exist yet
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\NtpServer
+        value: DllName
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\NtpServer
+        value: Enabled
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\NtpServer
+        value: InputProvider
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:ProgramData\simtest-T1547.003" | Out-Null
+        (Get-Service w32time).Status | Set-Content "$env:ProgramData\simtest-T1547.003\state.txt"
+        net stop w32time 2>&1 | Out-Null
+        Copy-Item "#{tool:art-t1547-003-dll}" "$env:ProgramData\simtest-T1547.003\AtomicTest.dll" -Force
+        reg add "HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\NtpServer" /t REG_SZ /v DllName /d "%ProgramData%\simtest-T1547.003\AtomicTest.dll" /f | Out-Null
+        reg add "HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\NtpServer" /t REG_DWORD /v Enabled /d 1 /f | Out-Null
+        reg add "HKLM\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\NtpServer" /t REG_DWORD /v InputProvider /d 1 /f | Out-Null
+        net start w32time 2>&1 | Out-Null
+        for ($i = 0; $i -lt 15 -and -not (Test-Path "C:\Users\Public\AtomicTest.txt"); $i++) { Start-Sleep -Seconds 1 }
+        if (-not (Test-Path "C:\Users\Public\AtomicTest.txt")) { Write-Error "W32Time did not load the provider DLL"; exit 1 }
+        Write-Output "W32Time loaded the provider and it wrote C:\Users\Public\AtomicTest.txt"
+        exit 0
+    success_criteria: W32Time loads the DLL through the NtpServer provider, which writes C:\Users\Public\AtomicTest.txt.
+    cleanup:
+      shell: powershell
+      command: |
+        net stop w32time 2>&1 | Out-Null
+        Start-Sleep -Seconds 2
+        Remove-Item "$env:ProgramData\simtest-T1547.003\AtomicTest.dll", "C:\Users\Public\AtomicTest.txt" -Force -ErrorAction SilentlyContinue
+      after_restore: |
+        if ((Get-Content "$env:ProgramData\simtest-T1547.003\state.txt" -ErrorAction SilentlyContinue) -eq "Running") { net start w32time 2>&1 | Out-Null }
+        if (-not (Test-Path "$env:ProgramData\simtest-T1547.003\AtomicTest.dll")) { Remove-Item "$env:ProgramData\simtest-T1547.003" -Recurse -Force -ErrorAction SilentlyContinue }
+      verify: if ((Test-Path "$env:ProgramData\simtest-T1547.003") -or (Test-Path "C:\Users\Public\AtomicTest.txt"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: New or changed DllName values under W32Time\TimeProviders, DLLs outside System32 loaded by svchost hosting
+        W32Time, and W32Time restarts by scripts.
+      false_positives: Rare; some hardware time sources register providers through their installers.
+    references:
+      - https://attack.mitre.org/techniques/T1547/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.003/T1547.003.yaml

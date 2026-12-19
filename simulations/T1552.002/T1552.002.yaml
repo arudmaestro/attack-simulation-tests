@@ -1,0 +1,93 @@
+attack_technique: T1552.002
+display_name: 'Unsecured Credentials: Credentials in Registry'
+tactics:
+  - credential-access
+description: Adversaries search the registry for credentials that applications and administrators store there (autologon,
+  saved sessions, service settings).
+defenses:
+  - Removing stored passwords (autologon, VNC, PuTTY proxy passwords) from the registry.
+  - Alerting on recursive registry password searches.
+tests:
+  - id: 01248b29-d1e9-4241-a6f3-f3c6e3674531
+    name: HKLM and HKCU searched for values named password
+    description: Searches HKLM and HKCU recursively for REG_SZ values whose name or data contains 'password' with
+      reg query /f.
+    source:
+      type: art
+      art_guid: b6ec082c-7384-46b3-a111-9a9b8b14e5e7
+      art_name: Enumeration for Credentials in Registry
+      changes: The matches can be real secrets (Winlogon DefaultPassword, application settings), so only their count
+        is reported; success checks both searches ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $n = 0
+        foreach ($h in "HKLM", "HKCU") { $out = reg query $h /f password /t REG_SZ /s 2>$null; if ($LASTEXITCODE -gt 1) { exit 1 }; $n += @($out | Select-String "REG_SZ").Count }
+        Write-Output "$n matching values found (kept private)"
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: Both hive searches complete.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: reg query with /f password (or similar) across HKLM and HKCU, and reads of stored-session keys such
+        as PuTTY Sessions, Winlogon DefaultPassword and VNC passwords.
+      false_positives: Administrators troubleshooting; recursive password searches of whole hives are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1552/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.002/T1552.002.yaml
+
+  - id: bf9cd693-0f17-45a2-80f3-d9c525fccd78
+    name: PuTTY saved sessions read from the registry
+    description: Reads the PuTTY saved session settings (hosts, user names, proxy passwords) from HKCU\Software\SimonTatham\PuTTY\Sessions.
+    source:
+      type: art
+      art_guid: af197fd7-e868-448e-9bd5-05d1bcd9d9e5
+      art_name: Enumeration for PuTTY Credentials in Registry
+      changes: Skipped when the user has no PuTTY sessions; values stay out of reports; success checks the key was
+        read.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKCU:\Software\SimonTatham\PuTTY\Sessions") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The user has PuTTY saved sessions
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $out = reg query HKCU\Software\SimonTatham\PuTTY\Sessions /t REG_SZ /s
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        Write-Output "$(@($out | Select-String "^HKEY").Count) sessions read (kept private)"
+        exit 0
+    success_criteria: The PuTTY Sessions key is read.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: reg query with /f password (or similar) across HKLM and HKCU, and reads of stored-session keys such
+        as PuTTY Sessions, Winlogon DefaultPassword and VNC passwords.
+      false_positives: Administrators troubleshooting; recursive password searches of whole hives are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1552/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.002/T1552.002.yaml

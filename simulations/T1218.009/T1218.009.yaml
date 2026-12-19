@@ -1,0 +1,109 @@
+attack_technique: T1218.009
+display_name: 'System Binary Proxy Execution: Regsvcs/Regasm'
+tactics:
+  - stealth
+description: Adversaries use regsvcs.exe and regasm.exe, signed .NET registration tools, to run code from their
+  assemblies' registration functions.
+defenses:
+  - Application control for .NET registration tools.
+  - Alerting on regsvcs/regasm with assemblies from user folders.
+tests:
+  - id: 329308d1-e548-40c9-a895-34699f98aca7
+    name: Assembly registered with regsvcs, running its register method
+    description: Compiles ART's ServicedComponent with a strong-name key and registers it with regsvcs.exe, which
+      creates a COM+ application and calls the assembly's ComRegisterFunction.
+    source:
+      type: art
+      art_guid: fd3c1c6a-02d2-4b72-82d9-71c527abb126
+      art_name: Regsvcs Uninstall Method Call Test
+      changes: The source comes from the hash-pinned manifest and is compiled in a private folder; cleanup unregisters
+        the COM+ application (ART leaves it in the COM+ catalog) and verifies; success checks the register function
+        ran.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-009-cs
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1218.009-svcs" | Out-Null
+        $key = 'BwIAAAAkAABSU0EyAAQAAAEAAQBhXtvkSeH85E31z64cAX+X2PWGc6DHP9VaoD13CljtYau9SesUzKVLJdHphY5ppg5clHIGaL7nZbp6qukLH0lLEq/vW979GWzVAgSZaGVCFpuk6p1y69cSr3STlzljJrY76JIjeS4+RhbdWHp99y8QhwRllOC0qu/WxZaffHS2te/PKzIiTuFfcP46qxQoLR8s3QZhAJBnn9TGJkbix8MTgEt7hD1DC2hXv7dKaC531ZWqGXB54OnuvFbD5P2t+vyvZuHNmAy3pX0BDXqwEfoZZ+hiIk1YUDSNOE79zwnpVP1+BN0PK5QCPCS+6zujfRlQpJ+nfHLLicweJ9uT7OG3g/P+JpXGN0/+Hitolufo7Ucjh+WvZAU//dzrGny5stQtTmLxdhZbOsNDJpsqnzwEUfL5+o8OhujBHDm/ZQ0361mVsSVWrmgDPKHGGRx+7FbdgpBEq3m15/4zzg343V9NBwt1+qZU+TSVPU0wRvkWiZRerjmDdehJIboWsx4V8aiWx8FPPngEmNz89tBAQ8zbIrJFfmtYnj1fFmkNu3lglOefcacyYEHPX/tqcBuBIg/cpcDHps/6SGCCciX3tufnEeDMAQjmLku8X4zHcgJx6FpVK7qeEuvyV0OGKvNor9b/WKQHIHjkzG+z6nWHMoMYV5VMTZ0jLM5aZQ6ypwmFZaNmtL6KDzKv8L1YN2TkKjXEoWulXNliBpelsSJyuICplrCTPGGSxPGihT3rpZ9tbLZUefrFnLNiHfVjNi53Yg4='
+        [IO.File]::WriteAllBytes("$env:TEMP\simtest-T1218.009-svcs\key.snk", [Convert]::FromBase64String($key))
+        & "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe" /nologo /r:System.EnterpriseServices.dll /out:"$env:TEMP\simtest-T1218.009-svcs\T1218.009.dll" /target:library /keyfile:"$env:TEMP\simtest-T1218.009-svcs\key.snk" "#{tool:art-t1218-009-cs}"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $out = & "C:\Windows\Microsoft.NET\Framework\v4.0.30319\regsvcs.exe" "$env:TEMP\simtest-T1218.009-svcs\T1218.009.dll" 2>&1 | Out-String
+        $out
+        if ($out -notmatch "I shouldn.t really execute") { exit 1 }
+        exit 0
+    success_criteria: regsvcs registers the assembly and its register function runs.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1218.009-svcs\T1218.009.dll") { & "C:\Windows\Microsoft.NET\Framework\v4.0.30319\regsvcs.exe" /u "$env:TEMP\simtest-T1218.009-svcs\T1218.009.dll" 2>&1 | Out-Null }
+        Remove-Item "$env:TEMP\simtest-T1218.009-svcs" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1218.009-svcs") { exit 1 }
+        $apps = (New-Object -ComObject COMAdmin.COMAdminCatalog).GetCollection("Applications"); $apps.Populate()
+        if (@($apps | Where-Object { $_.Name -eq "T1218.009" }).Count -gt 0) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: regasm.exe or regsvcs.exe run on DLLs from user or temp folders, csc.exe compiling them just before,
+        and COM+ applications created by regsvcs outside installs.
+      false_positives: Developers and installers register assemblies; ad hoc DLLs in temp are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/009/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.009/T1218.009.yaml
+
+  - id: d1fa5f50-51ee-434b-a987-5ea43f74050e
+    name: Assembly's unregister method run with regasm /U
+    description: Compiles ART's ServicedComponent with csc.exe and runs regasm.exe /U on it, which calls the assembly's
+      ComUnregisterFunction.
+    source:
+      type: art
+      art_guid: 71bfbfac-60b1-4fc0-ac8b-2cedbbdcb112
+      art_name: Regasm Uninstall Method Call Test
+      changes: The source comes from the hash-pinned manifest and is compiled in a private folder; success checks
+        the unregister function ran; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-009-cs
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1218.009" | Out-Null
+        & "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe" /nologo /r:System.EnterpriseServices.dll /out:"$env:TEMP\simtest-T1218.009\T1218.009.dll" /target:library "#{tool:art-t1218-009-cs}"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $out = & "C:\Windows\Microsoft.NET\Framework\v4.0.30319\regasm.exe" /U "$env:TEMP\simtest-T1218.009\T1218.009.dll" 2>&1 | Out-String
+        $out
+        if ($out -notmatch "I shouldn.t really execute either") { exit 1 }
+        exit 0
+    success_criteria: regasm runs the assembly's unregister function.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1218.009" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1218.009")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: regasm.exe or regsvcs.exe run on DLLs from user or temp folders, csc.exe compiling them just before,
+        and COM+ applications created by regsvcs outside installs.
+      false_positives: Developers and installers register assemblies; ad hoc DLLs in temp are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/009/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.009/T1218.009.yaml

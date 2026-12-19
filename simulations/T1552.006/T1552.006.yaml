@@ -1,0 +1,100 @@
+attack_technique: T1552.006
+display_name: 'Unsecured Credentials: Group Policy Preferences'
+tactics:
+  - credential-access
+description: Adversaries read Group Policy Preferences files on SYSVOL for cpassword values, which any domain user
+  can decrypt.
+defenses:
+  - Removing old GPP files with cpassword (MS14-025) and using LAPS instead.
+  - Alerting on cpassword searches.
+tests:
+  - id: 735a8426-5be1-4cd1-a10e-6a6bca07edc3
+    name: SYSVOL searched for Group Policy Preference passwords with findstr
+    description: Searches every XML file on the domain controller's SYSVOL for cpassword, the encrypted (and publicly
+      decryptable) passwords old Group Policy Preferences stored.
+    source:
+      type: art
+      art_guid: 870fe8fb-5e23-4f5f-b89d-dd7fe26f3b5f
+      art_name: GPP Passwords (findstr)
+      changes: Any matches are kept out of reports (only the count is shown); success checks the search ran (finding
+        none is the good result).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $out = cmd /c "findstr /S cpassword %LOGONSERVER%\sysvol\*.xml" 2>$null
+        if ($LASTEXITCODE -gt 1) { exit 1 }
+        Write-Output "$(@($out).Count) cpassword matches (kept private)"
+        exit 0
+      timeout_seconds: 900
+    success_criteria: findstr searches SYSVOL.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Reads of Groups.xml, ScheduledTasks.xml, Services.xml and similar files across SYSVOL by workstations
+        (5145 on SYSVOL), and findstr or scripts searching for cpassword.
+      false_positives: Group Policy processing reads SYSVOL constantly; searches for cpassword are not part of it.
+    references:
+      - https://attack.mitre.org/techniques/T1552/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.006/T1552.006.yaml
+
+  - id: b0ef462a-0d93-4b58-8cde-2855ed3446f4
+    name: Group Policy Preference passwords found and decrypted with Get-GPPPassword
+    description: Runs PowerSploit's Get-GPPPassword, which finds cpassword values on SYSVOL and decrypts them with
+      Microsoft's published key.
+    source:
+      type: art
+      art_guid: e9584f82-322c-474a-b831-940fd8b4455c
+      art_name: GPP Passwords (Get-GPPPassword)
+      changes: The script comes from the hash-pinned manifest at the commit ART uses; decrypted passwords stay out
+        of reports; success checks the search completed (finding none is the good result).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    dependencies:
+      - tool: get-gpppassword
+      - check: if ((Get-CimInstance Win32_ComputerSystem).PartOfDomain) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The computer is joined to an Active Directory domain
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        . "#{tool:get-gpppassword}"
+        try { $r = @(Get-GPPPassword -ErrorAction Stop) } catch { if ($_ -match "No preference files found") { $r = @() } else { Write-Error $_; exit 1 } }
+        Write-Output "$($r.Count) GPP password entries found (kept private)"
+        exit 0
+      timeout_seconds: 900
+    success_criteria: Get-GPPPassword searches SYSVOL to the end.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Reads of Groups.xml, ScheduledTasks.xml, Services.xml and similar files across SYSVOL by workstations
+        (5145 on SYSVOL), and findstr or scripts searching for cpassword.
+      false_positives: Group Policy processing reads SYSVOL constantly; searches for cpassword are not part of it.
+    references:
+      - https://attack.mitre.org/techniques/T1552/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.006/T1552.006.yaml

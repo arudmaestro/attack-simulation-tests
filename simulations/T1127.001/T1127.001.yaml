@@ -1,0 +1,108 @@
+attack_technique: T1127.001
+display_name: 'Trusted Developer Utilities Proxy Execution: MSBuild'
+tactics:
+  - execution
+  - stealth
+description: Adversaries put code in MSBuild project files (inline tasks) so the signed MSBuild.exe compiles and
+  runs it, bypassing application control.
+defenses:
+  - Application control rules that block MSBuild where developers do not need it.
+  - Alerting on MSBuild outside build agents.
+tests:
+  - id: c289d190-ed84-4d75-87f3-f8e873c3d2c7
+    name: Visual Basic inline task run by MSBuild
+    description: Builds a project file whose inline task contains Visual Basic code, so MSBuild compiles and runs
+      it.
+    source:
+      type: art
+      art_guid: ab042179-c0c5-402f-9bc8-42741f5ce359
+      art_name: MSBuild Bypass Using Inline Tasks (VB)
+      changes: The project comes from the hash-pinned manifest; success checks the VB code ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      msbuildpath:
+        description: Folder holding msbuild.exe.
+        type: path
+        default: C:\Windows\Microsoft.NET\Framework\v4.0.30319
+    dependencies:
+      - tool: art-t1127-001-vb
+      - check: if (Test-Path "#{msbuildpath}\msbuild.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: msbuild.exe (.NET Framework 4) is present
+    execute:
+      shell: powershell
+      command: |
+        $out = & "#{msbuildpath}\msbuild.exe" /nologo "#{tool:art-t1127-001-vb}" 2>&1 | Out-String
+        $out
+        if ($out -notmatch "Hello from a Visual Basic inline task") { exit 1 }
+        exit 0
+    success_criteria: MSBuild prints 'Hello from a Visual Basic inline task!'
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: msbuild.exe run by users or scripts on project files outside build folders, especially with inline tasks
+        (CodeTaskFactory) and followed by network activity or child processes.
+      false_positives: Developers and build agents run MSBuild constantly; on ordinary workstations and servers it
+        is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1127/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1127.001/T1127.001.yaml
+
+  - id: e6ed317f-4c87-4bef-b136-1cc189321a85
+    name: C# inline task run by MSBuild
+    description: Builds a project file whose inline tasks contain C# code, so MSBuild, a signed Microsoft binary,
+      compiles and runs it.
+    source:
+      type: art
+      art_guid: 58742c0f-cb01-44cd-a60b-fb26e8871c93
+      art_name: MSBuild Bypass Using Inline Tasks (C#)
+      changes: The project comes from the hash-pinned manifest; success checks the C# code ran.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      msbuildpath:
+        description: Folder holding msbuild.exe.
+        type: path
+        default: C:\Windows\Microsoft.NET\Framework\v4.0.30319
+    dependencies:
+      - tool: art-t1127-001-csproj
+      - check: if (Test-Path "#{msbuildpath}\msbuild.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: msbuild.exe (.NET Framework 4) is present
+    execute:
+      shell: powershell
+      command: |
+        $out = & "#{msbuildpath}\msbuild.exe" /nologo "#{tool:art-t1127-001-csproj}" 2>&1 | Out-String
+        $out
+        if ($out -notmatch "Hello From a Class") { exit 1 }
+        exit 0
+    success_criteria: MSBuild prints 'Hello From a Class.'
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: msbuild.exe run by users or scripts on project files outside build folders, especially with inline tasks
+        (CodeTaskFactory) and followed by network activity or child processes.
+      false_positives: Developers and build agents run MSBuild constantly; on ordinary workstations and servers it
+        is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1127/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1127.001/T1127.001.yaml

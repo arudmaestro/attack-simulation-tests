@@ -1,0 +1,90 @@
+attack_technique: T1555.004
+display_name: 'Credentials from Password Stores: Windows Credential Manager'
+tactics:
+  - credential-access
+description: Adversaries read saved credentials from Windows Credential Manager (web and Windows credentials) with
+  built-in tools or API calls.
+defenses:
+  - Credential Guard, and discouraging saved credentials for privileged accounts.
+  - Alerting on credential enumeration by scripts.
+tests:
+  - id: 2c2fc2b2-7b18-4a98-a887-bad999e7dbe6
+    name: Saved Windows credentials listed with vaultcmd
+    description: Lists the entries in the user's Windows Credentials vault with vaultcmd /listcreds (names and types,
+      not secrets).
+    source:
+      type: art
+      art_guid: 9c2dd36d-5c8b-4b29-8d72-a11b0d5d7439
+      art_name: Access Saved Credentials via VaultCmd
+      changes: Success checks vaultcmd answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        vaultcmd /listcreds:"Windows Credentials" || exit /b 1
+        exit /b 0
+    success_criteria: vaultcmd lists the vault (possibly empty).
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: vaultcmd /listcreds, CredEnumerate or CredRead calls from scripts, and tools such as Invoke-WCMDump;
+        access to the Credentials folders under the user profile.
+      false_positives: Credential Manager itself and some backup tools enumerate credentials; scripts doing so are
+        suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1555/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.004/T1555.004.yaml
+
+  - id: 79bbce33-a626-4245-820b-b3f1422be1a8
+    name: Windows Credential Manager dumped with Invoke-WCMDump
+    description: Runs WinPwn's Invoke-WCMDump, C# that enumerates Credential Manager entries with CredEnumerate and
+      reads their stored secrets.
+    source:
+      type: art
+      art_guid: fa714db1-63dd-479e-a58e-7b2b52ca5997
+      art_name: WinPwn - Loot local Credentials - Invoke-WCMDump
+      changes: 'The obfuscated script comes from the manifest pinned to a fixed commit (ART loads it from master with
+        IEX); I decoded it: it compiles C# that calls CredEnumerate and CredRead and makes no network calls; the secrets
+        stay out of reports; success checks the dump completed.'
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: winpwn-dumpwcm
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        . "#{tool:winpwn-dumpwcm}"
+        try { $r = @(Invoke-WCMDump -ErrorAction Stop) } catch { Write-Error $_; exit 1 }
+        Write-Output "$($r.Count) credential entries read (kept private)"
+        exit 0
+    success_criteria: Invoke-WCMDump completes.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: vaultcmd /listcreds, CredEnumerate or CredRead calls from scripts, and tools such as Invoke-WCMDump;
+        access to the Credentials folders under the user profile.
+      false_positives: Credential Manager itself and some backup tools enumerate credentials; scripts doing so are
+        suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1555/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.004/T1555.004.yaml

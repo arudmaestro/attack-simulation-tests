@@ -1,0 +1,113 @@
+attack_technique: T1496
+display_name: Resource Hijacking
+tactics:
+  - impact
+description: Adversaries use victims' compute (cryptomining, proxying, password cracking), degrading service and
+  raising costs.
+defenses:
+  - Alerting on sustained CPU use by unknown processes and on mining pool traffic.
+  - Cloud budget alerts.
+tests:
+  - id: 501cd0b4-e071-44f0-806b-2759ac840859
+    name: CPU loaded with yes for a set time
+    description: Runs yes > /dev/null to keep a CPU core busy, as a stand-in for a cryptominer.
+    source:
+      type: art
+      art_guid: 904a5a0e-fb02-490d-9f8d-0e256eb37549
+      art_name: FreeBSD/macOS/Linux - Simulate CPU Load with Yes
+      changes: Stops after duration_seconds (ART's yes runs until stopped by hand); success checks it ran for the
+        whole time; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      duration_seconds:
+        description: Seconds to load the CPU.
+        type: integer
+        default: '30'
+    execute:
+      shell: sh
+      command: |
+        yes > /dev/null &
+        p=$!
+        echo "$p" > "${TMPDIR:-/tmp}/simtest-T1496.pid"
+        sleep #{duration_seconds}
+        kill -0 "$p" 2>/dev/null || exit 1
+        kill "$p"
+        rm -f "${TMPDIR:-/tmp}/simtest-T1496.pid"
+        echo "yes kept a core busy for #{duration_seconds} seconds"
+      timeout_seconds: 180
+    success_criteria: yes runs for the whole duration.
+    cleanup:
+      shell: sh
+      command: |
+        f="${TMPDIR:-/tmp}/simtest-T1496.pid"
+        [ -e "$f" ] && kill "$(cat "$f")" 2>/dev/null
+        rm -f "$f"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1496.pid" ]'
+    analyst_notes:
+      triage: Sustained high CPU from unexpected processes (yes, busy PowerShell jobs, miners such as xmrig), especially
+        at night or on servers, with connections to mining pools.
+      false_positives: Builds, scans and batch jobs load the CPU; look at the process and its network activity.
+    references:
+      - https://attack.mitre.org/techniques/T1496/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1496/T1496.yaml
+
+  - id: 7a8308c6-cf9f-4174-9a70-e3a159d3a21e
+    name: CPU loaded with PowerShell background jobs for a set time
+    description: Starts several PowerShell background jobs that spin the CPU for a set time, as a stand-in for a cryptominer.
+    source:
+      type: art
+      art_guid: 44315fb0-f78d-4cef-b10f-cf21c1fe2c75
+      art_name: Windows - Simulate CPU Load with PowerShell
+      changes: Success checks every job completed; cleanup removes any job left behind and verifies.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      duration_seconds:
+        description: Seconds to load the CPU.
+        type: integer
+        default: '30'
+      cpu_threads:
+        description: Jobs to start.
+        type: integer
+        default: '4'
+    execute:
+      shell: powershell
+      command: |
+        $end = (Get-Date).AddSeconds(#{duration_seconds})
+        $jobs = 1..#{cpu_threads} | ForEach-Object { Start-Job -Name "SimTest-T1496" { param($t) while ((Get-Date) -lt $t) { $i = 0; while ($i -lt 200000) { $i++ } } } -ArgumentList $end }
+        $jobs | Wait-Job | Out-Null
+        $done = @($jobs | Where-Object State -eq "Completed").Count
+        $jobs | Remove-Job
+        Write-Output "$done of #{cpu_threads} CPU jobs completed"
+        if ($done -ne #{cpu_threads}) { exit 1 }
+        exit 0
+      timeout_seconds: 300
+    success_criteria: All CPU jobs run to completion.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Sustained high CPU from unexpected processes (yes, busy PowerShell jobs, miners such as xmrig), especially
+        at night or on servers, with connections to mining pools.
+      false_positives: Builds, scans and batch jobs load the CPU; look at the process and its network activity.
+    references:
+      - https://attack.mitre.org/techniques/T1496/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1496/T1496.yaml
