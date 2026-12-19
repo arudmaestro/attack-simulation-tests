@@ -1,0 +1,199 @@
+attack_technique: T1021.006
+display_name: 'Remote Services: Windows Remote Management'
+tactics:
+  - lateral-movement
+description: Adversaries use WinRM and PowerShell remoting with valid credentials to run commands on other Windows
+  hosts; remoting is built in, encrypted and often allowed between servers.
+defenses:
+  - Limiting WinRM to management hosts with firewall rules and Just Enough Administration endpoints.
+  - Logging PowerShell (script block, transcription) and WinRM operational events, and alerting on remoting from
+    workstations.
+tests:
+  - id: 791006e2-68b8-4253-8b77-b864811e51f8
+    name: PowerShell remoting enabled with Enable-PSRemoting
+    description: 'Enables PowerShell remoting with Enable-PSRemoting -Force, which starts WinRM, creates a listener
+      and opens the firewall: what adversaries do to prepare a host for lateral movement.'
+    source:
+      type: art
+      art_guid: 9059e8de-3d7d-4954-a322-46161880b9cf
+      art_name: Enable Windows Remote Management
+      changes: Records WinRM's start type, state, listeners and firewall rules first and puts back only what the test
+        changed (ART leaves remoting enabled); the runner restores LocalAccountTokenFilterPolicy; success checks WinRM
+        is running; cleanup checks the service is back as it was.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System
+        value: LocalAccountTokenFilterPolicy
+    execute:
+      shell: powershell
+      command: |
+        # Enable-PSRemoting also sets LocalAccountTokenFilterPolicy on workgroup hosts; the runner restores it
+        $st = "$env:TEMP\simtest-T1021.006-state.json"
+        $svc = Get-Service WinRM
+        $listeners = @(); if ($svc.Status -eq "Running") { $listeners = @(Get-ChildItem WSMan:\localhost\Listener -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) }
+        $fw = @(Get-NetFirewallRule -Name "WINRM-HTTP-In-TCP*" -ErrorAction SilentlyContinue | ForEach-Object { @{ Name = $_.Name; Enabled = [string]$_.Enabled } })
+        @{ StartType = [string]$svc.StartType; Running = ($svc.Status -eq "Running"); Listeners = $listeners; Firewall = $fw } | ConvertTo-Json -Depth 4 | Set-Content $st
+        Enable-PSRemoting -Force
+        if ((Get-Service WinRM).Status -ne "Running") { exit 1 }
+        exit 0
+    success_criteria: WinRM is running with remoting enabled.
+    cleanup:
+      shell: powershell
+      command: |
+        $st = "$env:TEMP\simtest-T1021.006-state.json"
+        if (Test-Path $st) {
+          $s = Get-Content $st -Raw | ConvertFrom-Json
+          if (@($s.Listeners).Count -eq 0) {
+            Disable-PSRemoting -Force -WarningAction SilentlyContinue
+            Get-ChildItem WSMan:\localhost\Listener -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          foreach ($r in @($s.Firewall)) { Set-NetFirewallRule -Name $r.Name -Enabled $r.Enabled -ErrorAction SilentlyContinue }
+          if (-not $s.Running) { Stop-Service WinRM -Force -ErrorAction SilentlyContinue }
+          Set-Service WinRM -StartupType $s.StartType
+          $svc = Get-Service WinRM
+          if ([string]$svc.StartType -eq $s.StartType -and (($svc.Status -eq "Running") -eq $s.Running)) { Remove-Item $st -Force }
+        }
+      verify: if (Test-Path "$env:TEMP\simtest-T1021.006-state.json") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Enable-PSRemoting or winrm quickconfig on hosts where remoting is not standard; wsmprovhost.exe starting
+        processes (remote PowerShell); WinRM operational events 6, 91, 168; logons of type 3 followed by wsmprovhost
+        activity.
+      false_positives: Administrators and management tools (SCCM, Ansible) use WinRM routinely on servers; desktops
+        usually do not.
+    references:
+      - https://attack.mitre.org/techniques/T1021/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.006/T1021.006.yaml
+
+  - id: 32f3730e-0514-49c0-8e6c-9cc133fa085b
+    name: Command run through PowerShell remoting with Invoke-Command
+    description: Enables PowerShell remoting and runs whoami on the host through Invoke-Command, exercising the same
+      path a remote operator would use.
+    source:
+      type: art
+      art_guid: 5295bd61-bd7e-4744-9d52-85962a4cf2d6
+      art_name: Remote Code Execution with PS Credentials Using Invoke-Command
+      changes: Needs administrator rights (Enable-PSRemoting does; ART does not say so); records WinRM's state first
+        and puts back only what the test changed (ART runs Disable-PSRemoting, which breaks remoting on hosts that
+        already used it); success checks whoami answered through the remoting session.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System
+        value: LocalAccountTokenFilterPolicy
+    execute:
+      shell: powershell
+      command: |
+        # Enable-PSRemoting also sets LocalAccountTokenFilterPolicy on workgroup hosts; the runner restores it
+        $st = "$env:TEMP\simtest-T1021.006-state.json"
+        $svc = Get-Service WinRM
+        $listeners = @(); if ($svc.Status -eq "Running") { $listeners = @(Get-ChildItem WSMan:\localhost\Listener -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) }
+        $fw = @(Get-NetFirewallRule -Name "WINRM-HTTP-In-TCP*" -ErrorAction SilentlyContinue | ForEach-Object { @{ Name = $_.Name; Enabled = [string]$_.Enabled } })
+        @{ StartType = [string]$svc.StartType; Running = ($svc.Status -eq "Running"); Listeners = $listeners; Firewall = $fw } | ConvertTo-Json -Depth 4 | Set-Content $st
+        Enable-PSRemoting -Force
+        if ((Get-Service WinRM).Status -ne "Running") { exit 1 }
+        $r = Invoke-Command -ComputerName $env:COMPUTERNAME -ScriptBlock { whoami } -ErrorAction Stop
+        Write-Output "remote whoami: $r"
+        if (-not $r) { exit 1 }
+        exit 0
+    success_criteria: whoami answers through the remoting session.
+    cleanup:
+      shell: powershell
+      command: |
+        $st = "$env:TEMP\simtest-T1021.006-state.json"
+        if (Test-Path $st) {
+          $s = Get-Content $st -Raw | ConvertFrom-Json
+          if (@($s.Listeners).Count -eq 0) {
+            Disable-PSRemoting -Force -WarningAction SilentlyContinue
+            Get-ChildItem WSMan:\localhost\Listener -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          foreach ($r in @($s.Firewall)) { Set-NetFirewallRule -Name $r.Name -Enabled $r.Enabled -ErrorAction SilentlyContinue }
+          if (-not $s.Running) { Stop-Service WinRM -Force -ErrorAction SilentlyContinue }
+          Set-Service WinRM -StartupType $s.StartType
+          $svc = Get-Service WinRM
+          if ([string]$svc.StartType -eq $s.StartType -and (($svc.Status -eq "Running") -eq $s.Running)) { Remove-Item $st -Force }
+        }
+      verify: if (Test-Path "$env:TEMP\simtest-T1021.006-state.json") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Enable-PSRemoting or winrm quickconfig on hosts where remoting is not standard; wsmprovhost.exe starting
+        processes (remote PowerShell); WinRM operational events 6, 91, 168; logons of type 3 followed by wsmprovhost
+        activity.
+      false_positives: Administrators and management tools (SCCM, Ansible) use WinRM routinely on servers; desktops
+        usually do not.
+    references:
+      - https://attack.mitre.org/techniques/T1021/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.006/T1021.006.yaml
+
+  - id: 2c50e9b3-f743-431c-9087-e93032331bb8
+    name: Remote shell opened over WinRM with Evil-WinRM
+    description: Connects to a host's WinRM service with the Evil-WinRM offensive shell, runs whoami and exits.
+    source:
+      type: art
+      art_guid: efe86d95-44c4-4509-ae42-7bfd9d1f5b3d
+      art_name: WinRM Access with Evil-WinRM
+      changes: The password comes from SIMTEST_WINRM_PASSWORD instead of an input that lands in logs (ART's default
+        is P@ssw0rd1); destination_address and user_name have no defaults; Ruby and Evil-WinRM must already be installed
+        (ART downloads and installs Ruby); the session runs whoami and exits instead of staying open; success checks
+        the shell answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      user_name:
+        description: Account (DOMAIN\user). Required.
+        type: string
+        default: ''
+      destination_address:
+        description: Host to connect to. Required.
+        type: string
+        default: ''
+    dependencies:
+      - check: if ("#{destination_address}" -and "#{user_name}" -and $env:SIMTEST_WINRM_PASSWORD -and (Get-Command
+          evil-winrm -ErrorAction SilentlyContinue)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Evil-WinRM is installed, destination_address and user_name are set and SIMTEST_WINRM_PASSWORD
+          holds the password
+    execute:
+      shell: powershell
+      command: |
+        $out = "whoami`nexit`n" | evil-winrm -i "#{destination_address}" -u "#{user_name}" -p $env:SIMTEST_WINRM_PASSWORD 2>&1 | Out-String
+        $out
+        if ($out -notmatch "Evil-WinRM shell" -or $out -match "WinRMAuthorizationError|Error: An error of type") { exit 1 }
+        exit 0
+      timeout_seconds: 180
+    success_criteria: Evil-WinRM connects and runs whoami.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Enable-PSRemoting or winrm quickconfig on hosts where remoting is not standard; wsmprovhost.exe starting
+        processes (remote PowerShell); WinRM operational events 6, 91, 168; logons of type 3 followed by wsmprovhost
+        activity. Evil-WinRM's default user agent and its Ruby WinRM client on the network.
+      false_positives: Administrators and management tools (SCCM, Ansible) use WinRM routinely on servers; desktops
+        usually do not.
+    references:
+      - https://attack.mitre.org/techniques/T1021/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.006/T1021.006.yaml

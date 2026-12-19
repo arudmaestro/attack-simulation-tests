@@ -1,0 +1,185 @@
+attack_technique: T1053.002
+display_name: 'Scheduled Task/Job: At'
+tactics:
+  - execution
+  - persistence
+  - privilege-escalation
+description: Adversaries use the at utility to run commands once at a later time, for delayed execution or to run
+  as another user.
+defenses:
+  - Restricting at with at.allow/at.deny and removing it where unused.
+  - Monitoring at spools and atd logs.
+tests:
+  - id: 8a264eca-a7bd-4090-a83c-48cbb83b0956
+    name: Job scheduled with at.exe (SYSTEM cmd at 13:20)
+    description: Schedules cmd.exe to run interactively as SYSTEM at 13:20 with the legacy at.exe command.
+    source:
+      type: art
+      art_guid: 4a6c0dc4-0f2a-4203-9298-a5a9bdc21ed8
+      art_name: At.exe Scheduled task
+      changes: at.exe refuses to schedule jobs on Windows 8 and later (it points to schtasks), so the test runs only
+        where at.exe still works; cleanup deletes the job it added by ID (ART leaves it); success checks at.exe accepted
+        the job.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |-
+          $o = (cmd /c "at.exe 2>&1" | Out-String)
+          if ($o -match "deprecated|schtasks" -or -not (Get-Command at.exe -ErrorAction SilentlyContinue)) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: at.exe can still schedule jobs (Windows 7 / Server 2008 R2 and earlier)
+    execute:
+      shell: powershell
+      command: |
+        $out = (at.exe 13:20 /interactive cmd 2>&1 | Out-String)
+        Write-Output $out
+        if ($out -notmatch "ID = (\d+)") { exit 1 }
+        $Matches[1] | Set-Content "$env:TEMP\simtest-T1053.002-at.txt"
+        exit 0
+    success_criteria: at.exe reports the new job's ID.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1053.002-at.txt"
+        if (Test-Path $f) { at.exe (Get-Content $f) /delete /yes | Out-Null; Remove-Item $f -Force }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1053.002-at.txt") { exit 1 }
+        if ((at.exe 2>&1 | Out-String) -match "13:20.*cmd") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: at.exe or at jobs (atq, /var/spool/cron/atjobs, /var/spool/at), especially from scripts or remote sessions;
+        jobs that run shells or downloaders.
+      false_positives: Administrators scheduling one-off maintenance with at on Linux; at.exe is deprecated on Windows.
+    references:
+      - https://attack.mitre.org/techniques/T1053/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.002/T1053.002.yaml
+
+  - id: 30344cb7-b973-4278-95b8-d3dfb9af246c
+    name: Job scheduled with at
+    description: Queues a command with at for one minute from now.
+    source:
+      type: art
+      art_guid: 7266d898-ac82-4ec0-97c7-436075d0d08e
+      art_name: At - Schedule a job
+      changes: The job writes a marker to a private folder instead of mailing output; cleanup removes the job by number
+        (ART leaves it queued) and the marker; success checks atq lists the job.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      time_spec:
+        description: When the job runs (at syntax).
+        type: string
+        default: now + 1 minute
+      at_command:
+        description: Command the job runs.
+        type: string
+        default: echo Hello from SimTest
+    dependencies:
+      - check: command -v at >/dev/null 2>&1 && command -v atq >/dev/null 2>&1 && (systemctl is-active --quiet atd
+          2>/dev/null || pgrep -x atd >/dev/null)
+        shell: sh
+        description: at is installed and atd is running
+    execute:
+      shell: sh
+      command: |
+        D="${TMPDIR:-/tmp}/simtest-T1053.002"
+        mkdir -p "$D" && chmod 700 "$D"
+        out=$(echo "#{at_command} > $D/ran.txt" | at #{time_spec} 2>&1); echo "$out"
+        job=$(echo "$out" | sed -n "s/^job \([0-9]*\) .*/\1/p")
+        [ -n "$job" ] || exit 1
+        echo "$job" > "$D/job"
+        atq | grep -q "^$job" || exit 1
+    success_criteria: atq lists the new job.
+    cleanup:
+      shell: sh
+      command: |
+        D="${TMPDIR:-/tmp}/simtest-T1053.002"
+        [ -e "$D/job" ] && atrm "$(cat "$D/job")" 2>/dev/null
+        rm -rf "$D"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1053.002" ]'
+    analyst_notes:
+      triage: at.exe or at jobs (atq, /var/spool/cron/atjobs, /var/spool/at), especially from scripts or remote sessions;
+        jobs that run shells or downloaders.
+      false_positives: Administrators scheduling one-off maintenance with at on Linux; at.exe is deprecated on Windows.
+    references:
+      - https://attack.mitre.org/techniques/T1053/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.002/T1053.002.yaml
+
+  - id: 17db6056-c2c8-4dc5-94c3-c9f0ec25355b
+    name: at job scheduled inside a Kubernetes pod
+    description: Starts a throw-away Ubuntu pod with kubectl, installs at in it, starts atd and queues a job, as an
+      attacker with pod-create rights would set up delayed execution inside a cluster.
+    source:
+      type: art
+      art_guid: 9ddf2e5e-7e2c-46c2-9940-3c2ff29c7213
+      art_name: At - Schedule a job via kubectl in a Pod
+      changes: Runs kubectl from a Linux or macOS host (ATT&CK lists no container platform for T1053.002); uses a
+        SimTest pod name; cleanup deletes the pod if --rm did not; skipped unless kubectl can create pods in the current
+        namespace; success checks at -l in the pod listed the job.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      image_name:
+        description: Container image.
+        type: string
+        default: ubuntu
+      pod_name:
+        description: Pod name.
+        type: string
+        default: simtest-at-schedule
+      time_spec:
+        description: When the job runs.
+        type: string
+        default: now + 1 minute
+      at_command:
+        description: Command the job runs.
+        type: string
+        default: echo Hello from SimTest
+    dependencies:
+      - check: command -v kubectl >/dev/null 2>&1 && [ "$(kubectl auth can-i create pods 2>/dev/null)" = yes ]
+        shell: sh
+        description: kubectl is configured and may create pods in the current namespace
+    execute:
+      shell: bash
+      command: |
+        out=$(kubectl run #{pod_name} --image=#{image_name} --restart=Never --attach --rm -i -- bash -lc "apt-get update -y >/dev/null 2>&1 && apt-get install -y at >/dev/null 2>&1 && (atd || /usr/sbin/atd) && echo '#{at_command}' | at #{time_spec} && at -l" 2>&1); echo "$out"
+        echo "$out" | grep -Eq "^[0-9]+[[:space:]]" || exit 1
+      timeout_seconds: 600
+    success_criteria: at -l inside the pod lists the job.
+    cleanup:
+      shell: sh
+      command: 'kubectl delete pod #{pod_name} --ignore-not-found --wait=false >/dev/null 2>&1; true'
+      verify: '! kubectl get pod #{pod_name} >/dev/null 2>&1'
+    analyst_notes:
+      triage: at.exe or at jobs (atq, /var/spool/cron/atjobs, /var/spool/at), especially from scripts or remote sessions;
+        jobs that run shells or downloaders. Pods installing packages and starting daemons at run time (Kubernetes
+        audit logs, container runtime events).
+      false_positives: Debug pods run by cluster administrators.
+    references:
+      - https://attack.mitre.org/techniques/T1053/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.002/T1053.002.yaml

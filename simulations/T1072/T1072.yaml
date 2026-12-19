@@ -1,0 +1,182 @@
+attack_technique: T1072
+display_name: Software Deployment Tools
+tactics:
+  - execution
+  - lateral-movement
+description: Adversaries use remote administration and software deployment tools (Radmin, PDQ Deploy, SCCM, package
+  managers) that already reach many hosts to run code or install software across the estate.
+defenses:
+  - Restricting who can use deployment consoles and requiring approval for deployments.
+  - Inventory of which hosts run which administration tools.
+tests:
+  - id: c354c120-d295-46e1-848d-fc747bb47165
+    name: Radmin Viewer started
+    description: Starts the Radmin Viewer remote administration client, which ransomware operators have used to control
+      hosts.
+    source:
+      type: art
+      art_guid: b4988cad-6ed2-434d-ace5-ea2670782129
+      art_name: Radmin Viewer Utility
+      changes: Runs only where the tool is already installed (ART downloads and installs it); the console is closed
+        again after a few seconds; success checks it started.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      radmin_exe:
+        description: Program under Program Files (x86).
+        type: path
+        default: Radmin Viewer 3\Radmin.exe
+    dependencies:
+      - check: if (Test-Path (Join-Path ${env:ProgramFiles(x86)} "#{radmin_exe}")) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The tool is installed
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    execute:
+      shell: powershell
+      command: |
+        $exe = Join-Path ${env:ProgramFiles(x86)} "#{radmin_exe}"
+        $p = Start-Process -FilePath $exe -PassThru
+        Start-Sleep -Seconds 5
+        if (-not $p) { exit 1 }
+        Write-Output "started $exe as process $($p.Id)"
+        $p.Id | Set-Content "$env:TEMP\simtest-T1072-radmin_exe.txt"
+        exit 0
+    success_criteria: The console starts.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1072-radmin_exe.txt"
+        if (Test-Path $f) { Stop-Process -Id (Get-Content $f) -Force -ErrorAction SilentlyContinue; Remove-Item $f -Force }
+      verify: if (Test-Path "$env:TEMP\simtest-T1072-radmin_exe.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Remote administration and deployment consoles (Radmin, PDQ Deploy, package managers) starting on hosts
+        where they are not part of the standard build, and software installed by them outside change windows. Radmin.exe
+        network connections on port 4899.
+      false_positives: IT teams use these tools daily from known admin workstations.
+    references:
+      - https://attack.mitre.org/techniques/T1072/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1072/T1072.yaml
+
+  - id: c6e4011c-1e35-4b93-8ffe-71b42f62aa9c
+    name: PDQ Deploy console started
+    description: Starts the PDQ Deploy console, a software deployment tool adversaries have abused to push malware
+      to many hosts at once.
+    source:
+      type: art
+      art_guid: e447b83b-a698-4feb-bed1-a7aaf45c3443
+      art_name: PDQ Deploy RAT
+      changes: Runs only where the tool is already installed (ART downloads and installs it); the console is closed
+        again after a few seconds; success checks it started.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      PDQ_Deploy_exe:
+        description: Program under Program Files (x86).
+        type: path
+        default: Admin Arsenal\PDQ Deploy\PDQDeployConsole.exe
+    dependencies:
+      - check: if (Test-Path (Join-Path ${env:ProgramFiles(x86)} "#{PDQ_Deploy_exe}")) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The tool is installed
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    execute:
+      shell: powershell
+      command: |
+        $exe = Join-Path ${env:ProgramFiles(x86)} "#{PDQ_Deploy_exe}"
+        $p = Start-Process -FilePath $exe -PassThru
+        Start-Sleep -Seconds 5
+        if (-not $p) { exit 1 }
+        Write-Output "started $exe as process $($p.Id)"
+        $p.Id | Set-Content "$env:TEMP\simtest-T1072-PDQ_Deploy_exe.txt"
+        exit 0
+    success_criteria: The console starts.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1072-PDQ_Deploy_exe.txt"
+        if (Test-Path $f) { Stop-Process -Id (Get-Content $f) -Force -ErrorAction SilentlyContinue; Remove-Item $f -Force }
+      verify: if (Test-Path "$env:TEMP\simtest-T1072-PDQ_Deploy_exe.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Remote administration and deployment consoles (Radmin, PDQ Deploy, package managers) starting on hosts
+        where they are not part of the standard build, and software installed by them outside change windows. PDQDeployConsole.exe
+        and PDQDeployRunner services on targets.
+      false_positives: IT teams use these tools daily from known admin workstations.
+    references:
+      - https://attack.mitre.org/techniques/T1072/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1072/T1072.yaml
+
+  - id: c1e51169-2aa7-47ec-b657-1386243e48b2
+    name: 7-Zip installed with Chocolatey
+    description: Installs 7-Zip with the Chocolatey package manager, the way software deployment tools are used to
+      install tools across hosts.
+    source:
+      type: art
+      art_guid: 2169e8b0-2ee7-44cb-8a6e-d816a5db7d8a
+      art_name: Deploy 7-Zip Using Chocolatey
+      changes: Runs only where Chocolatey is installed (ART downloads and runs Chocolatey's installer) and 7-Zip is
+        not, so cleanup can uninstall it (ART leaves it installed); success checks Chocolatey reports 7-Zip installed.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: |-
+          if (-not (Get-Command choco -ErrorAction SilentlyContinue)) { exit 1 }
+          if ((choco list --limit-output 7zip) -match "^7zip\|" -or (Test-Path "$env:ProgramFiles\7-Zip\7z.exe")) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Chocolatey is installed and 7-Zip is not
+    execute:
+      shell: powershell
+      command: |
+        choco install -y 7zip --no-progress
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if (-not ((choco list --limit-output 7zip) -match "^7zip\|")) { exit 1 }
+        exit 0
+      timeout_seconds: 900
+    success_criteria: Chocolatey lists 7zip as installed.
+    cleanup:
+      shell: powershell
+      command: |
+        choco uninstall -y 7zip 7zip.install --no-progress | Out-Null
+      verify: |
+        if ((choco list --limit-output 7zip) -match "^7zip") { exit 1 }
+        if (Test-Path "$env:ProgramFiles\7-Zip\7z.exe") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: Remote administration and deployment consoles (Radmin, PDQ Deploy, package managers) starting on hosts
+        where they are not part of the standard build, and software installed by them outside change windows. choco.exe
+        install from scripts.
+      false_positives: IT teams use these tools daily from known admin workstations.
+    references:
+      - https://attack.mitre.org/techniques/T1072/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1072/T1072.yaml

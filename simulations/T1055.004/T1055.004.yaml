@@ -1,0 +1,208 @@
+attack_technique: T1055.004
+display_name: 'Process Injection: Asynchronous Procedure Call'
+tactics:
+  - privilege-escalation
+  - stealth
+description: Adversaries queue asynchronous procedure calls (APCs) on threads of another process, or of a process
+  they start suspended (Early Bird), so their code runs inside it.
+defenses:
+  - EDR that watches cross-process memory writes and APC queuing.
+  - Blocking unsigned binaries from user folders.
+tests:
+  - id: 8b0b07d3-8327-4ec0-9a69-26b35c7df481
+    name: Calculator shellcode queued into Notepad with QueueUserAPC (.NET)
+    description: Runs ART's T1055.exe, which starts Notepad, writes calculator shellcode into it and queues an asynchronous
+      procedure call (APC) to run it.
+    source:
+      type: art
+      art_guid: 611b39b7-e243-4c81-87a4-7145a90358b1
+      art_name: Process Injection via C#
+      changes: The binary comes from the hash-pinned manifest; success checks a calculator started (the shellcode's
+        effect); cleanup stops only the processes the test started (ART stops every CalculatorApp and every process
+        with the target's name).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1055-004-t1055-exe
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'notepad','werfault' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1055.004-procs.txt"
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1055.004-calc.txt"
+        $p = Start-Process -FilePath "#{tool:art-t1055-004-t1055-exe}" -PassThru -WindowStyle Hidden
+        $p.WaitForExit(20000) | Out-Null
+        $n = 0
+        for ($i = 0; $i -lt 15; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1055.004-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "no calculator started: the injection did not run (blocked?)"; exit 1 }
+        Write-Output "the injected shellcode started a calculator"
+        exit 0
+    success_criteria: A calculator starts within 15 seconds.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1055.004-procs.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1055.004-procs.txt") { @(Get-Process -Name 'notepad','werfault' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        $before = @(Get-Content "$env:TEMP\simtest-T1055.004-calc.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1055.004-calc.txt") { @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1055.004-procs.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1055.004-procs.txt")
+          if (@(Get-Process -Name 'notepad','werfault' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1055.004-procs.txt" -Force
+        }
+        if (Test-Path "$env:TEMP\simtest-T1055.004-calc.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1055.004-calc.txt")
+          if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1055.004-calc.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: Processes started suspended and then resumed by another process (EarlyBird), cross-process memory writes
+        followed by QueueUserAPC or NtQueueApcThread(Ex), and child programs (notepad, werfault) that start a calculator
+        or other unexpected process.
+      false_positives: Debuggers and some security products queue APCs; offensive frameworks are the usual source.
+    references:
+      - https://attack.mitre.org/techniques/T1055/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.004/T1055.004.yaml
+
+  - id: 5a6bb2aa-573c-4510-b5b4-81709c111c3e
+    name: Early Bird APC injection into a new WerFault.exe
+    description: 'Runs ART''s EarlyBird.exe: it starts WerFault.exe suspended, writes calculator shellcode into it,
+      queues an APC on its main thread and resumes it, so the shellcode runs before the program''s own code.'
+    source:
+      type: art
+      art_guid: 73785dd2-323b-4205-ab16-bb6f06677e14
+      art_name: EarlyBird APC Queue Injection in Go
+      changes: The binary comes from the hash-pinned manifest; success checks a calculator started (the shellcode's
+        effect); cleanup stops only the processes the test started (ART stops every CalculatorApp and every process
+        with the target's name).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      spawn_process_path:
+        description: Program to start suspended and inject into.
+        type: path
+        default: C:\Windows\System32\werfault.exe
+    dependencies:
+      - tool: art-t1055-004-earlybird
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'notepad','werfault' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1055.004-procs.txt"
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1055.004-calc.txt"
+        & "#{tool:art-t1055-004-earlybird}" -program "#{spawn_process_path}" -debug
+        $n = 0
+        for ($i = 0; $i -lt 15; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1055.004-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "no calculator started: the injection did not run (blocked?)"; exit 1 }
+        Write-Output "the injected shellcode started a calculator"
+        exit 0
+    success_criteria: A calculator starts within 15 seconds.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1055.004-procs.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1055.004-procs.txt") { @(Get-Process -Name 'notepad','werfault' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        $before = @(Get-Content "$env:TEMP\simtest-T1055.004-calc.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1055.004-calc.txt") { @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1055.004-procs.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1055.004-procs.txt")
+          if (@(Get-Process -Name 'notepad','werfault' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1055.004-procs.txt" -Force
+        }
+        if (Test-Path "$env:TEMP\simtest-T1055.004-calc.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1055.004-calc.txt")
+          if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1055.004-calc.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: Processes started suspended and then resumed by another process (EarlyBird), cross-process memory writes
+        followed by QueueUserAPC or NtQueueApcThread(Ex), and child programs (notepad, werfault) that start a calculator
+        or other unexpected process.
+      false_positives: Debuggers and some security products queue APCs; offensive frameworks are the usual source.
+    references:
+      - https://attack.mitre.org/techniques/T1055/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.004/T1055.004.yaml
+
+  - id: f04ab195-1a56-440d-bac6-3bc042057462
+    name: Shellcode run through NtQueueApcThreadEx special user APC
+    description: Runs ART's NtQueueApcThreadEx.exe, which runs calculator shellcode in its own process through a special
+      user APC queued with NtQueueApcThreadEx.
+    source:
+      type: art
+      art_guid: 4cc571b1-f450-414a-850f-879baf36aa06
+      art_name: Remote Process Injection with Go using NtQueueApcThreadEx WinAPI
+      changes: The binary comes from the hash-pinned manifest; success checks a calculator started (the shellcode's
+        effect); cleanup stops only the processes the test started (ART stops every CalculatorApp and every process
+        with the target's name).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1055-004-ntqueueapcthreadex
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'notepad','werfault' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1055.004-procs.txt"
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1055.004-calc.txt"
+        & "#{tool:art-t1055-004-ntqueueapcthreadex}" -debug
+        $n = 0
+        for ($i = 0; $i -lt 15; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1055.004-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "no calculator started: the injection did not run (blocked?)"; exit 1 }
+        Write-Output "the injected shellcode started a calculator"
+        exit 0
+    success_criteria: A calculator starts within 15 seconds.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1055.004-procs.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1055.004-procs.txt") { @(Get-Process -Name 'notepad','werfault' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        $before = @(Get-Content "$env:TEMP\simtest-T1055.004-calc.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1055.004-calc.txt") { @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1055.004-procs.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1055.004-procs.txt")
+          if (@(Get-Process -Name 'notepad','werfault' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1055.004-procs.txt" -Force
+        }
+        if (Test-Path "$env:TEMP\simtest-T1055.004-calc.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1055.004-calc.txt")
+          if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1055.004-calc.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: Processes started suspended and then resumed by another process (EarlyBird), cross-process memory writes
+        followed by QueueUserAPC or NtQueueApcThread(Ex), and child programs (notepad, werfault) that start a calculator
+        or other unexpected process. NtQueueApcThreadEx with the special user APC flag.
+      false_positives: Debuggers and some security products queue APCs; offensive frameworks are the usual source.
+    references:
+      - https://attack.mitre.org/techniques/T1055/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.004/T1055.004.yaml

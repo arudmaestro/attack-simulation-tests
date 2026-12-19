@@ -1,0 +1,164 @@
+attack_technique: T1027.018
+display_name: 'Obfuscated Files or Information: Invisible Unicode'
+tactics:
+  - stealth
+description: Adversaries put zero-width and other invisible Unicode characters into file, process, variable and
+  registry names so they look like trusted names to people and to naive string matches.
+defenses:
+  - Normalising or flagging invisible characters in names during collection and alerting.
+  - Allow-listing by path and signature rather than by displayed name.
+tests:
+  - id: 9a08fea7-6a96-4a33-8c02-05d1c667fd10
+    name: File named with a zero-width space
+    description: 'Creates secret<U+200B>.txt in the temp folder: it looks like secret.txt but is a different name.'
+    source:
+      type: art
+      art_guid: 5917f0fd-c6d4-4af8-b89d-f3db06349c49
+      art_name: File Masquerading with Zero-Width Space
+      changes: Uses a SimTest name; success checks the file exists under the invisible name and not under the visible
+        one; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $fileName = "simtest-secret" + [char]0x200B + ".txt"
+        New-Item -Path "$env:TEMP\$fileName" -ItemType File -Value "Hidden Unicode Content" -Force | Out-Null
+        if (-not (Test-Path -LiteralPath "$env:TEMP\$fileName") -or (Test-Path "$env:TEMP\simtest-secret.txt")) { exit 1 }
+        Write-Output "created $env:TEMP\$fileName (name length $($fileName.Length), looks like simtest-secret.txt)"
+        exit 0
+    success_criteria: The file exists only under the name with the invisible character.
+    cleanup:
+      shell: powershell
+      command: |
+        $fileName = "simtest-secret" + [char]0x200B + ".txt"
+        Remove-Item -LiteralPath "$env:TEMP\$fileName" -Force -ErrorAction SilentlyContinue
+      verify: |-
+        $fileName = "simtest-secret" + [char]0x200B + ".txt"
+        if (Test-Path -LiteralPath "$env:TEMP\$fileName") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: File, process, registry and environment names containing zero-width or other invisible Unicode characters
+        (U+200B-U+200D, U+2060, U+FEFF); names that look identical to system names but compare differently.
+      false_positives: Rare; some localisation and copy-paste mistakes add zero-width characters to document names.
+    references:
+      - https://attack.mitre.org/techniques/T1027/018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.018/T1027.018.yaml
+
+  - id: 40b03b5f-a637-4bc2-9854-2e17ed930417
+    name: User environment variable named PATH plus a zero-width non-joiner
+    description: Sets a user environment variable named PATH<U+200C>, which looks like PATH in listings, pointing
+      at C:\Users\Public\Malicious.
+    source:
+      type: art
+      art_guid: 125b1b41-bcef-42c3-acaa-a44303e3ffc1
+      art_name: Invisible Unicode in Environment Variables
+      changes: Skipped if a variable with that name already exists; success checks the variable reads back; cleanup
+        removes it and verifies.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |-
+          $v = "PATH" + [char]0x200C
+          if ([Environment]::GetEnvironmentVariable($v, "User")) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No user variable with that name exists yet
+    execute:
+      shell: powershell
+      command: |
+        $varName = "PATH" + [char]0x200C
+        [Environment]::SetEnvironmentVariable($varName, "C:\Users\Public\Malicious", "User")
+        if ([Environment]::GetEnvironmentVariable($varName, "User") -ne "C:\Users\Public\Malicious") { exit 1 }
+        Write-Output "user variable PATH+U+200C set; it lists as PATH"
+        exit 0
+    success_criteria: The variable with the invisible character holds the value.
+    cleanup:
+      shell: powershell
+      command: |
+        $varName = "PATH" + [char]0x200C
+        [Environment]::SetEnvironmentVariable($varName, $null, "User")
+      verify: |-
+        $varName = "PATH" + [char]0x200C
+        if ([Environment]::GetEnvironmentVariable($varName, "User")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: File, process, registry and environment names containing zero-width or other invisible Unicode characters
+        (U+200B-U+200D, U+2060, U+FEFF); names that look identical to system names but compare differently. HKCU\Environment
+        values with invisible characters.
+      false_positives: Rare; some localisation and copy-paste mistakes add zero-width characters to document names.
+    references:
+      - https://attack.mitre.org/techniques/T1027/018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.018/T1027.018.yaml
+
+  - id: c072e587-7fa6-4b8d-9d56-210aa519b782
+    name: Copy of calc.exe named with a zero-width joiner, then run
+    description: Copies calc.exe to the temp folder as calc<U+200D>.exe and starts it, so process listings show a
+      name that looks like calc.exe from an unexpected folder.
+    source:
+      type: art
+      art_guid: 28e30460-ce18-4974-8e6a-5a2bb74e5c07
+      art_name: Binary Masquerading via Invisible Unicode
+      changes: Cleanup stops only calculators the test started (ART stops every process matching calc*) and deletes
+        the copy; success checks the copy started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1027.018-calc.txt"
+        $hiddentarget = "$env:TEMP\calc" + [char]0x200D + ".exe"
+        Copy-Item "$env:SystemRoot\System32\calc.exe" -Destination $hiddentarget -Force
+        $p = Start-Process -FilePath $hiddentarget -PassThru
+        if (-not $p) { exit 1 }
+        Write-Output "started $hiddentarget as process $($p.Id)"
+        exit 0
+    success_criteria: The renamed copy starts.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1027.018-calc.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1027.018-calc.txt") { @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        $hiddentarget = "$env:TEMP\calc" + [char]0x200D + ".exe"
+        Get-Process | Where-Object { $_.Path -eq $hiddentarget } | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+        Remove-Item -LiteralPath $hiddentarget -Force -ErrorAction SilentlyContinue
+      verify: |
+        $hiddentarget = "$env:TEMP\calc" + [char]0x200D + ".exe"
+        if (Test-Path -LiteralPath $hiddentarget) { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1027.018-calc.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1027.018-calc.txt")
+          if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1027.018-calc.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: File, process, registry and environment names containing zero-width or other invisible Unicode characters
+        (U+200B-U+200D, U+2060, U+FEFF); names that look identical to system names but compare differently. Processes
+        started from temp folders with names that render like system binaries.
+      false_positives: Rare; some localisation and copy-paste mistakes add zero-width characters to document names.
+    references:
+      - https://attack.mitre.org/techniques/T1027/018/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.018/T1027.018.yaml

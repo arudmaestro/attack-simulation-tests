@@ -1,0 +1,184 @@
+attack_technique: T1005
+display_name: Data from Local System
+tactics:
+  - collection
+description: Adversaries search local file systems and application databases for data worth taking (documents, databases,
+  notes, configuration) and gather it before exfiltration.
+defenses:
+  - Data loss prevention and file-access auditing on sensitive folders.
+  - Alerting on bulk searches of user folders followed by archiving.
+tests:
+  - id: e1aeb325-8f20-4006-be09-ab3b17311786
+    name: Documents found by extension and zipped
+    description: Searches a folder tree recursively for .doc, .docx and .txt files and compresses what it finds into
+      one zip file, as collection tools do before exfiltration.
+    source:
+      type: art
+      art_guid: d3d9af44-b8ad-4375-8b0a-4bff4b7e419c
+      art_name: Search files of interest and save them to a single zip file (Windows)
+      changes: Searches the user's own profile by default (ART searches all of C:\Users) and takes at most max_files
+        files under 10 MB; the zip goes to a private temp folder instead of ART's folder and stays on the host; success
+        checks the zip holds what was found (or that nothing matched); cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      starting_directory:
+        description: Folder to search.
+        type: path
+        default: $env:USERPROFILE
+      file_extensions:
+        description: Extensions, comma and space separated.
+        type: string
+        default: .doc, .docx, .txt
+      max_files:
+        description: Most files to zip.
+        type: integer
+        default: '50'
+    execute:
+      shell: powershell
+      command: |
+        $fileExtensions = "#{file_extensions}" -split ", "
+        New-Item -Type Directory "$env:TEMP\simtest-T1005" -Force | Out-Null
+        $found = @(Get-ChildItem -Path "#{starting_directory}" -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $fileExtensions -contains $_.Extension.ToLower() -and $_.Length -lt 10MB } | Select-Object -First #{max_files})
+        if ($found.Count -eq 0) { Write-Output "No files found with the specified extensions."; exit 0 }
+        Compress-Archive -Path $found.FullName -DestinationPath "$env:TEMP\simtest-T1005\data.zip" -Force
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $n = [IO.Compression.ZipFile]::OpenRead("$env:TEMP\simtest-T1005\data.zip").Entries.Count
+        Write-Output "$($found.Count) files found, $n zipped"
+        if ($n -lt 1) { exit 1 }
+        exit 0
+      timeout_seconds: 900
+    success_criteria: The zip holds the matching files (or the search found none).
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1005" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1005")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Recursive searches of user folders for document extensions followed by archive creation (Compress-Archive,
+        zip) in temp or staging folders; find over home folders reading file headers; scripts copying application
+        databases.
+      false_positives: Backup and e-discovery tools; they run as known services, not interactive scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1005/T1005.yaml
+
+  - id: 0f6c3a94-6d15-4535-a288-efeef9833c72
+    name: SQLite databases found in a home folder and dumped
+    description: Plants ART's two decoy SQLite databases in the home folder, then searches the home folder for files
+      that start with the SQLite header and dumps every table of each database found.
+    source:
+      type: art
+      art_guid: 00cbb875-7ae4-4cf1-b638-e543fd825300
+      art_name: Find and dump sqlite databases (Linux)
+      changes: The decoys and dump script come from the hash-pinned manifest (ART downloads them from master with
+        curl); the search stays on one file system and dumps at most max_dbs databases; dumps go to a private file
+        and are kept out of reports because real databases (browser history, cookies) are included; cleanup removes
+        the decoys (ART's cleanup misses one) and the dump; success checks the decoy was found.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      max_dbs:
+        description: Most databases to dump.
+        type: integer
+        default: '20'
+    dependencies:
+      - tool: art-t1005-art
+      - tool: art-t1005-gta
+      - tool: art-t1005-sqlite-dump
+      - check: command -v sqlite3 >/dev/null 2>&1 && command -v strings >/dev/null 2>&1
+        shell: sh
+        description: sqlite3 and strings are installed
+    sensitive_output: true
+    execute:
+      shell: bash
+      command: |
+        D="$HOME/simtest-T1005"
+        O="${TMPDIR:-/tmp}/simtest-T1005-dump"
+        mkdir -p "$D" && mkdir -p "$O" && chmod 700 "$O"
+        cp "#{tool:art-t1005-art}" "$D/art"
+        cp "#{tool:art-t1005-gta}" "$D/gta.db"
+        cp "#{tool:art-t1005-sqlite-dump}" "$D/sqlite_dump.sh"
+        chmod +x "$D/sqlite_dump.sh"
+        cd "$HOME" || exit 1
+        find . -xdev -type f ! -executable -exec bash -c 'if [[ "$(head -c 15 "$1" | strings)" == "SQLite format 3" ]]; then echo "$1"; fi' _ {} \; 2>/dev/null | head -n #{max_dbs} > "$O/found.txt"
+        while read -r db; do echo "== $db"; "$D/sqlite_dump.sh" "$db"; done < "$O/found.txt" > "$O/dump.txt" 2>&1
+        echo "$(wc -l < "$O/found.txt") SQLite databases found and dumped (kept in a private file)"
+        grep -q "simtest-T1005/gta.db" "$O/found.txt" || exit 1
+      timeout_seconds: 900
+    success_criteria: The search finds the decoy gta.db and the dump runs.
+    cleanup:
+      shell: sh
+      command: rm -rf "$HOME/simtest-T1005" "${TMPDIR:-/tmp}/simtest-T1005-dump"
+      verify: '[ ! -e "$HOME/simtest-T1005" ] && [ ! -e "${TMPDIR:-/tmp}/simtest-T1005-dump" ]'
+    analyst_notes:
+      triage: Recursive searches of user folders for document extensions followed by archive creation (Compress-Archive,
+        zip) in temp or staging folders; find over home folders reading file headers; scripts copying application
+        databases. sqlite3 run by scripts against many databases.
+      false_positives: Backup and e-discovery tools; they run as known services, not interactive scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1005/T1005.yaml
+
+  - id: 830d8b5c-de26-4798-a413-4bc1f880b16e
+    name: Apple Notes database copied through Finder with AppleScript
+    description: Has Finder copy the Apple Notes database (NoteStore.sqlite and its -shm and -wal files) out of the
+      Notes group container with osascript.
+    source:
+      type: art
+      art_guid: cfb6d400-a269-4c06-a347-6d88d584d5f7
+      art_name: Copy Apple Notes database files using AppleScript
+      changes: Copies into a private folder instead of world-readable /private/tmp, and cleanup deletes the copies
+        (ART's cleanup quotes its wildcard, so it deletes nothing); the first run may need you to allow your terminal
+        to control Finder; success checks the database was copied.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -e "$HOME/Library/Group Containers/group.com.apple.notes/NoteStore.sqlite" ]'
+        shell: sh
+        description: Apple Notes has a database for this user
+    execute:
+      shell: sh
+      command: |
+        D="${TMPDIR:-/tmp}/simtest-T1005-notes"
+        mkdir -p "$D" && chmod 700 "$D"
+        osascript -e 'tell application "Finder"' -e "set destinationFolderPath to POSIX file \"$D\"" -e 'set notesFolderPath to (path to home folder as text) & "Library:Group Containers:group.com.apple.notes:"' -e 'set notesFolder to folder notesFolderPath' -e 'set notesFiles to {file "NoteStore.sqlite", file "NoteStore.sqlite-shm", file "NoteStore.sqlite-wal"} of notesFolder' -e 'repeat with aFile in notesFiles' -e 'duplicate aFile to folder destinationFolderPath with replacing' -e 'end' -e 'end tell' || exit 1
+        [ -s "$D/NoteStore.sqlite" ] || exit 1
+      timeout_seconds: 180
+    success_criteria: NoteStore.sqlite is copied.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1005-notes"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1005-notes" ]'
+    analyst_notes:
+      triage: Recursive searches of user folders for document extensions followed by archive creation (Compress-Archive,
+        zip) in temp or staging folders; find over home folders reading file headers; scripts copying application
+        databases. osascript driving Finder to copy files out of ~/Library/Group Containers.
+      false_positives: Backup and e-discovery tools; they run as known services, not interactive scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1005/T1005.yaml

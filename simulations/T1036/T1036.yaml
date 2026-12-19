@@ -1,0 +1,186 @@
+attack_technique: T1036
+display_name: Masquerading
+tactics:
+  - stealth
+description: 'Adversaries make malicious files and processes look legitimate: copying trusted binaries to new places,
+  disguising executables as documents, and restoring the real extension only when it is time to run.'
+defenses:
+  - Application control by path and signature.
+  - Alerting on system binaries running from unusual folders and on file content that does not match the extension.
+tests:
+  - id: bd7c9066-560d-43ef-bf02-09a57c8cb0ce
+    name: cmd.exe copied to ProgramData and run from there
+    description: Copies cmd.exe to %ProgramData% and runs the copy, so a trusted name runs from an unusual folder.
+    source:
+      type: art
+      art_guid: 51005ac7-52e2-45e0-bdab-d17c6d4916cd
+      art_name: System File Copied to Unusual Location
+      changes: The copy runs a short command and exits instead of staying open (ART then stops every cmd.exe on the
+        host, including the runner's); skipped if %ProgramData%\cmd.exe already exists; success checks the copy ran
+        from %ProgramData%; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:ALLUSERSPROFILE\cmd.exe") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: '%ProgramData%\cmd.exe does not exist yet'
+    execute:
+      shell: powershell
+      command: |
+        Copy-Item "$env:windir\System32\cmd.exe" -Destination "$env:ALLUSERSPROFILE\cmd.exe"
+        $p = Start-Process -FilePath "$env:ALLUSERSPROFILE\cmd.exe" -ArgumentList "/c ping -n 3 127.0.0.1 >nul" -PassThru -WindowStyle Hidden
+        $p.WaitForExit(15000) | Out-Null
+        if ($p.ExitCode -ne 0) { exit 1 }
+        Write-Output "cmd.exe ran from $env:ALLUSERSPROFILE as process $($p.Id)"
+        exit 0
+    success_criteria: The copy of cmd.exe runs from %ProgramData% and exits 0.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:ALLUSERSPROFILE\cmd.exe" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:ALLUSERSPROFILE\cmd.exe") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: System binaries (cmd.exe, rundll32.exe, esentutl.exe copies) running from user-writable folders; files
+        whose content does not match their extension (a PE named .pdf or .txt); esentutl /y used to copy non-database
+        files.
+      false_positives: Portable software and some installers copy system tools; documents that are really executables
+        are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1036/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036/T1036.yaml
+
+  - id: e82b679a-e0e5-42cb-aebb-22e7d593f892
+    name: DLL disguised as a PDF run from a zip in Downloads
+    description: Extracts ART's zip into the Downloads folder and runs its README.cmd, which renames 2.pdf (really
+      a DLL) to 2.dll and runs it with rundll32; the DLL starts the calculator.
+    source:
+      type: art
+      art_guid: 4449c89b-ec82-43a4-89c1-91e2f1abeecc
+      art_name: Malware Masquerading and Execution from Zip File
+      changes: The zip comes from the hash-pinned manifest (ART downloads it from master); extracts into its own Downloads
+        subfolder; skipped if that folder exists or the Visual C++ runtime the DLL needs is missing; cleanup stops
+        only processes the test started (ART stops every Calculator); success checks a calculator started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1036-zip
+      - check: if (Test-Path "$env:USERPROFILE\Downloads\simtest-T1036") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The Downloads\simtest-T1036 folder does not exist yet
+      - check: if (Test-Path "$env:SystemRoot\System32\vcruntime140.dll") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The Visual C++ 2015-2022 runtime (vcruntime140.dll) is installed
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name rundll32 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1036-rundll32.txt"
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1036-calc.txt"
+        Expand-Archive -Path "#{tool:art-t1036-zip}" -DestinationPath "$env:USERPROFILE\Downloads\simtest-T1036" -Force
+        Set-Location "$env:USERPROFILE\Downloads\simtest-T1036"
+        cmd /c "$env:USERPROFILE\Downloads\simtest-T1036\README.cmd" > $null 2> $null
+        $n = 0
+        for ($i = 0; $i -lt 15; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1036-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        Set-Location $env:TEMP
+        if ($n -lt 1) { Write-Error "no calculator started"; exit 1 }
+        exit 0
+    success_criteria: A calculator starts within 15 seconds.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1036-rundll32.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1036-rundll32.txt") { @(Get-Process -Name rundll32 -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        $before = @(Get-Content "$env:TEMP\simtest-T1036-calc.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1036-calc.txt") { @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:USERPROFILE\Downloads\simtest-T1036" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:USERPROFILE\Downloads\simtest-T1036") { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1036-rundll32.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1036-rundll32.txt")
+          if (@(Get-Process -Name rundll32 -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1036-rundll32.txt" -Force
+        }
+        if (Test-Path "$env:TEMP\simtest-T1036-calc.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1036-calc.txt")
+          if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1036-calc.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: System binaries (cmd.exe, rundll32.exe, esentutl.exe copies) running from user-writable folders; files
+        whose content does not match their extension (a PE named .pdf or .txt); esentutl /y used to copy non-database
+        files. rundll32 loading DLLs from Downloads; batch files that rename .pdf to .dll.
+      false_positives: Portable software and some installers copy system tools; documents that are really executables
+        are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1036/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036/T1036.yaml
+
+  - id: 85d290d8-335a-4a1f-a0ef-ec58d4ddc0b3
+    name: Payload's real extension restored with esentutl /y
+    description: Writes a stand-in payload as payload.txt in a Public Libraries staging folder and copies it to payload.exe
+      with esentutl /y /o, the way loaders restore an executable's real extension after it arrives disguised.
+    source:
+      type: art
+      art_guid: ba3f1b66-0c42-4cef-b316-12cff72b70db
+      art_name: Masquerading File Extension Restoration via PowerShell and esentutl
+      changes: Uses its own staging folder, skipped if it exists, so cleanup can remove it whole (ART removes the
+        folder only when empty); success checks payload.exe was written by esentutl.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "C:\Users\Public\Libraries\simtest-staging") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The staging folder does not exist yet
+    execute:
+      shell: powershell
+      command: |
+        $WorkDir = "C:\Users\Public\Libraries\simtest-staging"
+        New-Item -ItemType Directory -Path $WorkDir -Force | Out-Null
+        $SourceFile = Join-Path $WorkDir "payload.txt"
+        $DestFile = Join-Path $WorkDir "payload.exe"
+        "This is actually a malicious executable" | Out-File -FilePath $SourceFile -Encoding ascii -Force
+        $null = & "esentutl.exe" /y $SourceFile /d $DestFile /o 2>&1
+        if (-not (Test-Path -Path $DestFile)) { Write-Error "esentutl copy failed"; exit 1 }
+        Write-Output "copied payload.txt to payload.exe with esentutl"
+        exit 0
+    success_criteria: payload.exe exists after the esentutl copy.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "C:\Users\Public\Libraries\simtest-staging" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "C:\Users\Public\Libraries\simtest-staging")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: System binaries (cmd.exe, rundll32.exe, esentutl.exe copies) running from user-writable folders; files
+        whose content does not match their extension (a PE named .pdf or .txt); esentutl /y used to copy non-database
+        files.
+      false_positives: Portable software and some installers copy system tools; documents that are really executables
+        are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1036/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036/T1036.yaml

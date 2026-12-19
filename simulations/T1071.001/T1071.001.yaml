@@ -1,0 +1,161 @@
+attack_technique: T1071.001
+display_name: 'Application Layer Protocol: Web Protocols'
+tactics:
+  - command-and-control
+description: Adversaries use HTTP and HTTPS for command and control so their traffic blends in with ordinary web
+  browsing.
+defenses:
+  - Web proxies that log user agents and block known-bad ones.
+  - TLS inspection and allow-listing for servers that should not browse.
+tests:
+  - id: c6bde79b-9cc6-478a-a60c-c600a495e5cb
+    name: Web requests with malware user agents from PowerShell
+    description: Requests a web page four times with Invoke-WebRequest, each time with a user agent string known from
+      malware.
+    source:
+      type: art
+      art_guid: 81c13829-f6c9-45b8-85a6-053366d55297
+      art_name: Malicious User Agents - Powershell
+      changes: Success checks the server answered at least one request (ART does not check).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      domain:
+        description: Web server to request.
+        type: string
+        default: www.google.com
+    execute:
+      shell: powershell
+      command: |
+        $ok = 0
+        try { Invoke-WebRequest "#{domain}" -UserAgent 'HttpBrowser/1.0' -UseBasicParsing -TimeoutSec 10 | Out-Null; $ok++ } catch { if ($_.Exception.Response) { $ok++ } }
+        try { Invoke-WebRequest "#{domain}" -UserAgent 'Wget/1.9+cvs-stable (Red Hat modified)' -UseBasicParsing -TimeoutSec 10 | Out-Null; $ok++ } catch { if ($_.Exception.Response) { $ok++ } }
+        try { Invoke-WebRequest "#{domain}" -UserAgent 'Opera/8.81 (Windows NT 6.0; U; en)' -UseBasicParsing -TimeoutSec 10 | Out-Null; $ok++ } catch { if ($_.Exception.Response) { $ok++ } }
+        try { Invoke-WebRequest "#{domain}" -UserAgent '*<|>*' -UseBasicParsing -TimeoutSec 10 | Out-Null; $ok++ } catch { if ($_.Exception.Response) { $ok++ } }
+        Write-Output "$ok of 4 requests answered"
+        if ($ok -lt 1) { exit 1 }
+        exit 0
+    success_criteria: At least one request is answered.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: HTTP requests with user agents tied to malware families or old tools (HttpBrowser/1.0, Wget/1.9+cvs,
+        Opera/8.81 on Windows NT 6.0, *<|>*) in proxy and firewall logs.
+      false_positives: Old embedded devices and scanners can send unusual user agents; these exact strings are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1071/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1071.001/T1071.001.yaml
+
+  - id: c7940f60-f29f-4b8a-9c01-18886b25bb76
+    name: Web requests with malware user agents from curl.exe
+    description: Requests a web page four times with Windows' curl.exe, each time with a user agent string known from
+      malware.
+    source:
+      type: art
+      art_guid: dc3488b0-08c7-4fea-b585-905c83b48180
+      art_name: Malicious User Agents - CMD
+      changes: Success checks the server answered at least one request (ART does not check).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      domain:
+        description: Web server to request.
+        type: string
+        default: www.google.com
+      curl_path:
+        description: curl.exe.
+        type: path
+        default: C:\Windows\System32\curl.exe
+    dependencies:
+      - check: if (Test-Path "#{curl_path}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: curl.exe is present (Windows 10 1803 and later)
+    execute:
+      shell: cmd
+      command: |
+        set ok=0
+        "#{curl_path}" -s -o nul -A "HttpBrowser/1.0" -m 10 #{domain} && set /a ok+=1 >nul
+        "#{curl_path}" -s -o nul -A "Wget/1.9+cvs-stable (Red Hat modified)" -m 10 #{domain} && set /a ok+=1 >nul
+        "#{curl_path}" -s -o nul -A "Opera/8.81 (Windows NT 6.0; U; en)" -m 10 #{domain} && set /a ok+=1 >nul
+        "#{curl_path}" -s -o nul -A "*<|>*" -m 10 #{domain} && set /a ok+=1 >nul
+        echo %ok% of 4 requests answered
+        if %ok%==0 exit /b 1
+        exit /b 0
+    success_criteria: At least one request is answered.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: HTTP requests with user agents tied to malware families or old tools (HttpBrowser/1.0, Wget/1.9+cvs,
+        Opera/8.81 on Windows NT 6.0, *<|>*) in proxy and firewall logs.
+      false_positives: Old embedded devices and scanners can send unusual user agents; these exact strings are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1071/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1071.001/T1071.001.yaml
+
+  - id: a7816d7d-cac0-4481-b819-8710ce9ae2f7
+    name: Web requests with malware user agents from curl
+    description: Requests a web page four times with curl, each time with a user agent string known from malware.
+    source:
+      type: art
+      art_guid: 2d7c471a-e887-4b78-b0dc-b0df1f2e0658
+      art_name: Malicious User Agents - Nix
+      changes: Success checks the server answered at least one request (ART does not check).
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      domain:
+        description: Web server to request.
+        type: string
+        default: www.google.com
+    dependencies:
+      - check: command -v curl >/dev/null 2>&1
+        shell: sh
+        description: curl is installed
+    execute:
+      shell: sh
+      command: |
+        ok=0
+        curl -s -o /dev/null -A "HttpBrowser/1.0" -m 10 "#{domain}" && ok=$((ok + 1))
+        curl -s -o /dev/null -A "Wget/1.9+cvs-stable (Red Hat modified)" -m 10 "#{domain}" && ok=$((ok + 1))
+        curl -s -o /dev/null -A "Opera/8.81 (Windows NT 6.0; U; en)" -m 10 "#{domain}" && ok=$((ok + 1))
+        curl -s -o /dev/null -A "*<|>*" -m 10 "#{domain}" && ok=$((ok + 1))
+        echo "$ok of 4 requests answered"
+        [ "$ok" -gt 0 ] || exit 1
+    success_criteria: At least one request is answered.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: HTTP requests with user agents tied to malware families or old tools (HttpBrowser/1.0, Wget/1.9+cvs,
+        Opera/8.81 on Windows NT 6.0, *<|>*) in proxy and firewall logs.
+      false_positives: Old embedded devices and scanners can send unusual user agents; these exact strings are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1071/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1071.001/T1071.001.yaml

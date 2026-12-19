@@ -1,0 +1,201 @@
+attack_technique: T1053.006
+display_name: 'Scheduled Task/Job: Systemd Timers'
+tactics:
+  - execution
+  - persistence
+  - privilege-escalation
+description: Adversaries create systemd timers, persistent or transient, to run their code on a schedule as root
+  or as a user.
+defenses:
+  - Monitoring unit directories and systemd-run use.
+  - Reviewing systemctl list-timers --all for unknown timers.
+tests:
+  - id: 795917b5-f572-46d9-8661-4cfae8f8d63e
+    name: System service and timer that runs it every minute
+    description: Writes a service unit and a timer unit that triggers it every minute, enables and starts the timer,
+      and waits for it to fire.
+    source:
+      type: art
+      art_guid: f4983098-bb13-44fb-9b2c-46149961807b
+      art_name: Create Systemd Service and Timer
+      changes: Reloads systemd before starting the timer (ART starts it first); the marker goes to a root-only folder;
+        uses SimTest unit names; success checks the timer fired; cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      path_to_systemd_service:
+        description: Service unit file.
+        type: path
+        default: /etc/systemd/system/simtest-timer.service
+      path_to_systemd_timer:
+        description: Timer unit file.
+        type: path
+        default: /etc/systemd/system/simtest-timer.timer
+      systemd_service_name:
+        description: Service unit name.
+        type: string
+        default: simtest-timer.service
+      systemd_timer_name:
+        description: Timer unit name.
+        type: string
+        default: simtest-timer.timer
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -d /run/systemd/system ]'
+        shell: sh
+        description: systemd is the init system
+    execute:
+      shell: bash
+      command: |
+        mkdir -p /var/tmp/simtest-T1053.006 && chmod 700 /var/tmp/simtest-T1053.006
+        cat > "#{path_to_systemd_service}" <<EOF
+        [Unit]
+        Description=SimTest systemd timer service
+        [Service]
+        Type=oneshot
+        ExecStart=/bin/touch /var/tmp/simtest-T1053.006/marker
+        EOF
+        cat > "#{path_to_systemd_timer}" <<EOF
+        [Unit]
+        Description=Runs the SimTest timer service
+        Requires=#{systemd_service_name}
+        [Timer]
+        Unit=#{systemd_service_name}
+        OnCalendar=*-*-* *:*:00
+        [Install]
+        WantedBy=timers.target
+        EOF
+        systemctl daemon-reload
+        systemctl enable --now "#{systemd_timer_name}" || exit 1
+        for i in $(seq 1 75); do [ -e /var/tmp/simtest-T1053.006/marker ] && break; sleep 1; done
+        [ -e /var/tmp/simtest-T1053.006/marker ] || exit 1
+      timeout_seconds: 180
+    success_criteria: The timer fires within 75 seconds and its service writes the marker.
+    cleanup:
+      shell: bash
+      command: |
+        systemctl disable --now "#{systemd_timer_name}" 2>/dev/null
+        systemctl stop "#{systemd_service_name}" 2>/dev/null
+        rm -f "#{path_to_systemd_service}" "#{path_to_systemd_timer}"
+        systemctl daemon-reload
+        rm -rf /var/tmp/simtest-T1053.006
+      verify: '[ ! -e "#{path_to_systemd_timer}" ] && [ ! -e "#{path_to_systemd_service}" ] && [ ! -e /var/tmp/simtest-T1053.006
+        ] && ! systemctl is-active --quiet "#{systemd_timer_name}"'
+    analyst_notes:
+      triage: New .timer units, systemd-run --on-calendar or --on-active by users or scripts, timers that run shells
+        or interpreters, and transient units with unusual names (systemctl list-timers --all).
+      false_positives: Packages install timers (apt-daily, logrotate, fstrim); they come from package files, not ad
+        hoc commands.
+    references:
+      - https://attack.mitre.org/techniques/T1053/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.006/T1053.006.yaml
+
+  - id: 6f08f0eb-f3b2-432d-9f16-6591cf9ebc51
+    name: Transient user timer created with systemd-run --user
+    description: 'Creates a transient user service and timer with systemd-run --user --on-calendar that appends the
+      date and user name to a log every minute: no unit file is written to disk.'
+    source:
+      type: art
+      art_guid: 3de33f5b-62e5-4e63-a2a0-6fd8808c80ec
+      art_name: Create a user level transient systemd service and timer
+      changes: The log goes to a private folder instead of /tmp/log, which other programs may use; uses a SimTest
+        unit name; success checks the timer is listed; cleanup stops both units and verifies.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1
+        shell: sh
+        description: systemd-run exists and a systemd user manager is running
+    execute:
+      shell: sh
+      command: |
+        D="${TMPDIR:-/tmp}/simtest-T1053.006-user"
+        mkdir -p "$D" && chmod 700 "$D"
+        systemd-run --user --unit=SimTest-T1053-006 --on-calendar '*:0/1' /bin/sh -c "echo \"\$(date) \$(whoami)\" >> $D/log" || exit 1
+        systemctl --user list-timers --all | grep -q SimTest-T1053-006 || exit 1
+    success_criteria: systemctl --user list-timers shows the transient timer.
+    cleanup:
+      shell: sh
+      command: |
+        systemctl --user stop SimTest-T1053-006.timer SimTest-T1053-006.service 2>/dev/null
+        systemctl --user reset-failed SimTest-T1053-006.service 2>/dev/null
+        rm -rf "${TMPDIR:-/tmp}/simtest-T1053.006-user"
+      verify: '! systemctl --user list-timers --all | grep -q SimTest-T1053-006 && [ ! -e "${TMPDIR:-/tmp}/simtest-T1053.006-user"
+        ]'
+    analyst_notes:
+      triage: New .timer units, systemd-run --on-calendar or --on-active by users or scripts, timers that run shells
+        or interpreters, and transient units with unusual names (systemctl list-timers --all).
+      false_positives: Packages install timers (apt-daily, logrotate, fstrim); they come from package files, not ad
+        hoc commands.
+    references:
+      - https://attack.mitre.org/techniques/T1053/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.006/T1053.006.yaml
+
+  - id: 8841bfa2-34e7-4dae-9a4b-16a2bd51c62a
+    name: Transient system timer created with systemd-run
+    description: Creates a transient system service and timer with systemd-run --on-calendar that appends the date
+      and user name (root) to a log every minute, without writing a unit file.
+    source:
+      type: art
+      art_guid: d3eda496-1fc0-49e9-aff5-3bec5da9fa22
+      art_name: Create a system level transient systemd service and timer
+      changes: The log goes to a root-only folder instead of /tmp/log; uses a SimTest unit name; success checks the
+        timer is listed; cleanup stops both units and verifies.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: command -v systemd-run >/dev/null 2>&1
+        shell: sh
+        description: systemd-run exists
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /var/tmp/simtest-T1053.006-system && chmod 700 /var/tmp/simtest-T1053.006-system
+        systemd-run --unit=SimTest-T1053-006 --on-calendar '*:0/1' /bin/sh -c "echo \"\$(date) \$(whoami)\" >> /var/tmp/simtest-T1053.006-system/log" || exit 1
+        systemctl list-timers --all | grep -q SimTest-T1053-006 || exit 1
+    success_criteria: systemctl list-timers shows the transient timer.
+    cleanup:
+      shell: sh
+      command: |
+        systemctl stop SimTest-T1053-006.timer SimTest-T1053-006.service 2>/dev/null
+        systemctl reset-failed SimTest-T1053-006.service 2>/dev/null
+        rm -rf /var/tmp/simtest-T1053.006-system
+      verify: '! systemctl list-timers --all | grep -q SimTest-T1053-006 && [ ! -e /var/tmp/simtest-T1053.006-system
+        ]'
+    analyst_notes:
+      triage: New .timer units, systemd-run --on-calendar or --on-active by users or scripts, timers that run shells
+        or interpreters, and transient units with unusual names (systemctl list-timers --all).
+      false_positives: Packages install timers (apt-daily, logrotate, fstrim); they come from package files, not ad
+        hoc commands.
+    references:
+      - https://attack.mitre.org/techniques/T1053/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.006/T1053.006.yaml

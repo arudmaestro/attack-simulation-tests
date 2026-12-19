@@ -1,0 +1,188 @@
+attack_technique: T1078.001
+display_name: 'Valid Accounts: Default Accounts'
+tactics:
+  - initial-access
+  - persistence
+  - privilege-escalation
+  - stealth
+description: Adversaries enable or use built-in default accounts (Guest, Administrator, vendor defaults) because
+  they exist everywhere and draw less attention than new accounts.
+defenses:
+  - Keeping Guest disabled by policy and alerting when it changes.
+  - Renaming or disabling default administrator accounts and using LAPS.
+tests:
+  - id: 3d5fe69a-5937-4f4a-a23d-c292c1025181
+    name: Guest account enabled, made an administrator and allowed to use RDP
+    description: 'Enables the built-in Guest account, gives it a password, adds it to Administrators and Remote Desktop
+      Users, and allows Remote Desktop connections: a backdoor that blends in with a default account.'
+    source:
+      type: art
+      art_guid: 99747561-ed8d-47f2-9c91-1e5fde1ed6e0
+      art_name: Enable Guest account with RDP capability and admin privileges
+      changes: Finds Guest and the two groups by their well-known SIDs, so it works on non-English Windows (ART uses
+        English names); the password is random for each run (ART uses Password123!); runs only when Guest starts disabled
+        and in neither group, and cleanup puts both groups and the account state back; the runner saves and restores
+        the two Remote Desktop values (ART leaves RDP enabled unless asked); success checks Guest is enabled and in
+        both groups. The password Guest is given cannot be put back; the account is disabled again.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |
+          $g = (Get-LocalUser | Where-Object { $_.SID.Value -like "*-501" }).Name
+          $adm = (Get-LocalGroup | Where-Object { $_.SID.Value -eq "S-1-5-32-544" }).Name
+          $rdp = (Get-LocalGroup | Where-Object { $_.SID.Value -eq "S-1-5-32-555" }).Name
+          if ((Get-LocalUser -Name $g).Enabled) { exit 1 }
+          if (Get-LocalGroupMember -Group $adm | Where-Object { $_.SID.Value -like "*-501" }) { exit 1 }
+          if (Get-LocalGroupMember -Group $rdp | Where-Object { $_.SID.Value -like "*-501" }) { exit 1 }
+          exit 0
+        shell: powershell
+        description: The Guest account is disabled and in neither Administrators nor Remote Desktop Users (so cleanup
+          can put it back exactly)
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server
+        value: fDenyTSConnections
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server
+        value: AllowTSConnections
+    execute:
+      shell: powershell
+      command: |
+        $g = (Get-LocalUser | Where-Object { $_.SID.Value -like "*-501" }).Name
+        $adm = (Get-LocalGroup | Where-Object { $_.SID.Value -eq "S-1-5-32-544" }).Name
+        $rdp = (Get-LocalGroup | Where-Object { $_.SID.Value -eq "S-1-5-32-555" }).Name
+        $pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 20 | ForEach-Object { [char]$_ }) + "!a1"
+        net user $g /active:yes
+        net user $g $pw | Out-Null
+        net localgroup $adm $g /add
+        net localgroup $rdp $g /add
+        reg add "hklm\system\CurrentControlSet\Control\Terminal Server" /v fDenyTSConnections /t REG_DWORD /d 0 /f
+        reg add "hklm\system\CurrentControlSet\Control\Terminal Server" /v AllowTSConnections /t REG_DWORD /d 0x1 /f
+        if (-not (Get-LocalUser -Name $g).Enabled) { exit 1 }
+        if (-not (Get-LocalGroupMember -Group $adm | Where-Object { $_.SID.Value -like "*-501" })) { exit 1 }
+        if (-not (Get-LocalGroupMember -Group $rdp | Where-Object { $_.SID.Value -like "*-501" })) { exit 1 }
+        exit 0
+    success_criteria: Guest is enabled and a member of Administrators and Remote Desktop Users.
+    cleanup:
+      shell: powershell
+      command: |
+        $g = (Get-LocalUser | Where-Object { $_.SID.Value -like "*-501" }).Name
+        $adm = (Get-LocalGroup | Where-Object { $_.SID.Value -eq "S-1-5-32-544" }).Name
+        $rdp = (Get-LocalGroup | Where-Object { $_.SID.Value -eq "S-1-5-32-555" }).Name
+        net user $g /active:no | Out-Null
+        net localgroup $adm $g /delete 2>&1 | Out-Null
+        net localgroup $rdp $g /delete 2>&1 | Out-Null
+      verify: |
+        $g = (Get-LocalUser | Where-Object { $_.SID.Value -like "*-501" }).Name
+        $adm = (Get-LocalGroup | Where-Object { $_.SID.Value -eq "S-1-5-32-544" }).Name
+        $rdp = (Get-LocalGroup | Where-Object { $_.SID.Value -eq "S-1-5-32-555" }).Name
+        if ((Get-LocalUser -Name $g).Enabled) { exit 1 }
+        if (Get-LocalGroupMember -Group $adm | Where-Object { $_.SID.Value -like "*-501" }) { exit 1 }
+        if (Get-LocalGroupMember -Group $rdp | Where-Object { $_.SID.Value -like "*-501" }) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: The built-in Guest account (RID 501) being enabled, given a password, added to Administrators or Remote
+        Desktop Users (events 4722, 4724, 4732); fDenyTSConnections set to 0; macOS guest account turned on with sysadminctl.
+      false_positives: Almost never legitimate on managed hosts; kiosks may use a guest account by design.
+    references:
+      - https://attack.mitre.org/techniques/T1078/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1078.001/T1078.001.yaml
+
+  - id: 214781f0-38b6-49b8-90c5-c4c6d12ac8e3
+    name: Guest account enabled
+    description: Enables the built-in Guest account with net user /active:yes.
+    source:
+      type: art
+      art_guid: aa6cb8c4-b582-4f8e-b677-37733914abda
+      art_name: Activate Guest Account
+      changes: Finds Guest by its well-known SID; runs only when Guest starts disabled, so cleanup disabling it restores
+        the original state; success checks Guest is enabled.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |-
+          $g = (Get-LocalUser | Where-Object { $_.SID.Value -like "*-501" }).Name
+          if ((Get-LocalUser -Name $g).Enabled) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The Guest account is disabled
+    execute:
+      shell: powershell
+      command: |
+        $g = (Get-LocalUser | Where-Object { $_.SID.Value -like "*-501" }).Name
+        net user $g /active:yes
+        if (-not (Get-LocalUser -Name $g).Enabled) { exit 1 }
+        exit 0
+    success_criteria: Guest is enabled.
+    cleanup:
+      shell: powershell
+      command: |
+        $g = (Get-LocalUser | Where-Object { $_.SID.Value -like "*-501" }).Name
+        net user $g /active:no | Out-Null
+      verify: |-
+        $g = (Get-LocalUser | Where-Object { $_.SID.Value -like "*-501" }).Name
+        if ((Get-LocalUser -Name $g).Enabled) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: The built-in Guest account (RID 501) being enabled, given a password, added to Administrators or Remote
+        Desktop Users (events 4722, 4724, 4732); fDenyTSConnections set to 0; macOS guest account turned on with sysadminctl.
+      false_positives: Almost never legitimate on managed hosts; kiosks may use a guest account by design.
+    references:
+      - https://attack.mitre.org/techniques/T1078/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1078.001/T1078.001.yaml
+
+  - id: 773418ee-e3b5-46c0-b391-237fceebe27e
+    name: Guest account turned on with sysadminctl
+    description: Turns on the macOS guest account with sysadminctl -guestAccount on.
+    source:
+      type: art
+      art_guid: 0315bdff-4178-47e9-81e4-f31a6d23f7e4
+      art_name: Enable Guest Account on macOS
+      changes: Runs only when the guest account starts off, so turning it off in cleanup restores the original state;
+        success checks sysadminctl reports it enabled.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: sysadminctl -guestAccount status 2>&1 | grep -qi "disabled"
+        shell: sh
+        description: The guest account is off
+    execute:
+      shell: sh
+      command: |
+        sysadminctl -guestAccount on
+        sysadminctl -guestAccount status 2>&1 | grep -qi "enabled" || exit 1
+    success_criteria: sysadminctl reports the guest account enabled.
+    cleanup:
+      shell: sh
+      command: sysadminctl -guestAccount off
+      verify: sysadminctl -guestAccount status 2>&1 | grep -qi "disabled"
+    analyst_notes:
+      triage: The built-in Guest account (RID 501) being enabled, given a password, added to Administrators or Remote
+        Desktop Users (events 4722, 4724, 4732); fDenyTSConnections set to 0; macOS guest account turned on with sysadminctl.
+      false_positives: Almost never legitimate on managed hosts; kiosks may use a guest account by design.
+    references:
+      - https://attack.mitre.org/techniques/T1078/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1078.001/T1078.001.yaml

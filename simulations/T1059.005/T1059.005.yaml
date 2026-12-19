@@ -1,0 +1,235 @@
+attack_technique: T1059.005
+display_name: 'Command and Scripting Interpreter: Visual Basic'
+tactics:
+  - execution
+description: Adversaries run VBScript (cscript, wscript, mshta) and VBA macros in Office documents; VBA can call
+  Windows APIs directly and host other scripting engines.
+defenses:
+  - Blocking macros from the internet and disabling VBScript where possible.
+  - Attack surface reduction rules for Office child processes and Win32 API calls from macros.
+tests:
+  - id: 31ec942c-521b-4d52-a1b7-3a0d5afddd7a
+    name: VBScript run with cscript to gather computer information
+    description: Runs ART's sys_info.vbs with cscript; it reads the domain, computer name, manufacturer and model
+      from WMI.
+    source:
+      type: art
+      art_guid: 1620de42-160a-4fe5-bbaf-d3fef0181ce9
+      art_name: Visual Basic script execution to gather local computer information
+      changes: The script comes from the hash-pinned manifest; success checks it printed the computer name; cleanup
+        is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1059-005-sysinfo
+    execute:
+      shell: powershell
+      command: |
+        cscript //nologo "#{tool:art-t1059-005-sysinfo}" > "$env:TEMP\simtest-T1059.005.out.txt"
+        Get-Content "$env:TEMP\simtest-T1059.005.out.txt"
+        if (-not (Select-String -Path "$env:TEMP\simtest-T1059.005.out.txt" -SimpleMatch "Computer Name:" -Quiet)) { exit 1 }
+        exit 0
+    success_criteria: The output lists the computer name.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1059.005.out.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1059.005.out.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: cscript or wscript running .vbs files from user folders; Office applications starting mshta.exe (the
+        32-bit ScriptControl host trick) or reading process memory from VBA; VBScript.Encode (#@~^) content.
+      false_positives: Logon and inventory scripts use cscript; Office macros that spawn mshta or use ScriptControl
+        are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1059/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.005/T1059.005.yaml
+
+  - id: 4e73f9c8-7a58-4c93-aa61-4fb9ca07a25a
+    name: Encoded VBScript run from a Word macro through a 32-bit ScriptControl host
+    description: 'Adds ART''s macro to a Word document and runs it: the macro starts a hidden 32-bit mshta.exe to
+      host the ScriptControl object and runs VBScript.Encode (#@~^) code in it, a trick for running 32-bit scripting
+      components from 64-bit Office.'
+    source:
+      type: art
+      art_guid: e8209d5f-e42d-45e6-9c2f-633ac4f1eefa
+      art_name: Encoded VBS code execution
+      changes: The macro comes from the hash-pinned manifest and is added to a new Word document through COM with
+        trust access to the VBA object model turned on only for the run (ART's Invoke-MalDoc is downloaded from master
+        and run with IEX); the macro runs in a separate PowerShell so a dialog from the encoded code cannot hang the
+        test; success checks the 32-bit mshta host started; cleanup stops only the processes the test started and
+        turns trust access back off.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1059-005-macro-encoded
+      - check: try { $a = New-Object -ComObject "Word.Application"; $p = $a.Path; $a.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($a);
+          if ($p -like "*(x86)*") { exit 1 } else { exit 0 } } catch { exit 1 }
+        shell: powershell
+        description: 64-bit Microsoft Word is installed
+      - check: |-
+          $on = Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | Where-Object {
+              (Get-ItemProperty -Path "$($_.PSPath)\Word\Security" -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM -eq 1 }
+          if ($on) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Trust access to the VBA project object model (AccessVBOM) is not already enabled
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name WINWORD -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1059.005-word.txt"
+        Get-Process -Name mshta -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1059.005-mshta.txt"
+        $f = "$env:TEMP\simtest-T1059.005-macro.ps1"
+        Set-Content -Path $f -Value @'
+        $app = New-Object -ComObject "Word.Application"
+        $key = "HKCU:\Software\Microsoft\Office\$($app.Version)\Word\Security"
+        if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+        Set-ItemProperty -Path $key -Name AccessVBOM -Value 1
+        try {
+          $doc = $app.Documents.Add()
+          $comp = $doc.VBProject.VBComponents.Add(1)
+          $comp.CodeModule.AddFromString((Get-Content -Raw "#{tool:art-t1059-005-macro-encoded}"))
+          $app.Run("Exec")
+          $doc.Close(0)
+        } finally {
+          $app.Quit()
+          Remove-ItemProperty -Path $key -Name AccessVBOM -ErrorAction SilentlyContinue
+          [void][Runtime.InteropServices.Marshal]::ReleaseComObject($app)
+        }
+        '@
+        $p = Start-Process -FilePath powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$f`"" -PassThru -WindowStyle Hidden
+        $p.Id | Set-Content "$env:TEMP\simtest-T1059.005-runner.txt"
+        $seen = $false
+        for ($i = 0; $i -lt 60 -and -not $seen; $i++) { Start-Sleep -Seconds 1; $seen = [bool](Get-CimInstance Win32_Process -Filter "Name = 'mshta.exe'" | Where-Object { $_.CommandLine -like "*x86Host*" }) }
+        $p.WaitForExit(30000) | Out-Null
+        if (-not $seen) { Write-Error "the macro did not start the 32-bit mshta host (blocked?)"; exit 1 }
+        Write-Output "the macro started the 32-bit mshta ScriptControl host"
+        exit 0
+      timeout_seconds: 300
+    success_criteria: The macro starts the hidden 32-bit mshta.exe host within 60 seconds.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1059.005-word.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1059.005-word.txt") { @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        $before = @(Get-Content "$env:TEMP\simtest-T1059.005-mshta.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1059.005-mshta.txt") { @(Get-Process -Name mshta -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        $r = "$env:TEMP\simtest-T1059.005-runner.txt"
+        if (Test-Path $r) { Stop-Process -Id (Get-Content $r) -Force -ErrorAction SilentlyContinue; Remove-Item $r -Force }
+        Remove-Item "$env:TEMP\simtest-T1059.005-macro.ps1" -Force -ErrorAction SilentlyContinue
+        Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | ForEach-Object { Remove-ItemProperty -Path "$($_.PSPath)\Word\Security" -Name AccessVBOM -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1059.005-macro.ps1") { exit 1 }
+        if (Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty -Path "$($_.PSPath)\Word\Security" -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM -eq 1 }) { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1059.005-word.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1059.005-word.txt")
+          if (@(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1059.005-word.txt" -Force
+        }
+        if (Test-Path "$env:TEMP\simtest-T1059.005-mshta.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1059.005-mshta.txt")
+          if (@(Get-Process -Name mshta -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1059.005-mshta.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: cscript or wscript running .vbs files from user folders; Office applications starting mshta.exe (the
+        32-bit ScriptControl host trick) or reading process memory from VBA; VBScript.Encode (#@~^) content.
+      false_positives: Logon and inventory scripts use cscript; Office macros that spawn mshta or use ScriptControl
+        are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1059/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.005/T1059.005.yaml
+
+  - id: 88f5ca91-1c80-48c6-af92-092bc5fceeeb
+    name: Process memory read from a Word macro with RtlMoveMemory
+    description: 'Adds ART''s macro to a Word document and runs it: it declares RtlMoveMemory, reads a string''s bytes
+      directly from Word''s memory through pointers and writes them to a file in TEMP.'
+    source:
+      type: art
+      art_guid: 8faff437-a114-4547-9a60-749652a03df6
+      art_name: Extract Memory via VBA
+      changes: The macro comes from the hash-pinned manifest and is added to a new Word document through COM with
+        trust access to the VBA object model turned on only for the run (ART's Invoke-MalDoc is downloaded from master
+        and run with IEX); cleanup deletes the file the macro actually writes, atomic_t1005_test_output.bin (ART's
+        cleanup deletes a differently named file); skipped if that file already exists; success checks the bytes read
+        from memory spell the macro's string.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1059-005-macro-extract
+      - check: try { $a = New-Object -ComObject "Word.Application"; $p = $a.Path; $a.Quit(); [void][Runtime.InteropServices.Marshal]::ReleaseComObject($a);
+          if ($p -like "*(x86)*") { exit 1 } else { exit 0 } } catch { exit 1 }
+        shell: powershell
+        description: 64-bit Microsoft Word is installed
+      - check: |-
+          $on = Get-ChildItem "HKCU:\Software\Microsoft\Office" -ErrorAction SilentlyContinue | Where-Object {
+              (Get-ItemProperty -Path "$($_.PSPath)\Word\Security" -Name AccessVBOM -ErrorAction SilentlyContinue).AccessVBOM -eq 1 }
+          if ($on) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Trust access to the VBA project object model (AccessVBOM) is not already enabled
+      - check: if (Test-Path "$env:TEMP\atomic_t1005_test_output.bin") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: atomic_t1005_test_output.bin does not exist in TEMP yet
+    execute:
+      shell: powershell
+      command: |
+        $app = New-Object -ComObject "Word.Application"
+        $key = "HKCU:\Software\Microsoft\Office\$($app.Version)\Word\Security"
+        if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+        Set-ItemProperty -Path $key -Name AccessVBOM -Value 1
+        try {
+          $doc = $app.Documents.Add()
+          $comp = $doc.VBProject.VBComponents.Add(1)
+          $comp.CodeModule.AddFromString((Get-Content -Raw "#{tool:art-t1059-005-macro-extract}"))
+          $app.Run("Extract")
+          $doc.Close(0)
+        } finally {
+          $app.Quit()
+          Remove-ItemProperty -Path $key -Name AccessVBOM -ErrorAction SilentlyContinue
+          [void][Runtime.InteropServices.Marshal]::ReleaseComObject($app)
+        }
+        $b = [IO.File]::ReadAllBytes("$env:TEMP\atomic_t1005_test_output.bin")
+        $s = [Text.Encoding]::Unicode.GetString($b)
+        Write-Output "read from memory: $s"
+        if ($s -ne "Atomic T1005 test") { exit 1 }
+        exit 0
+      timeout_seconds: 300
+    success_criteria: The file holds the string read from memory.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\atomic_t1005_test_output.bin" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\atomic_t1005_test_output.bin")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: cscript or wscript running .vbs files from user folders; Office applications starting mshta.exe (the
+        32-bit ScriptControl host trick) or reading process memory from VBA; VBScript.Encode (#@~^) content. VBA declaring
+        kernel32 RtlMoveMemory.
+      false_positives: Logon and inventory scripts use cscript; Office macros that spawn mshta or use ScriptControl
+        are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1059/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.005/T1059.005.yaml

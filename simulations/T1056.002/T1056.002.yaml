@@ -1,0 +1,160 @@
+attack_technique: T1056.002
+display_name: 'Input Capture: GUI Input Capture'
+tactics:
+  - credential-access
+  - collection
+description: Adversaries show fake operating-system prompts (updates, security checks) that ask for the user's password
+  and capture what is typed.
+defenses:
+  - User training to treat unexpected password prompts as suspicious.
+  - Alerting on scripted credential dialogs with update or security wording.
+tests:
+  - id: ebf6ac8b-7df7-439a-b453-2eecca977d5b
+    name: Fake Software Update password prompt shown with osascript
+    description: Brings System Settings forward and has it show a dialog titled Software Update asking for the user's
+      password, as macOS infostealers do.
+    source:
+      type: art
+      art_guid: 76628574-0bc1-4646-8fe2-8f4427b47d15
+      art_name: AppleScript - Prompt User for Password
+      changes: 'The dialog closes itself after #{dialog_seconds} seconds if nobody answers (ART''s waits forever);
+        the typed text is never printed or stored (ART echoes the password); success checks the dialog was shown.'
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      dialog_seconds:
+        description: Seconds before the dialog closes itself.
+        type: integer
+        default: '15'
+    dependencies:
+      - check: '[ "$(stat -f %Su /dev/console)" != "root" ]'
+        shell: sh
+        description: A user is logged in at the console
+    sensitive_output: true
+    execute:
+      shell: bash
+      command: |
+        out=$(osascript -e 'tell app "System Preferences" to activate' -e 'tell app "System Preferences" to display dialog "Software Update requires that you type your password to apply changes." & return & return default answer "" with icon 1 with hidden answer with title "Software Update" giving up after #{dialog_seconds}' 2>&1); rc=$?
+        case "$out" in *"gave up:true"*) echo "the dialog was shown and timed out unanswered";; *"text returned:"*) echo "the dialog was shown and someone typed $(printf %s "$out" | sed -n "s/.*text returned:\([^,]*\).*/\1/p" | tr -d "\n" | wc -c | tr -d " ") characters";; *) echo "$out";; esac
+        [ "$rc" -eq 0 ] || exit 1
+      timeout_seconds: 120
+    success_criteria: osascript shows the dialog and returns (answered or timed out).
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: osascript showing dialogs with hidden answers or credential wording, PowerShell PromptForCredential
+        or Get-Credential from scripts that are not admin tools, and credential prompts whose title imitates system
+        updates.
+      false_positives: Legitimate scripts prompt with Get-Credential; prompts titled as system or security updates
+        are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1056/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1056.002/T1056.002.yaml
+
+  - id: ff1f0db9-0984-48ac-ad5c-1cf7c62fca7a
+    name: Fake Windows Security Update credential prompt shown with PowerShell
+    description: Shows a Windows credential prompt titled Windows Security Update with $host.UI.PromptForCredential,
+      as phishing scripts do.
+    source:
+      type: art
+      art_guid: 2b162bfd-0928-4d4c-9ec3-4d9f88374b52
+      art_name: PowerShell - Prompt User for Password
+      changes: Runs only in an interactive desktop session; someone has to answer or cancel the prompt; the typed
+        password is never printed (ART writes it to the console); success checks the prompt was shown.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        try { $cred = $host.UI.PromptForCredential('Windows Security Update', '', [Environment]::UserName, [Environment]::UserDomainName) } catch { Write-Error $_; exit 1 }
+        if ($cred) { Write-Output "the prompt was shown and returned a password of $($cred.GetNetworkCredential().Password.Length) characters" } else { Write-Output "the prompt was shown and cancelled" }
+        exit 0
+      timeout_seconds: 300
+    success_criteria: The prompt is shown and returns (answered or cancelled).
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: osascript showing dialogs with hidden answers or credential wording, PowerShell PromptForCredential
+        or Get-Credential from scripts that are not admin tools, and credential prompts whose title imitates system
+        updates.
+      false_positives: Legitimate scripts prompt with Get-Credential; prompts titled as system or security updates
+        are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1056/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1056.002/T1056.002.yaml
+
+  - id: 581f6200-5568-489a-bcfb-95f21468a21c
+    name: Fake macOS Security Update passphrase prompt shown with osascript
+    description: Shows a dialog titled MacOS Security Update asking for the user's passphrase with a hidden answer
+      field.
+    source:
+      type: art
+      art_guid: b7037b89-947a-427a-ba29-e7e9f09bc045
+      art_name: AppleScript - Spoofing a credential prompt using osascript
+      changes: 'The dialog closes itself after #{dialog_seconds} seconds if nobody answers (ART''s waits forever);
+        the typed text is never printed or stored (ART echoes the password); success checks the dialog was shown.'
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      dialog_seconds:
+        description: Seconds before the dialog closes itself.
+        type: integer
+        default: '15'
+    dependencies:
+      - check: '[ "$(stat -f %Su /dev/console)" != "root" ]'
+        shell: sh
+        description: A user is logged in at the console
+    sensitive_output: true
+    execute:
+      shell: bash
+      command: |
+        out=$(osascript -e 'display dialog "To perform a security update MacOS needs your passphrase." with title "MacOS Security Update" default answer "" with icon stop with hidden answer giving up after #{dialog_seconds}' 2>&1); rc=$?
+        case "$out" in *"gave up:true"*) echo "the dialog was shown and timed out unanswered";; *"text returned:"*) echo "the dialog was shown and someone typed $(printf %s "$out" | sed -n "s/.*text returned:\([^,]*\).*/\1/p" | tr -d "\n" | wc -c | tr -d " ") characters";; *) echo "$out";; esac
+        [ "$rc" -eq 0 ] || exit 1
+      timeout_seconds: 120
+    success_criteria: osascript shows the dialog and returns (answered or timed out).
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: osascript showing dialogs with hidden answers or credential wording, PowerShell PromptForCredential
+        or Get-Credential from scripts that are not admin tools, and credential prompts whose title imitates system
+        updates.
+      false_positives: Legitimate scripts prompt with Get-Credential; prompts titled as system or security updates
+        are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1056/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1056.002/T1056.002.yaml

@@ -1,0 +1,189 @@
+attack_technique: T1037.005
+display_name: 'Boot or Logon Initialization Scripts: Startup Items'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries use macOS StartupItems (a deprecated boot mechanism) and the scripts they run to start
+  code at boot, often loading launch daemons or agents.
+defenses:
+  - File integrity monitoring on /Library/StartupItems and launchd folders.
+  - Endpoint rules that block launchctl load of plists outside /Library/LaunchDaemons and /Library/LaunchAgents.
+tests:
+  - id: edcdc243-78be-487b-97e4-66bf98b287a4
+    name: File added to /Library/StartupItems
+    description: Creates /Library/StartupItems/EvilStartup.plist, the legacy location macOS used to start items at
+      boot.
+    source:
+      type: art
+      art_guid: 134627c3-75db-410e-bff8-7a920075f198
+      art_name: Add file to Local Library StartupItems
+      changes: Creates /Library/StartupItems if it does not exist and removes it again afterwards in that case; success
+        checks the file exists.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /var/tmp/simtest-T1037.005 && chmod 755 /var/tmp/simtest-T1037.005
+        if [ ! -d /Library/StartupItems ]; then mkdir /Library/StartupItems && touch /var/tmp/simtest-T1037.005/created-startupitems; fi
+        touch /Library/StartupItems/EvilStartup.plist || exit 1
+        [ -e /Library/StartupItems/EvilStartup.plist ] || exit 1
+    success_criteria: /Library/StartupItems/EvilStartup.plist exists.
+    cleanup:
+      shell: sh
+      command: |
+        rm -f /Library/StartupItems/EvilStartup.plist
+        if [ -e /var/tmp/simtest-T1037.005/created-startupitems ]; then rmdir /Library/StartupItems 2>/dev/null; fi
+        rm -rf /var/tmp/simtest-T1037.005
+      verify: '[ ! -e /Library/StartupItems/EvilStartup.plist ] && [ ! -e /var/tmp/simtest-T1037.005 ]'
+    analyst_notes:
+      triage: New files in /Library/StartupItems (deprecated, so any new file is suspicious) and launchctl load of
+        plists from /tmp or other writable folders; launchd jobs whose Label does not match their vendor.
+      false_positives: Very old software still installs StartupItems; current software uses launchd plists in /Library/LaunchDaemons.
+    references:
+      - https://attack.mitre.org/techniques/T1037/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1037.005/T1037.005.yaml
+
+  - id: 09af7037-e5c3-439c-9a93-8a2730b5454a
+    name: StartupItem script that loads a launch daemon
+    description: Installs a StartupItem (StartupParameters.plist and atomic.sh) in /Library/StartupItems and runs
+      it; the script loads a launch daemon that runs as root and touches a marker file.
+    source:
+      type: art
+      art_guid: fc369906-90c7-4a15-86fd-d37da624dde6
+      art_name: Add launch script to launch daemon
+      changes: The script, plist and StartupParameters.plist come from the hash-pinned manifest; the plist is loaded
+        from a folder only root can write instead of /tmp (the script's path is rewritten to match), so no other user
+        can swap it; creates /Library/StartupItems only if missing; skipped if the test's files are already there;
+        success checks the job ran and wrote its marker; cleanup unloads the job and removes every file, the marker
+        included (ART leaves the marker when unload fails).
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1037-005-startupparams
+      - tool: art-t1037-005-daemon-plist
+      - tool: art-t1037-005-daemon-sh
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ ! -e /Library/StartupItems/atomic.sh ] && [ ! -e /Library/StartupItems/StartupParameters.plist ]'
+        shell: sh
+        description: /Library/StartupItems has no atomic.sh or StartupParameters.plist yet
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /var/tmp/simtest-T1037.005 && chmod 755 /var/tmp/simtest-T1037.005
+        if [ ! -d /Library/StartupItems ]; then mkdir /Library/StartupItems && touch /var/tmp/simtest-T1037.005/created-startupitems; fi
+        install -m 644 "#{tool:art-t1037-005-startupparams}" /Library/StartupItems/StartupParameters.plist
+        install -m 644 "#{tool:art-t1037-005-daemon-plist}" /var/tmp/simtest-T1037.005/T1037_005_daemon.plist
+        sed "s#/tmp/T1037_005_daemon.plist#/var/tmp/simtest-T1037.005/T1037_005_daemon.plist#" "#{tool:art-t1037-005-daemon-sh}" > /Library/StartupItems/atomic.sh
+        chmod 755 /Library/StartupItems/atomic.sh
+        /Library/StartupItems/atomic.sh start
+        for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/T1037_005_daemon.txt ] && break; sleep 1; done
+        [ -e /tmp/T1037_005_daemon.txt ] || exit 1
+    success_criteria: launchd ran the daemon job, which wrote /tmp/T1037_005_daemon.txt.
+    cleanup:
+      shell: sh
+      command: |
+        launchctl bootout system/com.atomicredteam.T1037.005.daemon 2>/dev/null
+        rm -f /Library/StartupItems/atomic.sh /Library/StartupItems/StartupParameters.plist /tmp/T1037_005_daemon.txt
+        if [ -e /var/tmp/simtest-T1037.005/created-startupitems ]; then rmdir /Library/StartupItems 2>/dev/null; fi
+        rm -rf /var/tmp/simtest-T1037.005
+      verify: '! launchctl print system/com.atomicredteam.T1037.005.daemon >/dev/null 2>&1 && [ ! -e /Library/StartupItems/atomic.sh
+        ] && [ ! -e /tmp/T1037_005_daemon.txt ] && [ ! -e /var/tmp/simtest-T1037.005 ]'
+    analyst_notes:
+      triage: New files in /Library/StartupItems (deprecated, so any new file is suspicious) and launchctl load of
+        plists from /tmp or other writable folders; launchd jobs whose Label does not match their vendor.
+      false_positives: Very old software still installs StartupItems; current software uses launchd plists in /Library/LaunchDaemons.
+    references:
+      - https://attack.mitre.org/techniques/T1037/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1037.005/T1037.005.yaml
+
+  - id: 51dd075c-6dac-4711-8641-418b0bdebd7b
+    name: StartupItem script that loads a launch agent
+    description: Installs a StartupItem and runs it as the logged-in user; the script loads a launch agent with launchctl
+      load -w that touches a marker file. launchctl load -w also records an enabled override for the label.
+    source:
+      type: art
+      art_guid: 10cf5bec-49dd-4ebf-8077-8f47e420096f
+      art_name: Add launch script to launch agent
+      changes: The script, plist and StartupParameters.plist come from the hash-pinned manifest; the plist is loaded
+        from a folder only root can write instead of /tmp (the script's path is rewritten to match), so no other user
+        can swap it; creates /Library/StartupItems only if missing; skipped if the test's files are already there;
+        success checks the job ran and wrote its marker; cleanup unloads the job and removes every file, the marker
+        included (ART leaves the marker when unload fails).
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1037-005-startupparams
+      - tool: art-t1037-005-agent-plist
+      - tool: art-t1037-005-agent-sh
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ ! -e /Library/StartupItems/atomic.sh ] && [ ! -e /Library/StartupItems/StartupParameters.plist ]'
+        shell: sh
+        description: /Library/StartupItems has no atomic.sh or StartupParameters.plist yet
+      - check: '[ "$(stat -f %Su /dev/console)" != "root" ]'
+        shell: sh
+        description: A user is logged in at the console
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /var/tmp/simtest-T1037.005 && chmod 755 /var/tmp/simtest-T1037.005
+        if [ ! -d /Library/StartupItems ]; then mkdir /Library/StartupItems && touch /var/tmp/simtest-T1037.005/created-startupitems; fi
+        install -m 644 "#{tool:art-t1037-005-startupparams}" /Library/StartupItems/StartupParameters.plist
+        install -m 644 "#{tool:art-t1037-005-agent-plist}" /var/tmp/simtest-T1037.005/T1037_005_agent.plist
+        sed "s#/tmp/T1037_005_agent.plist#/var/tmp/simtest-T1037.005/T1037_005_agent.plist#" "#{tool:art-t1037-005-agent-sh}" > /Library/StartupItems/atomic.sh
+        chmod 755 /Library/StartupItems/atomic.sh
+        U=$(stat -f %Su /dev/console)
+        launchctl asuser "$(id -u "$U")" sudo -u "$U" /Library/StartupItems/atomic.sh start
+        for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /tmp/T1037_005_agent.txt ] && break; sleep 1; done
+        [ -e /tmp/T1037_005_agent.txt ] || exit 1
+    success_criteria: launchd ran the agent job, which wrote /tmp/T1037_005_agent.txt.
+    cleanup:
+      shell: sh
+      command: |
+        U=$(stat -f %Su /dev/console)
+        launchctl bootout "gui/$(id -u "$U")/com.atomicredteam.T1037.005.agent" 2>/dev/null
+        rm -f /Library/StartupItems/atomic.sh /Library/StartupItems/StartupParameters.plist /tmp/T1037_005_agent.txt
+        if [ -e /var/tmp/simtest-T1037.005/created-startupitems ]; then rmdir /Library/StartupItems 2>/dev/null; fi
+        rm -rf /var/tmp/simtest-T1037.005
+      verify: '! launchctl print "gui/$(id -u "$(stat -f %Su /dev/console)")/com.atomicredteam.T1037.005.agent" >/dev/null
+        2>&1 && [ ! -e /Library/StartupItems/atomic.sh ] && [ ! -e /tmp/T1037_005_agent.txt ] && [ ! -e /var/tmp/simtest-T1037.005
+        ]'
+    analyst_notes:
+      triage: New files in /Library/StartupItems (deprecated, so any new file is suspicious) and launchctl load of
+        plists from /tmp or other writable folders; launchd jobs whose Label does not match their vendor.
+      false_positives: Very old software still installs StartupItems; current software uses launchd plists in /Library/LaunchDaemons.
+    references:
+      - https://attack.mitre.org/techniques/T1037/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1037.005/T1037.005.yaml

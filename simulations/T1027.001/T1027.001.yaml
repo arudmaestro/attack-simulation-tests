@@ -1,0 +1,154 @@
+attack_technique: T1027.001
+display_name: 'Obfuscated Files or Information: Binary Padding'
+tactics:
+  - stealth
+description: Adversaries append junk to binaries to change their hashes (defeating hash blocklists and reputation
+  lookups) or to push them past the size limits of scanners and sandboxes.
+defenses:
+  - Detections based on code signatures, import hashes and behaviour rather than file hashes.
+  - Scanning large files instead of skipping them.
+tests:
+  - id: c0316d5c-0bd8-4add-b661-7ad6803302d6
+    name: Binary padded with dd to change its hash
+    description: Appends a null byte, a byte from /dev/random and a byte from /dev/urandom to a copy of a binary with
+      dd, changing its hash without changing what it does.
+    source:
+      type: art
+      art_guid: ffe2346c-abd5-4b45-a713-bf5f1ebd573a
+      art_name: Pad Binary to Change Hash - Linux/macOS dd
+      changes: Pads a copy of /bin/ls in a private folder instead of /tmp/evil-binary; success checks the hash changed;
+        cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1027.001" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1027.001"
+        cp /bin/ls "${TMPDIR:-/tmp}/simtest-T1027.001"/evil-binary
+        before=$(cksum < "${TMPDIR:-/tmp}/simtest-T1027.001"/evil-binary)
+        dd if=/dev/zero bs=1 count=1 >> "${TMPDIR:-/tmp}/simtest-T1027.001"/evil-binary 2>/dev/null
+        dd if=/dev/random bs=1 count=1 >> "${TMPDIR:-/tmp}/simtest-T1027.001"/evil-binary 2>/dev/null
+        dd if=/dev/urandom bs=1 count=1 >> "${TMPDIR:-/tmp}/simtest-T1027.001"/evil-binary 2>/dev/null
+        after=$(cksum < "${TMPDIR:-/tmp}/simtest-T1027.001"/evil-binary)
+        echo "checksum before: $before, after: $after"
+        [ "$before" != "$after" ] || exit 1
+    success_criteria: The padded copy's checksum differs from the original.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1027.001"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1027.001" ]'
+    analyst_notes:
+      triage: dd, truncate or scripted appends that grow an executable by a few bytes; copies of system binaries with
+        new hashes in temp folders. Hash-only detections miss padded files, so prefer signatures, imphash and behaviour.
+      false_positives: Some installers append data to executables; padding a copied system binary is not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1027/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.001/T1027.001.yaml
+
+  - id: 72a3a8be-9518-478d-9d43-70c9e0da925d
+    name: Binary padded with truncate to change its hash
+    description: Grows a copy of a binary by one byte with truncate -s +1, changing its hash.
+    source:
+      type: art
+      art_guid: e22a9e89-69c7-410f-a473-e6c212cd2292
+      art_name: Pad Binary to Change Hash using truncate command - Linux/macOS
+      changes: Pads a copy of /bin/ls in a private folder instead of /tmp/evil-binary; success checks the hash changed;
+        cleanup is verified. Skipped where truncate is missing.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v truncate >/dev/null 2>&1
+        shell: sh
+        description: truncate is installed
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1027.001" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1027.001"
+        cp /bin/ls "${TMPDIR:-/tmp}/simtest-T1027.001"/evil-binary
+        before=$(cksum < "${TMPDIR:-/tmp}/simtest-T1027.001"/evil-binary)
+        truncate -s +1 "${TMPDIR:-/tmp}/simtest-T1027.001"/evil-binary || exit 1
+        after=$(cksum < "${TMPDIR:-/tmp}/simtest-T1027.001"/evil-binary)
+        echo "checksum before: $before, after: $after"
+        [ "$before" != "$after" ] || exit 1
+    success_criteria: The padded copy's checksum differs from the original.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1027.001"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1027.001" ]'
+    analyst_notes:
+      triage: dd, truncate or scripted appends that grow an executable by a few bytes; copies of system binaries with
+        new hashes in temp folders. Hash-only detections miss padded files, so prefer signatures, imphash and behaviour.
+      false_positives: Some installers append data to executables; padding a copied system binary is not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1027/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.001/T1027.001.yaml
+
+  - id: d5cbfb8a-fe47-4c78-a58d-a9a92c08a830
+    name: Binary padded with PowerShell Add-Content to change its hash
+    description: Appends a null byte and a random byte to a copy of cmd.exe with Add-Content, changing its hash.
+    source:
+      type: art
+      art_guid: a374947c-2573-4a51-8da8-4e42539f33e0
+      art_name: Pad Binary to Change Hash using PowerShell - Windows
+      changes: Copies cmd.exe in the test itself and works in Windows PowerShell and PowerShell 7 (ART's -Encoding
+        Byte only works in Windows PowerShell); success checks the hash changed; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_to_pad:
+        description: Copy of cmd.exe to pad.
+        type: path
+        default: $env:TEMP\simtest-evil-binary.exe
+    execute:
+      shell: powershell
+      command: |
+        Copy-Item -Path "$env:SystemRoot\System32\cmd.exe" -Destination "#{file_to_pad}" -Force
+        $before = (Get-FileHash "#{file_to_pad}").Hash
+        $enc = if ($PSVersionTable.PSVersion.Major -ge 6) { @{ AsByteStream = $true } } else { @{ Encoding = "Byte" } }
+        Add-Content -Path "#{file_to_pad}" -Value ([byte[]](0x00)) @enc
+        $randomByte = New-Object byte[] 1
+        (New-Object Random).NextBytes($randomByte)
+        Add-Content -Path "#{file_to_pad}" -Value $randomByte @enc
+        $after = (Get-FileHash "#{file_to_pad}").Hash
+        Write-Output "SHA-256 before $before, after $after"
+        if ($before -eq $after) { exit 1 }
+        exit 0
+    success_criteria: The padded copy's hash differs from cmd.exe's.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item -Path "#{file_to_pad}" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{file_to_pad}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: dd, truncate or scripted appends that grow an executable by a few bytes; copies of system binaries with
+        new hashes in temp folders. Hash-only detections miss padded files, so prefer signatures, imphash and behaviour.
+      false_positives: Some installers append data to executables; padding a copied system binary is not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1027/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.001/T1027.001.yaml

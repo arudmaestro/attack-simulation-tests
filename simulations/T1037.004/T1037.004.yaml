@@ -1,0 +1,165 @@
+attack_technique: T1037.004
+display_name: 'Boot or Logon Initialization Scripts: RC Scripts'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries add commands to rc scripts (rc.local, rc.common) that Unix-like systems run at boot, as
+  root, to persist.
+defenses:
+  - File integrity monitoring on /etc/rc.local, /etc/rc.common and /etc/rc.d.
+  - Disabling rc-local.service where rc.local is not used.
+tests:
+  - id: 2526ff95-61e7-4a7d-9e42-f65f58e3fbb7
+    name: Dialog command appended to rc.common (macOS)
+    description: Appends an osascript command that shows a dialog to /etc/rc.common, the shell file legacy macOS startup
+      scripts source.
+    source:
+      type: art
+      art_guid: 97a48daa-8bca-4bc0-b1a9-c1d163e762de
+      art_name: rc.common
+      changes: The original file is saved byte for byte in a root-only folder and put back exactly, or removed if
+        it did not exist (ART keeps the backup next to the original and leaves a created file when the copy fails);
+        success checks the payload line is in the file. ART's sudo echo ... >> runs the redirect without root, so
+        it fails unless already root; this runs as root.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /var/tmp/simtest-T1037.004 && chmod 700 /var/tmp/simtest-T1037.004
+        if [ -e /etc/rc.common ]; then cp -p /etc/rc.common /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).orig; else touch /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).absent; fi
+        echo "osascript -e 'tell app \"Finder\" to display dialog \"Hello World\"'" >> /etc/rc.common
+        grep -q "display dialog" /etc/rc.common || exit 1
+    success_criteria: /etc/rc.common ends with the osascript line.
+    cleanup:
+      shell: sh
+      command: |
+        if [ -e /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).orig ]; then cp -p /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).orig /etc/rc.common && rm -f /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).orig; elif [ -e /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).absent ]; then rm -f /etc/rc.common && rm -f /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).absent; fi
+        rmdir /var/tmp/simtest-T1037.004 2>/dev/null; true
+      verify: '[ ! -e /var/tmp/simtest-T1037.004 ] && ! grep -q -e aW1wb3J0IG9zCm9zLnBvcGVu -e "Hello World" /etc/rc.common
+        2>/dev/null'
+    analyst_notes:
+      triage: Writes to /etc/rc.common, /etc/rc.local or /etc/rc.d by anything but the package manager, especially
+        lines running interpreters with encoded payloads (python3 -c ... base64); chmod +x on rc.local.
+      false_positives: Administrators editing rc.local for boot-time tweaks on older systems; compare with change
+        records.
+    references:
+      - https://attack.mitre.org/techniques/T1037/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1037.004/T1037.004.yaml
+
+  - id: 1e7cab4b-ca14-4b93-8619-54325757ee42
+    name: rc.common replaced with a base64 Python payload (Linux)
+    description: Writes /etc/rc.common as a bash script that runs a base64-encoded Python payload (ART's, which writes
+      a marker to /tmp) at boot.
+    source:
+      type: art
+      art_guid: c33f3d80-5f04-419b-a13a-854d1cbdbf3a
+      art_name: rc.common
+      changes: The original file is saved byte for byte in a root-only folder and put back exactly, or removed if
+        it did not exist (ART keeps the backup next to the original and leaves a created file when the copy fails);
+        success checks the payload line is in the file.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /var/tmp/simtest-T1037.004 && chmod 700 /var/tmp/simtest-T1037.004
+        if [ -e /etc/rc.common ]; then cp -p /etc/rc.common /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).orig; else touch /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).absent; fi
+        printf '%s\n' '#!/bin/bash' > /etc/rc.common
+        echo "python3 -c \"import os, base64;exec(base64.b64decode('aW1wb3J0IG9zCm9zLnBvcGVuKCdlY2hvIGF0b21pYyB0ZXN0IGZvciBtb2RpZnlpbmcgcmMuY29tbW9uID4gL3RtcC9UMTAzNy4wMDQucmMuY29tbW9uJykK'))\"" >> /etc/rc.common
+        printf '%s\n' 'exit 0' >> /etc/rc.common
+        chmod +x /etc/rc.common
+        grep -q 'base64.b64decode' /etc/rc.common || exit 1
+    success_criteria: /etc/rc.common holds the encoded payload and is executable.
+    cleanup:
+      shell: sh
+      command: |
+        if [ -e /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).orig ]; then cp -p /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).orig /etc/rc.common && rm -f /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).orig; elif [ -e /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).absent ]; then rm -f /etc/rc.common && rm -f /var/tmp/simtest-T1037.004/$(basename /etc/rc.common).absent; fi
+        rmdir /var/tmp/simtest-T1037.004 2>/dev/null; true
+      verify: '[ ! -e /var/tmp/simtest-T1037.004 ] && ! grep -q -e aW1wb3J0IG9zCm9zLnBvcGVu -e "Hello World" /etc/rc.common
+        2>/dev/null'
+    analyst_notes:
+      triage: Writes to /etc/rc.common, /etc/rc.local or /etc/rc.d by anything but the package manager, especially
+        lines running interpreters with encoded payloads (python3 -c ... base64); chmod +x on rc.local.
+      false_positives: Administrators editing rc.local for boot-time tweaks on older systems; compare with change
+        records.
+    references:
+      - https://attack.mitre.org/techniques/T1037/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1037.004/T1037.004.yaml
+
+  - id: 7475a076-aa22-4c85-a818-0fe6161b06a7
+    name: rc.local replaced with a base64 Python payload
+    description: Writes /etc/rc.local as a bash script that runs a base64-encoded Python payload (ART's, which writes
+      a marker to /tmp) at boot; on systemd hosts rc-local.service runs it if it is executable.
+    source:
+      type: art
+      art_guid: 126f71af-e1c9-405c-94ef-26a47b16c102
+      art_name: rc.local
+      changes: The original file is saved byte for byte in a root-only folder and put back exactly, or removed if
+        it did not exist (ART keeps the backup next to the original and leaves a created file when the copy fails);
+        success checks the payload line is in the file. Writes the payload with printf (ART's echo "\n..." puts a
+        literal \n before the command under bash); drops ART's FreeBSD branch.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /var/tmp/simtest-T1037.004 && chmod 700 /var/tmp/simtest-T1037.004
+        if [ -e /etc/rc.local ]; then cp -p /etc/rc.local /var/tmp/simtest-T1037.004/$(basename /etc/rc.local).orig; else touch /var/tmp/simtest-T1037.004/$(basename /etc/rc.local).absent; fi
+        printf '%s\n' '#!/bin/bash' > /etc/rc.local
+        printf '%s\n' "python3 -c \"import os, base64;exec(base64.b64decode('aW1wb3J0IG9zCm9zLnBvcGVuKCdlY2hvIGF0b21pYyB0ZXN0IGZvciBtb2RpZnlpbmcgcmMubG9jYWwgPiAvdG1wL1QxMDM3LjAwNC5yYy5sb2NhbCcpCgo='))\"" >> /etc/rc.local
+        printf '%s\n' 'exit 0' >> /etc/rc.local
+        chmod +x /etc/rc.local
+        grep -q 'base64.b64decode' /etc/rc.local || exit 1
+    success_criteria: /etc/rc.local holds the encoded payload and is executable.
+    cleanup:
+      shell: sh
+      command: |
+        if [ -e /var/tmp/simtest-T1037.004/$(basename /etc/rc.local).orig ]; then cp -p /var/tmp/simtest-T1037.004/$(basename /etc/rc.local).orig /etc/rc.local && rm -f /var/tmp/simtest-T1037.004/$(basename /etc/rc.local).orig; elif [ -e /var/tmp/simtest-T1037.004/$(basename /etc/rc.local).absent ]; then rm -f /etc/rc.local && rm -f /var/tmp/simtest-T1037.004/$(basename /etc/rc.local).absent; fi
+        rmdir /var/tmp/simtest-T1037.004 2>/dev/null; true
+      verify: '[ ! -e /var/tmp/simtest-T1037.004 ] && ! grep -q -e aW1wb3J0IG9zCm9zLnBvcGVu -e "Hello World" /etc/rc.local
+        2>/dev/null'
+    analyst_notes:
+      triage: Writes to /etc/rc.common, /etc/rc.local or /etc/rc.d by anything but the package manager, especially
+        lines running interpreters with encoded payloads (python3 -c ... base64); chmod +x on rc.local.
+      false_positives: Administrators editing rc.local for boot-time tweaks on older systems; compare with change
+        records.
+    references:
+      - https://attack.mitre.org/techniques/T1037/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1037.004/T1037.004.yaml

@@ -1,0 +1,192 @@
+attack_technique: T1078.004
+display_name: 'Valid Accounts: Cloud Accounts'
+tactics:
+  - initial-access
+  - persistence
+  - privilege-escalation
+  - stealth
+description: Adversaries use and create cloud identities (users, service accounts, keys, roles, automation identities)
+  to get in and stay in cloud environments.
+defenses:
+  - Organisation policies that restrict service-account key creation and custom roles.
+  - Alerting on identity and automation changes made by people rather than pipelines.
+tests:
+  - id: bea81649-d3f1-40a7-b7c2-fa58893f8bad
+    name: GCP service account and key created
+    description: Creates a service account in a GCP project and a JSON key for it with gcloud, giving long-lived credentials
+      that outlive the user's session.
+    source:
+      type: art
+      art_guid: 9fdd83fd-bd53-46e5-a716-9dec89c8ae8e
+      art_name: Creating GCP Service Account and Service Account Key
+      changes: project_id has no default (ART's is a made-up project) and the account name is unique per run; the
+        key file is written to a private folder and deleted in cleanup (ART leaves it in the working folder); cleanup
+        deletes the service account; success checks the key was created.
+    platforms:
+      - gcp
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      project_id:
+        description: GCP project to use (one of yours). Required.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v gcloud >/dev/null 2>&1 && [ -n "$(gcloud config get-value account 2>/dev/null)" ] && [ -n
+          "#{project_id}" ]
+        shell: sh
+        description: gcloud is installed and signed in, and project_id is set
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1078.004" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1078.004"
+        name="simtest-sa-$(LC_ALL=C tr -dc a-z0-9 </dev/urandom | head -c 8)"
+        echo "$name" > "${TMPDIR:-/tmp}/simtest-T1078.004"/name
+        gcloud iam service-accounts create "$name" --project="#{project_id}" || exit 1
+        gcloud iam service-accounts keys create "${TMPDIR:-/tmp}/simtest-T1078.004"/key.json --iam-account="$name@#{project_id}.iam.gserviceaccount.com" --project="#{project_id}" || exit 1
+        [ -s "${TMPDIR:-/tmp}/simtest-T1078.004"/key.json ] || exit 1
+        echo "service account $name and a key were created (key kept in a private file)"
+    success_criteria: The service account and its key exist.
+    cleanup:
+      shell: sh
+      command: |
+        if [ -e "${TMPDIR:-/tmp}/simtest-T1078.004"/name ]; then gcloud iam service-accounts delete "$(cat "${TMPDIR:-/tmp}/simtest-T1078.004"/name)@#{project_id}.iam.gserviceaccount.com" --project="#{project_id}" --quiet; fi
+        rm -rf "${TMPDIR:-/tmp}/simtest-T1078.004"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1078.004" ]'
+    analyst_notes:
+      triage: Service accounts and keys created by user identities (GCP iam.serviceAccounts.create, iam.serviceAccountKeys.create),
+        custom roles created outside infrastructure pipelines, and Azure Automation runbooks created or changed (Microsoft.Automation/automationAccounts/runbooks/write).
+      false_positives: Infrastructure-as-code pipelines create these through known service identities.
+    references:
+      - https://attack.mitre.org/techniques/T1078/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1078.004/T1078.004.yaml
+
+  - id: 006fb536-a9e3-4c84-aaeb-c7706a419e13
+    name: Azure Automation runbook created for persistence
+    description: 'Creates a resource group and Automation account, then a PowerShell runbook in it: runbooks run with
+      the account''s identity on a schedule or webhook, a known persistence method.'
+    source:
+      type: art
+      art_guid: 348f4d14-4bd3-4f6b-bd8a-61237f78b3ac
+      art_name: Azure Persistence Automation Runbook Created or Modified
+      changes: Creates the resource group and Automation account with Az cmdlets instead of ART's Terraform files
+        (their provider settings fail with the current azurerm provider), with names unique per run; cleanup deletes
+        the resource group and checks it is gone; success checks the runbook exists.
+    platforms:
+      - azure
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      location:
+        description: Azure region.
+        type: string
+        default: eastus
+    dependencies:
+      - check: try { if ((Get-Module -ListAvailable Az.Automation) -and (Get-AzContext)) { exit 0 } else { exit 1
+          } } catch { exit 1 }
+        shell: powershell
+        description: The Az.Automation module is installed and Connect-AzAccount has been run
+    execute:
+      shell: powershell
+      command: |
+        $suffix = -join ((97..122) | Get-Random -Count 6 | ForEach-Object { [char]$_ })
+        $rg = "SimTest-T1078-004-$suffix"; $aa = "simtest-aa-$suffix"; $rb = "SimTest-Runbook-T1078-004"
+        "$rg" | Set-Content "$env:TEMP\simtest-T1078.004-azure.txt"
+        New-AzResourceGroup -Name $rg -Location "#{location}" -ErrorAction Stop | Out-Null
+        New-AzAutomationAccount -ResourceGroupName $rg -Name $aa -Location "#{location}" -Plan Basic -ErrorAction Stop | Out-Null
+        New-AzAutomationRunbook -Name $rb -Type PowerShell -ResourceGroupName $rg -Description 'SimTest runbook' -AutomationAccountName $aa -ErrorAction Stop | Out-Null
+        if (-not (Get-AzAutomationRunbook -ResourceGroupName $rg -AutomationAccountName $aa -Name $rb -ErrorAction SilentlyContinue)) { exit 1 }
+        Write-Output "runbook $rb created in $aa ($rg)"
+        exit 0
+      timeout_seconds: 1200
+    success_criteria: The runbook exists in the new Automation account.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1078.004-azure.txt"
+        if (Test-Path $f) {
+          $rg = (Get-Content $f).Trim()
+          Remove-AzResourceGroup -Name $rg -Force -ErrorAction SilentlyContinue | Out-Null
+          if (-not (Get-AzResourceGroup -Name $rg -ErrorAction SilentlyContinue)) { Remove-Item $f -Force }
+        }
+      verify: if (Test-Path "$env:TEMP\simtest-T1078.004-azure.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Service accounts and keys created by user identities (GCP iam.serviceAccounts.create, iam.serviceAccountKeys.create),
+        custom roles created outside infrastructure pipelines, and Azure Automation runbooks created or changed (Microsoft.Automation/automationAccounts/runbooks/write).
+      false_positives: Infrastructure-as-code pipelines create these through known service identities.
+    references:
+      - https://attack.mitre.org/techniques/T1078/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1078.004/T1078.004.yaml
+
+  - id: 24afaaf3-e6a5-4db9-be1a-1cd6b694836a
+    name: GCP custom IAM role created
+    description: Creates a custom IAM role in a GCP project with gcloud iam roles create, the kind of role adversaries
+      make to keep or widen access.
+    source:
+      type: art
+      art_guid: 3a159042-69e6-4398-9a69-3308a4841c85
+      art_name: GCP - Create Custom IAM Role
+      changes: project_id has no default and the role ID is unique per run (GCP blocks reusing a deleted role ID for
+        weeks); cleanup deletes the role; success checks the role exists.
+    platforms:
+      - gcp
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      project_id:
+        description: GCP project to use (one of yours). Required.
+        type: string
+        default: ''
+      role_description:
+        description: Role description.
+        type: string
+        default: SimTest custom IAM role
+      roles:
+        description: Permissions in the role.
+        type: string
+        default: iam.serviceAccounts.get
+    dependencies:
+      - check: command -v gcloud >/dev/null 2>&1 && [ -n "$(gcloud config get-value account 2>/dev/null)" ] && [ -n
+          "#{project_id}" ]
+        shell: sh
+        description: gcloud is installed and signed in, and project_id is set
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1078.004"-role && chmod 700 "${TMPDIR:-/tmp}/simtest-T1078.004"-role
+        role="SimTestRole_$(LC_ALL=C tr -dc a-z0-9 </dev/urandom | head -c 8)"
+        echo "$role" > "${TMPDIR:-/tmp}/simtest-T1078.004"-role/name
+        gcloud iam roles create "$role" --project="#{project_id}" --description="#{role_description}" --permissions=#{roles} || exit 1
+        gcloud iam roles describe "$role" --project="#{project_id}" >/dev/null || exit 1
+    success_criteria: The custom role exists.
+    cleanup:
+      shell: sh
+      command: |
+        if [ -e "${TMPDIR:-/tmp}/simtest-T1078.004"-role/name ]; then gcloud iam roles delete "$(cat "${TMPDIR:-/tmp}/simtest-T1078.004"-role/name)" --project="#{project_id}" --quiet; fi
+        rm -rf "${TMPDIR:-/tmp}/simtest-T1078.004"-role
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1078.004"-role ]'
+    analyst_notes:
+      triage: Service accounts and keys created by user identities (GCP iam.serviceAccounts.create, iam.serviceAccountKeys.create),
+        custom roles created outside infrastructure pipelines, and Azure Automation runbooks created or changed (Microsoft.Automation/automationAccounts/runbooks/write).
+      false_positives: Infrastructure-as-code pipelines create these through known service identities.
+    references:
+      - https://attack.mitre.org/techniques/T1078/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1078.004/T1078.004.yaml
