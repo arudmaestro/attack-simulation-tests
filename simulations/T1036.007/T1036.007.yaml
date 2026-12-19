@@ -1,0 +1,80 @@
+attack_technique: T1036.007
+display_name: 'Masquerading: Double File Extension'
+tactics:
+  - stealth
+description: Adversaries give files two extensions (invoice.pdf.exe) so that, with extensions hidden, the decoy
+  one is what users see.
+defenses:
+  - Showing file extensions in Explorer.
+  - Blocking double-extension executables at mail and web gateways.
+tests:
+  - id: d1a100eb-646d-4c73-b356-9d57918726f1
+    name: Programs and scripts with double extensions run
+    description: Copies the calculator, a VBScript and a PowerShell script to names with a decoy extension in front
+      of the real one (report.pdf.exe, .xlsx.vbs, .doc.ps1 and others) and runs each one.
+    source:
+      type: art
+      art_guid: c7fa0c3b-b57f-4cba-9118-863bf4e653fc
+      art_name: File Extension Masquerading
+      changes: The scripts come from the hash-pinned manifest; the copies go to a private folder instead of TEMP;
+        success checks all nine ran; cleanup stops only calculators the test started and deletes the copies.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      exe_path:
+        description: Program to copy.
+        type: path
+        default: C:\Windows\System32\calc.exe
+    dependencies:
+      - tool: art-t1036-007-vbs
+      - tool: art-t1036-007-ps1
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1036.007-calc.txt"
+        $d = "$env:TEMP\simtest-T1036.007"
+        New-Item -ItemType Directory -Force -Path $d | Out-Null
+        $copies = @{ "T1036.007_masquerading.docx.exe" = "#{exe_path}"; "T1036.007_masquerading.pdf.exe" = "#{exe_path}"; "T1036.007_masquerading.ps1.exe" = "#{exe_path}";
+          "T1036.007_masquerading.xls.vbs" = "#{tool:art-t1036-007-vbs}"; "T1036.007_masquerading.xlsx.vbs" = "#{tool:art-t1036-007-vbs}"; "T1036.007_masquerading.png.vbs" = "#{tool:art-t1036-007-vbs}";
+          "T1036.007_masquerading.doc.ps1" = "#{tool:art-t1036-007-ps1}"; "T1036.007_masquerading.pdf.ps1" = "#{tool:art-t1036-007-ps1}"; "T1036.007_masquerading.rtf.ps1" = "#{tool:art-t1036-007-ps1}" }
+        foreach ($k in $copies.Keys) { Copy-Item $copies[$k] (Join-Path $d $k) -Force }
+        $ran = 0
+        foreach ($e in "docx", "pdf", "ps1") { $p = Start-Process -FilePath (Join-Path $d "T1036.007_masquerading.$e.exe") -PassThru; if ($p) { $ran++ } }
+        foreach ($e in "xls", "xlsx", "png") { $p = Start-Process -FilePath wscript.exe -ArgumentList "`"$(Join-Path $d "T1036.007_masquerading.$e.vbs")`"" -Wait -PassThru; if ($p.ExitCode -eq 0) { $ran++ } }
+        foreach ($e in "doc", "pdf", "rtf") { & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File (Join-Path $d "T1036.007_masquerading.$e.ps1"); $ran++ }
+        Write-Output "$ran of 9 double-extension files ran"
+        if ($ran -ne 9) { exit 1 }
+        exit 0
+    success_criteria: All nine double-extension files run.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1036.007-calc.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1036.007-calc.txt") { @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-T1036.007" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1036.007") { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1036.007-calc.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1036.007-calc.txt")
+          if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1036.007-calc.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: Files with two extensions where the last is executable (.pdf.exe, .docx.exe, .xls.vbs, .doc.ps1), especially
+        started from temp, Downloads or mail attachment folders.
+      false_positives: Some build outputs and backups have double extensions; executable ones opened by users are
+        suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1036/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.007/T1036.007.yaml

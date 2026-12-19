@@ -1,0 +1,116 @@
+attack_technique: T1127
+display_name: Trusted Developer Utilities Proxy Execution
+tactics:
+  - execution
+  - stealth
+description: Adversaries use signed developer tools (compilers, debuggers, build engines) to compile or run their
+  code under a trusted binary.
+defenses:
+  - Application control that blocks developer tools on machines that do not need them.
+  - Alerting on compilers run from user or temp folders.
+tests:
+  - id: 182061ca-8d6a-45ac-bcc1-6463e53f35cc
+    name: JScript compiled to an executable with jsc.exe
+    description: Compiles a JScript.NET file into an executable with the .NET Framework's jsc.exe.
+    source:
+      type: art
+      art_guid: 1ec1c269-d6bd-49e7-b71b-a461f7fa7bc8
+      art_name: Lolbin Jsc.exe compile javascript to exe
+      changes: The source comes from the hash-pinned manifest and is compiled in a private folder; success checks
+        hello.exe was produced; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      jscpath:
+        description: Folder holding jsc.exe.
+        type: path
+        default: C:\Windows\Microsoft.NET\Framework\v4.0.30319
+    dependencies:
+      - tool: art-t1127-hello-js
+      - check: if (Test-Path "#{jscpath}\jsc.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: jsc.exe (.NET Framework 4) is present
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1127" | Out-Null
+        Copy-Item "#{tool:art-t1127-hello-js}" "$env:TEMP\simtest-T1127\hello.js"
+        Push-Location "$env:TEMP\simtest-T1127"
+        & "#{jscpath}\jsc.exe" hello.js
+        Pop-Location
+        if (-not (Test-Path "$env:TEMP\simtest-T1127\hello.exe")) { exit 1 }
+        exit 0
+    success_criteria: hello.exe is produced.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1127" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1127")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: jsc.exe, csc.exe or vbc.exe compiling code from user or temp folders, especially followed by the new
+        executable or DLL running.
+      false_positives: Developers and some installers compile with the .NET Framework compilers; jsc.exe use is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1127/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1127/T1127.yaml
+
+  - id: 946e773e-0737-47de-8662-a7b2be5928c9
+    name: JScript compiled to a DLL with jsc.exe
+    description: Compiles a JScript.NET library into a DLL with jsc.exe /t:library.
+    source:
+      type: art
+      art_guid: 3fc9fea2-871d-414d-8ef6-02e85e322b80
+      art_name: Lolbin Jsc.exe compile javascript to dll
+      changes: The source comes from the hash-pinned manifest and is compiled in a private folder; success checks
+        LibHello.dll was produced; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      jscpath:
+        description: Folder holding jsc.exe.
+        type: path
+        default: C:\Windows\Microsoft.NET\Framework\v4.0.30319
+    dependencies:
+      - tool: art-t1127-libhello-js
+      - check: if (Test-Path "#{jscpath}\jsc.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: jsc.exe (.NET Framework 4) is present
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "$env:TEMP\simtest-T1127-lib" | Out-Null
+        Copy-Item "#{tool:art-t1127-libhello-js}" "$env:TEMP\simtest-T1127-lib\LibHello.js"
+        Push-Location "$env:TEMP\simtest-T1127-lib"
+        & "#{jscpath}\jsc.exe" /t:library LibHello.js
+        Pop-Location
+        if (-not (Test-Path "$env:TEMP\simtest-T1127-lib\LibHello.dll")) { exit 1 }
+        exit 0
+    success_criteria: LibHello.dll is produced.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1127-lib" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1127-lib")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: jsc.exe, csc.exe or vbc.exe compiling code from user or temp folders, especially followed by the new
+        executable or DLL running.
+      false_positives: Developers and some installers compile with the .NET Framework compilers; jsc.exe use is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1127/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1127/T1127.yaml

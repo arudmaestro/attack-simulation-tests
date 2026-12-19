@@ -1,0 +1,209 @@
+attack_technique: T1689
+display_name: Downgrade Attack
+tactics:
+  - defense-impairment
+description: Adversaries force systems onto older, weaker features (PowerShell 2.0, lower software acceptance levels,
+  older protocols) that lack the security controls of current ones.
+defenses:
+  - Removing the PowerShell 2.0 engine.
+  - Locking ESXi acceptance levels and alerting on changes.
+tests:
+  - id: 2cfded14-c7a2-49eb-9e41-7536ff743126
+    name: ESXi VIB acceptance level lowered with PowerCLI
+    description: Connects to an ESXi host with PowerCLI and lowers its software acceptance level to CommunitySupported,
+      so unsigned VIBs (a common ESXi backdoor) can be installed.
+    source:
+      type: art
+      art_guid: 062f92c9-28b1-4391-a5f8-9d8ca6852091
+      art_name: ESXi - Change VIB acceptance level to CommunitySupported via PowerCLI
+      changes: The password comes from SIMTEST_ESXI_PASSWORD instead of an input (ART's default is in the test) and
+        the certificate check is relaxed only for this session (ART changes the user's PowerCLI configuration); the
+        original level is saved and put back in cleanup (ART leaves it lowered); success checks the host reports CommunitySupported.
+    platforms:
+      - windows
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+    dependencies:
+      - check: if ("#{vm_host}" -and $env:SIMTEST_ESXI_PASSWORD -and (Get-Module -Name VMware.PowerCLI -ListAvailable))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: VMware PowerCLI is installed, vm_host is set and SIMTEST_ESXI_PASSWORD holds the ESXi password
+    execute:
+      shell: powershell
+      command: |
+        Set-PowerCLIConfiguration -InvalidCertificateAction Ignore -ParticipateInCEIP:$false -Confirm:$false -Scope Session | Out-Null
+        Connect-VIServer -Server "#{vm_host}" -User "#{vm_user}" -Password $env:SIMTEST_ESXI_PASSWORD -ErrorAction Stop | Out-Null
+        $cli = Get-EsxCli -VMHost "#{vm_host}" -V2
+        $orig = $cli.software.acceptance.get.Invoke()
+        $orig | Set-Content "$env:TEMP\simtest-T1689-acceptance-pcli.txt"
+        $cli.software.acceptance.set.Invoke(@{level = "CommunitySupported"}) | Out-Null
+        $now = $cli.software.acceptance.get.Invoke()
+        Disconnect-VIServer -Confirm:$false
+        Write-Output "acceptance level changed from $orig to $now"
+        if ($now -ne "CommunitySupported") { exit 1 }
+        exit 0
+    success_criteria: The host reports CommunitySupported.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1689-acceptance-pcli.txt"
+        if (Test-Path $f) {
+          Set-PowerCLIConfiguration -InvalidCertificateAction Ignore -ParticipateInCEIP:$false -Confirm:$false -Scope Session | Out-Null
+          Connect-VIServer -Server "#{vm_host}" -User "#{vm_user}" -Password $env:SIMTEST_ESXI_PASSWORD -ErrorAction Stop | Out-Null
+          $cli = Get-EsxCli -VMHost "#{vm_host}" -V2
+          $orig = (Get-Content $f).Trim()
+          $cli.software.acceptance.set.Invoke(@{level = $orig}) | Out-Null
+          if ($cli.software.acceptance.get.Invoke() -eq $orig) { Remove-Item $f -Force }
+          Disconnect-VIServer -Confirm:$false
+        }
+      verify: if (Test-Path "$env:TEMP\simtest-T1689-acceptance-pcli.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: ESXi acceptance level lowered to CommunitySupported or PartnerSupported (esxcli software acceptance
+        set, hostd logs) and powershell.exe -version 2 (PowerShell 2.0 engine, which has no script block logging or
+        AMSI; event 400 with EngineVersion 2.0).
+      false_positives: Some hardware vendors need PartnerSupported VIBs; CommunitySupported and PowerShell 2.0 use
+        are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1689/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1689/T1689.yaml
+
+  - id: 6ba63eeb-21e9-46b9-8818-c30e2add2c35
+    name: ESXi VIB acceptance level lowered with esxcli over SSH
+    description: Connects to an ESXi host over SSH with plink and runs esxcli software acceptance set --level CommunitySupported.
+    source:
+      type: art
+      art_guid: 14d55b96-b2f5-428d-8fed-49dc4d9dd616
+      art_name: ESXi - Change VIB acceptance level to CommunitySupported via ESXCLI
+      changes: The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART keeps
+        the password in an input and does not check the host key); plink comes from the hash-pinned manifest; ART's
+        command file path points at a technique folder that does not exist (T1698), so its test cannot run; the original
+        level is saved and put back in cleanup; success checks the host reports CommunitySupported.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: plink
+      - check: if ("#{vm_host}" -and "#{hostkey}" -and $env:SIMTEST_ESXI_PASSWORD) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: vm_host and hostkey are set and SIMTEST_ESXI_PASSWORD holds the ESXi password
+    execute:
+      shell: powershell
+      command: |
+        function Invoke-SimTestEsxi([string]$c) {
+          & "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw $env:SIMTEST_ESXI_PASSWORD "#{vm_host}" $c
+        }
+        $orig = ((Invoke-SimTestEsxi "esxcli software acceptance get") -join "").Trim()
+        if (-not $orig) { Write-Error "could not read the acceptance level"; exit 1 }
+        $orig | Set-Content "$env:TEMP\simtest-T1689-acceptance-esxcli.txt"
+        Invoke-SimTestEsxi "esxcli software acceptance set --level CommunitySupported" | Out-Null
+        $now = ((Invoke-SimTestEsxi "esxcli software acceptance get") -join "").Trim()
+        Write-Output "acceptance level changed from $orig to $now"
+        if ($now -ne "CommunitySupported") { exit 1 }
+        exit 0
+    success_criteria: The host reports CommunitySupported.
+    cleanup:
+      shell: powershell
+      command: |
+        function Invoke-SimTestEsxi([string]$c) {
+          & "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw $env:SIMTEST_ESXI_PASSWORD "#{vm_host}" $c
+        }
+        $f = "$env:TEMP\simtest-T1689-acceptance-esxcli.txt"
+        if (Test-Path $f) {
+          $orig = (Get-Content $f).Trim()
+          Invoke-SimTestEsxi "esxcli software acceptance set --level $orig" | Out-Null
+          if (((Invoke-SimTestEsxi "esxcli software acceptance get") -join "").Trim() -eq $orig) { Remove-Item $f -Force }
+        }
+      verify: if (Test-Path "$env:TEMP\simtest-T1689-acceptance-esxcli.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: ESXi acceptance level lowered to CommunitySupported or PartnerSupported (esxcli software acceptance
+        set, hostd logs) and powershell.exe -version 2 (PowerShell 2.0 engine, which has no script block logging or
+        AMSI; event 400 with EngineVersion 2.0).
+      false_positives: Some hardware vendors need PartnerSupported VIBs; CommunitySupported and PowerShell 2.0 use
+        are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1689/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1689/T1689.yaml
+
+  - id: b581bc85-4288-4eb3-bb5a-e74c0772dab0
+    name: PowerShell 2.0 engine started with powershell -version 2
+    description: Starts the PowerShell 2.0 engine with powershell.exe -version 2, which has no AMSI or script block
+      logging, and runs a command in it.
+    source:
+      type: art
+      art_guid: 47c96489-2f55-4774-a6df-39faff428f6f
+      art_name: PowerShell Version 2 Downgrade
+      changes: Runs a harmless command that reports the engine version (ART's default, Invoke-Mimikatz, is not defined
+        in the session and only errors); skipped where the 2.0 engine is not installed (removed from current Windows
+        11 and Server 2025); success checks the command ran in 2.0.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |-
+          $v = powershell.exe -version 2 -NoProfile -command '$PSVersionTable.PSVersion.Major' 2>$null
+          if ("$v".Trim() -eq "2") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The PowerShell 2.0 engine and .NET 3.5 are installed
+    execute:
+      shell: powershell
+      command: |
+        $v = powershell.exe -version 2 -NoProfile -command '$PSVersionTable.PSVersion.Major'
+        Write-Output "engine version: $v"
+        if ("$v".Trim() -ne "2") { exit 1 }
+        exit 0
+    success_criteria: The command reports engine version 2.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: ESXi acceptance level lowered to CommunitySupported or PartnerSupported (esxcli software acceptance
+        set, hostd logs) and powershell.exe -version 2 (PowerShell 2.0 engine, which has no script block logging or
+        AMSI; event 400 with EngineVersion 2.0).
+      false_positives: Some hardware vendors need PartnerSupported VIBs; CommunitySupported and PowerShell 2.0 use
+        are rarely legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1689/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1689/T1689.yaml

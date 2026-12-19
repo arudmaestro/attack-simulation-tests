@@ -1,0 +1,178 @@
+attack_technique: T1574.006
+display_name: 'Hijack Execution Flow: Dynamic Linker Hijacking'
+tactics:
+  - execution
+  - stealth
+description: Adversaries make the dynamic linker load their library into programs (LD_PRELOAD, /etc/ld.so.preload,
+  DYLD_INSERT_LIBRARIES) to run code inside them or hide activity.
+defenses:
+  - File integrity monitoring on /etc/ld.so.preload.
+  - Hardened runtime and library validation for macOS applications.
+tests:
+  - id: 2262d816-4df0-406d-85d1-79d5f192f300
+    name: Dylib injected into an application with DYLD_INSERT_LIBRARIES
+    description: Builds a dylib whose constructor opens Calculator and starts an application (Firefox by default)
+      with DYLD_INSERT_LIBRARIES pointing at it.
+    source:
+      type: art
+      art_guid: 4d66029d-7355-43fd-93a4-b63ba92ea1be
+      art_name: Dylib Injection via DYLD_INSERT_LIBRARIES
+      changes: The source comes from the hash-pinned manifest and is built in a private folder; macOS strips DYLD_INSERT_LIBRARIES
+        from apps built with the hardened runtime, which is reported as prevented; cleanup stops only the application
+        and Calculator the test started (ART stops every Firefox and Calculator); success checks Calculator started.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_to_inject:
+        description: Application binary to start with the dylib.
+        type: path
+        default: /Applications/Firefox.app/Contents/MacOS/firefox
+    dependencies:
+      - tool: art-t1574-006-macos-src
+      - check: '[ -x "#{file_to_inject}" ] && xcode-select -p >/dev/null 2>&1'
+        shell: sh
+        description: The application exists and the Xcode command line tools are installed
+    execute:
+      shell: bash
+      command: |
+        D="${TMPDIR:-/tmp}/simtest-T1574.006-dyld"
+        mkdir -p "$D" && chmod 700 "$D"
+        cc -dynamiclib "#{tool:art-t1574-006-macos-src}" -o "$D/T1574006MOS.dylib" || exit 1
+        pgrep -x Calculator > "$D/calc-before" ; true
+        DYLD_INSERT_LIBRARIES="$D/T1574006MOS.dylib" "#{file_to_inject}" >/dev/null 2>&1 &
+        echo $! > "$D/app.pid"
+        for i in 1 2 3 4 5 6 7 8 9 10; do new=$(pgrep -x Calculator | grep -vxF -f "$D/calc-before"); [ -n "$new" ] && break; sleep 1; done
+        if [ -z "$new" ]; then
+          if codesign -d --entitlements - "#{file_to_inject}" 2>/dev/null | grep -q "allow-dyld-environment-variables"; then exit 1; fi
+          echo "the injection has been blocked by the hardened runtime of #{file_to_inject}"; exit 1
+        fi
+        echo "the dylib started Calculator from inside #{file_to_inject}"
+    success_criteria: Calculator starts from the injected dylib, or the hardened runtime blocks the injection (reported
+      as prevented).
+    cleanup:
+      shell: bash
+      command: |
+        D="${TMPDIR:-/tmp}/simtest-T1574.006-dyld"
+        [ -e "$D/app.pid" ] && kill "$(cat "$D/app.pid")" 2>/dev/null
+        for p in $(pgrep -x Calculator); do grep -qxF "$p" "$D/calc-before" 2>/dev/null || kill "$p" 2>/dev/null; done
+        sleep 1
+        rm -rf "$D"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1574.006-dyld" ]'
+    analyst_notes:
+      triage: Writes to /etc/ld.so.preload, LD_PRELOAD or DYLD_INSERT_LIBRARIES set for processes, and libraries loaded
+        from /tmp or other writable folders into many processes.
+      false_positives: Some performance and memory tools use LD_PRELOAD for one program; /etc/ld.so.preload is rarely
+        legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1574/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1574.006/T1574.006.yaml
+
+  - id: 59b52cef-7b15-4ac3-942a-b8b7b9acc062
+    name: Shared library preloaded into ls with LD_PRELOAD
+    description: Builds a shared library that prints a line when loaded and runs ls with LD_PRELOAD pointing at it.
+    source:
+      type: art
+      art_guid: bc219ff7-789f-4d51-9142-ecae3397deae
+      art_name: Shared Library Injection via LD_PRELOAD
+      changes: The source comes from the hash-pinned manifest and is built in a private folder; success checks ls
+        printed the library's line; cleanup is verified.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1574-006-linux-src
+      - check: command -v gcc >/dev/null 2>&1
+        shell: sh
+        description: gcc is installed
+    execute:
+      shell: bash
+      command: |
+        D="${TMPDIR:-/tmp}/simtest-T1574.006-ldp"
+        mkdir -p "$D" && chmod 700 "$D"
+        gcc -shared -fPIC -o "$D/T1574006.so" "#{tool:art-t1574-006-linux-src}" || exit 1
+        out=$(LD_PRELOAD="$D/T1574006.so" ls 2>&1)
+        echo "$out" | grep -q "Loaded Atomic Red Team Library successfully" || exit 1
+    success_criteria: ls prints 'Loaded Atomic Red Team Library successfully!'.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1574.006-ldp"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1574.006-ldp" ]'
+    analyst_notes:
+      triage: Writes to /etc/ld.so.preload, LD_PRELOAD or DYLD_INSERT_LIBRARIES set for processes, and libraries loaded
+        from /tmp or other writable folders into many processes.
+      false_positives: Some performance and memory tools use LD_PRELOAD for one program; /etc/ld.so.preload is rarely
+        legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1574/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1574.006/T1574.006.yaml
+
+  - id: 7591aaba-8375-43a8-87b0-5c5f2a857782
+    name: Shared library added to /etc/ld.so.preload
+    description: Builds a shared library that prints a line when loaded and lists it in /etc/ld.so.preload, so every
+      new process on the host loads it.
+    source:
+      type: art
+      art_guid: 39cb0e67-dd0d-4b74-a74b-c072db7ae991
+      art_name: Shared Library Injection via /etc/ld.so.preload
+      changes: The source comes from the hash-pinned manifest and is built in a root-only folder instead of /tmp (any
+        user could swap a file there that every process then loads); /etc/ld.so.preload is saved and restored byte
+        for byte, or removed if it did not exist (ART's cleanup leaves an empty file); success checks a new process
+        printed the library's line.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1574-006-linux-src
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: command -v gcc >/dev/null 2>&1
+        shell: sh
+        description: gcc is installed
+    execute:
+      shell: bash
+      command: |
+        mkdir -p /var/tmp/simtest-T1574.006 && chmod 700 /var/tmp/simtest-T1574.006
+        if [ -e /etc/ld.so.preload ]; then cp -p /etc/ld.so.preload /var/tmp/simtest-T1574.006/preload.orig; else touch /var/tmp/simtest-T1574.006/preload.absent; fi
+        gcc -shared -fPIC -o /var/tmp/simtest-T1574.006/T1574006.so "#{tool:art-t1574-006-linux-src}" || exit 1
+        chmod 755 /var/tmp/simtest-T1574.006 /var/tmp/simtest-T1574.006/T1574006.so
+        echo /var/tmp/simtest-T1574.006/T1574006.so > /etc/ld.so.preload
+        out=$(/bin/true; ls / 2>&1)
+        echo "$out" | grep -q "Loaded Atomic Red Team Library successfully" || exit 1
+    success_criteria: A process started after the change prints 'Loaded Atomic Red Team Library successfully!'.
+    cleanup:
+      shell: sh
+      command: |
+        if [ -e /var/tmp/simtest-T1574.006/preload.orig ]; then cp -p /var/tmp/simtest-T1574.006/preload.orig /etc/ld.so.preload; elif [ -e /var/tmp/simtest-T1574.006/preload.absent ]; then rm -f /etc/ld.so.preload; fi
+        if ! grep -q simtest-T1574.006 /etc/ld.so.preload 2>/dev/null; then rm -rf /var/tmp/simtest-T1574.006; fi
+      verify: '[ ! -e /var/tmp/simtest-T1574.006 ] && ! grep -q simtest-T1574.006 /etc/ld.so.preload 2>/dev/null'
+    analyst_notes:
+      triage: Writes to /etc/ld.so.preload, LD_PRELOAD or DYLD_INSERT_LIBRARIES set for processes, and libraries loaded
+        from /tmp or other writable folders into many processes.
+      false_positives: Some performance and memory tools use LD_PRELOAD for one program; /etc/ld.so.preload is rarely
+        legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1574/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1574.006/T1574.006.yaml

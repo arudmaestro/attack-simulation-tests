@@ -1,0 +1,186 @@
+attack_technique: T1578.001
+display_name: 'Modify Cloud Compute Infrastructure: Create Snapshot'
+tactics:
+  - defense-impairment
+description: Adversaries snapshot cloud disks to copy their data out (sharing the snapshot or mounting it elsewhere)
+  or to work around controls on the running instance.
+defenses:
+  - Least privilege for snapshot creation and sharing.
+  - Alerting on snapshots shared outside the account or created by unusual identities.
+tests:
+  - id: 6a3d71cb-d7eb-4917-850e-cb50ee8b615c
+    name: GCP persistent disk snapshot created
+    description: Creates a snapshot of a persistent disk with gcloud compute snapshots create.
+    source:
+      type: art
+      art_guid: e6fbc036-91e7-4ad3-b9cb-f7210f40dd5d
+      art_name: GCP - Create Snapshot from Persistent Disk
+      changes: The disk has no default (ART's is made up) and the snapshot name is unique per run; cleanup deletes
+        it and checks it is gone; success checks it exists.
+    platforms:
+      - gcp
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      gcp_disk_name:
+        description: Disk to snapshot. Required.
+        type: string
+        default: ''
+      gcp_zone:
+        description: Zone of the disk.
+        type: string
+        default: us-central1-a
+    dependencies:
+      - check: command -v gcloud >/dev/null 2>&1 && [ -n "#{gcp_disk_name}" ] && gcloud compute disks describe "#{gcp_disk_name}"
+          --zone="#{gcp_zone}" >/dev/null 2>&1
+        shell: sh
+        description: gcloud is signed in and the disk exists
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1578.001-gcp" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1578.001-gcp"
+        name="simtest-snap-$(LC_ALL=C tr -dc a-z0-9 </dev/urandom | head -c 8)"
+        echo "$name" > "${TMPDIR:-/tmp}/simtest-T1578.001-gcp"/name
+        gcloud compute snapshots create "$name" --source-disk="#{gcp_disk_name}" --source-disk-zone="#{gcp_zone}" || exit 1
+        gcloud compute snapshots describe "$name" >/dev/null || exit 1
+    success_criteria: The new snapshot exists.
+    cleanup:
+      shell: sh
+      command: |
+        F="${TMPDIR:-/tmp}/simtest-T1578.001-gcp"/name
+        if [ -s "$F" ]; then gcloud compute snapshots delete "$(cat "$F")" --quiet; gcloud compute snapshots describe "$(cat "$F")" >/dev/null 2>&1 || rm -rf "${TMPDIR:-/tmp}/simtest-T1578.001-gcp"; else rm -rf "${TMPDIR:-/tmp}/simtest-T1578.001-gcp"; fi
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1578.001-gcp" ]'
+    analyst_notes:
+      triage: Snapshot creation (CreateSnapshot, Microsoft.Compute/snapshots/write, compute.snapshots.insert) by identities
+        that do not normally back up, especially followed by sharing or copying the snapshot to another account or
+        region.
+      false_positives: Backup services create snapshots constantly; look at the identity and what happens to the snapshot
+        next.
+    references:
+      - https://attack.mitre.org/techniques/T1578/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1578.001/T1578.001.yaml
+
+  - id: df3626e6-9d59-4e71-9e84-9ff84912d9e6
+    name: Azure managed disk snapshot created
+    description: Creates a snapshot of a managed disk with az snapshot create.
+    source:
+      type: art
+      art_guid: 89e69b4b-3458-4ec6-b819-b3008debc1bc
+      art_name: Azure - Create Snapshot from Managed Disk
+      changes: The resource group and disk have no defaults (ART's are made up); the snapshot name is unique per run
+        and the location follows the disk (ART hard-codes eastus); cleanup deletes the snapshot and checks it is gone;
+        success checks it exists.
+    platforms:
+      - azure
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      azure_resource_group:
+        description: Resource group of the disk. Required.
+        type: string
+        default: ''
+      azure_disk_name:
+        description: Managed disk to snapshot. Required.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v az >/dev/null 2>&1 && [ -n "#{azure_disk_name}" ] && az disk show --resource-group "#{azure_resource_group}"
+          --name "#{azure_disk_name}" >/dev/null 2>&1
+        shell: sh
+        description: The Azure CLI is signed in and the disk exists
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1578.001-az" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1578.001-az"
+        name="simtest-snap-$(LC_ALL=C tr -dc a-z0-9 </dev/urandom | head -c 8)"
+        echo "$name" > "${TMPDIR:-/tmp}/simtest-T1578.001-az"/name
+        loc=$(az disk show --resource-group "#{azure_resource_group}" --name "#{azure_disk_name}" --query location --output tsv) || exit 1
+        az snapshot create --resource-group "#{azure_resource_group}" --name "$name" --source "#{azure_disk_name}" --location "$loc" --output none || exit 1
+        az snapshot show --resource-group "#{azure_resource_group}" --name "$name" --output none || exit 1
+        echo "created $name"
+    success_criteria: The new snapshot exists.
+    cleanup:
+      shell: sh
+      command: |
+        F="${TMPDIR:-/tmp}/simtest-T1578.001-az"/name
+        if [ -s "$F" ]; then az snapshot delete --resource-group "#{azure_resource_group}" --name "$(cat "$F")"; az snapshot show --resource-group "#{azure_resource_group}" --name "$(cat "$F")" >/dev/null 2>&1 || rm -rf "${TMPDIR:-/tmp}/simtest-T1578.001-az"; else rm -rf "${TMPDIR:-/tmp}/simtest-T1578.001-az"; fi
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1578.001-az" ]'
+    analyst_notes:
+      triage: Snapshot creation (CreateSnapshot, Microsoft.Compute/snapshots/write, compute.snapshots.insert) by identities
+        that do not normally back up, especially followed by sharing or copying the snapshot to another account or
+        region.
+      false_positives: Backup services create snapshots constantly; look at the identity and what happens to the snapshot
+        next.
+    references:
+      - https://attack.mitre.org/techniques/T1578/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1578.001/T1578.001.yaml
+
+  - id: e7180844-78f9-4903-82e9-435082b5bb16
+    name: EBS snapshot created
+    description: Creates a snapshot of an EBS volume with aws ec2 create-snapshot.
+    source:
+      type: art
+      art_guid: a3c09662-85bb-4ea8-b15b-6dc8a844e236
+      art_name: AWS - Create Snapshot from EBS Volume
+      changes: aws_volume_id has no default (ART's is made up); cleanup deletes exactly the snapshot the test created,
+        by ID (ART deletes the volume's first snapshot, which may be a real backup); success checks the snapshot exists.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      aws_region:
+        description: Region.
+        type: string
+        default: us-east-1
+      aws_volume_id:
+        description: Volume to snapshot (one of yours). Required.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && [ -n "#{aws_volume_id}" ] && aws ec2 describe-volumes --volume-ids
+          "#{aws_volume_id}" --region "#{aws_region}" >/dev/null 2>&1
+        shell: sh
+        description: The AWS CLI is configured, aws_volume_id is set and the volume exists
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1578.001-aws" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1578.001-aws"
+        id=$(aws ec2 create-snapshot --region "#{aws_region}" --volume-id "#{aws_volume_id}" --description "SimTest T1578.001 snapshot" --query SnapshotId --output text) || exit 1
+        echo "$id" > "${TMPDIR:-/tmp}/simtest-T1578.001-aws"/id
+        aws ec2 describe-snapshots --region "#{aws_region}" --snapshot-ids "$id" >/dev/null || exit 1
+        echo "created $id"
+    success_criteria: The new snapshot exists.
+    cleanup:
+      shell: sh
+      command: |
+        F="${TMPDIR:-/tmp}/simtest-T1578.001-aws"/id
+        if [ -s "$F" ]; then aws ec2 delete-snapshot --region "#{aws_region}" --snapshot-id "$(cat "$F")" && rm -rf "${TMPDIR:-/tmp}/simtest-T1578.001-aws"; else rm -rf "${TMPDIR:-/tmp}/simtest-T1578.001-aws"; fi
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1578.001-aws" ]'
+    analyst_notes:
+      triage: Snapshot creation (CreateSnapshot, Microsoft.Compute/snapshots/write, compute.snapshots.insert) by identities
+        that do not normally back up, especially followed by sharing or copying the snapshot to another account or
+        region.
+      false_positives: Backup services create snapshots constantly; look at the identity and what happens to the snapshot
+        next.
+    references:
+      - https://attack.mitre.org/techniques/T1578/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1578.001/T1578.001.yaml

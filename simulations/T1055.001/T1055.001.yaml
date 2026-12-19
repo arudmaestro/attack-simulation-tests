@@ -1,0 +1,60 @@
+attack_technique: T1055.001
+display_name: 'Process Injection: Dynamic-link Library Injection'
+tactics:
+  - privilege-escalation
+  - stealth
+description: Adversaries load their DLL into another process (LoadLibrary through a remote thread, mavinject, APC)
+  to run inside it.
+defenses:
+  - EDR that watches remote thread creation and cross-process loads.
+  - Blocking mavinject.exe where App-V is not used.
+tests:
+  - id: 9a5f1d89-13e1-40d6-9f97-8b878268d162
+    name: DLL injected into a running process with mavinject.exe
+    description: Starts a target process and injects ART's DLL into it with the signed Windows binary mavinject.exe
+      /INJECTRUNNING; the DLL shows a message box from inside the target.
+    source:
+      type: art
+      art_guid: 74496461-11a1-4982-b439-4d87a550d254
+      art_name: Process Injection via mavinject.exe
+      changes: The DLL comes from the hash-pinned manifest; the target is a hidden cmd.exe the test starts (ART's
+        Notepad is a packaged app on current Windows that exits at once); success checks the DLL is loaded in the
+        target; cleanup stops only that process (ART stops every Notepad).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1055-001-dll
+    execute:
+      shell: powershell
+      command: |
+        $t = Start-Process -FilePath cmd.exe -ArgumentList "/c ping -n 120 127.0.0.1 >nul" -PassThru -WindowStyle Hidden
+        $t.Id | Set-Content "$env:TEMP\simtest-T1055.001.pid"
+        Start-Sleep -Seconds 1
+        & "$env:SystemRoot\System32\mavinject.exe" $t.Id /INJECTRUNNING "#{tool:art-t1055-001-dll}"
+        $loaded = $false
+        for ($i = 0; $i -lt 10 -and -not $loaded; $i++) { Start-Sleep -Seconds 1; $loaded = [bool](Get-Process -Id $t.Id -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Modules -ErrorAction SilentlyContinue | Where-Object { $_.FileName -like "*T1055.001.dll" }) }
+        if (-not $loaded) { Write-Error "the DLL was not injected (blocked?)"; exit 1 }
+        Write-Output "mavinject loaded T1055.001.dll into process $($t.Id)"
+        exit 0
+    success_criteria: The target process has T1055.001.dll loaded.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1055.001.pid"
+        if (Test-Path $f) { Stop-Process -Id (Get-Content $f) -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1; Remove-Item $f -Force }
+      verify: if (Test-Path "$env:TEMP\simtest-T1055.001.pid") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: mavinject.exe with /INJECTRUNNING (rarely used outside App-V), remote thread creation and DLLs loaded
+        from user folders into other processes.
+      false_positives: App-V uses mavinject legitimately; it injects its own DLLs only.
+    references:
+      - https://attack.mitre.org/techniques/T1055/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.001/T1055.001.yaml

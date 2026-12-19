@@ -1,0 +1,203 @@
+attack_technique: T1564.006
+display_name: 'Hide Artifacts: Run Virtual Instance'
+tactics:
+  - stealth
+description: Adversaries run their tools inside a virtual machine they start on the victim, where host security
+  tools cannot see what runs.
+defenses:
+  - Application control that blocks hypervisors where they are not needed.
+  - The vulnerable driver blocklist and memory integrity (HVCI).
+tests:
+  - id: 86bf2c26-3276-467a-8a16-bc19b3b81742
+    name: Portable VirtualBox registered and its kernel driver started
+    description: Installs VirtualBox 5.2 from ART's MSI, re-registers its COM server, initialises its runtime and
+      creates and starts the VBoxDrv kernel driver service by hand, as ransomware (Ragnar Locker, Maze) did to run
+      its payload inside a VM the host cannot see into.
+    source:
+      type: art
+      art_guid: c59f246a-34f8-4e4d-9276-c295ef9ba0dd
+      art_name: Register Portable Virtualbox
+      changes: The MSI and cabinet come from the hash-pinned manifest and are copied together into a private folder
+        (ART installs in its prerequisite); runs only where VirtualBox is not installed, so uninstalling in cleanup
+        never removes yours; a driver load blocked by Windows (vulnerable driver blocklist, memory integrity) is reported
+        as prevented; success checks VBoxDrv is running; cleanup removes the service and VirtualBox and verifies.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1564-006-vbox-msi
+      - tool: art-t1564-006-vbox-cab
+      - check: if ((Test-Path "C:\Program Files\Oracle\VirtualBox") -or (Get-Service VBoxDRV -ErrorAction SilentlyContinue))
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: VirtualBox is not installed and no VBoxDRV service exists
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1564.006"
+        New-Item -ItemType Directory -Force -Path $d | Out-Null
+        Copy-Item "#{tool:art-t1564-006-vbox-msi}" "$d\Virtualbox_52.msi"
+        Copy-Item "#{tool:art-t1564-006-vbox-cab}" "$d\common.cab"
+        $p = Start-Process msiexec.exe -ArgumentList "/i `"$d\Virtualbox_52.msi`" /qn" -Wait -PassThru
+        if ($p.ExitCode -ne 0) { Write-Error "msiexec exit $($p.ExitCode)"; exit 1 }
+        & "C:\Program Files\Oracle\VirtualBox\VBoxSVC.exe" /reregserver
+        regsvr32 /S "C:\Program Files\Oracle\VirtualBox\VboxC.dll"
+        rundll32 "C:\Program Files\Oracle\VirtualBox\VBoxRT.dll,RTR3Init"
+        sc.exe create VBoxDRV binpath= "C:\Program Files\Oracle\VirtualBox\drivers\VboxDrv.sys" type= kernel start= auto error= normal displayname= PortableVBoxDRV | Out-Null
+        $o = (sc.exe start VBoxDRV 2>&1 | Out-String)
+        Write-Output $o
+        if ($o -match "1275|577|blocked") { Write-Output "the VBoxDrv driver load has been blocked by Windows driver policy"; exit 1 }
+        if ((Get-Service VBoxDRV -ErrorAction SilentlyContinue).Status -ne "Running") { exit 1 }
+        exit 0
+      timeout_seconds: 900
+    success_criteria: The VBoxDRV kernel driver service is running.
+    cleanup:
+      shell: powershell
+      command: |
+        sc.exe stop VBoxDRV | Out-Null
+        sc.exe delete VBoxDRV | Out-Null
+        regsvr32 /u /S "C:\Program Files\Oracle\VirtualBox\VboxC.dll"
+        if (Test-Path "$env:TEMP\simtest-T1564.006\Virtualbox_52.msi") { Start-Process msiexec.exe -ArgumentList "/x `"$env:TEMP\simtest-T1564.006\Virtualbox_52.msi`" /qn" -Wait }
+        Remove-Item "$env:TEMP\simtest-T1564.006" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Get-Service VBoxDRV -ErrorAction SilentlyContinue) -or (Test-Path "C:\Program Files\Oracle\VirtualBox\VboxC.dll")
+        -or (Test-Path "$env:TEMP\simtest-T1564.006")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: VirtualBox, VMware or Hyper-V installed or started on hosts where they are not standard (VBoxDrv service
+        creation, VBoxSVC /reregserver, New-VM), especially followed by large disk images or network traffic from
+        a virtual adapter.
+      false_positives: Developers and IT staff run virtual machines; the signal is a hypervisor appearing on a server
+        or ordinary workstation.
+    references:
+      - https://attack.mitre.org/techniques/T1564/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.006/T1564.006.yaml
+
+  - id: 94128a7b-8865-41b2-8ebb-e2dac9d125c2
+    name: VirtualBox VM created and started with VBoxManage
+    description: Creates an empty EFI virtual machine with VBoxManage and starts it.
+    source:
+      type: art
+      art_guid: 88b81702-a1c0-49a9-95b2-2dd53d755767
+      art_name: Create and start VirtualBox virtual machine
+      changes: Runs only where VirtualBox is installed (ART downloads and installs it) and no VM with the name exists;
+        starts it headless so no desktop is needed; success checks the VM is running; cleanup powers it off, deletes
+        it and verifies.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      vm_name:
+        description: VM name.
+        type: string
+        default: SimTest VM
+      vboxmanage_exe:
+        description: VBoxManage.
+        type: path
+        default: C:\Program Files\Oracle\VirtualBox\VBoxManage.exe
+    dependencies:
+      - check: if ((Test-Path "#{vboxmanage_exe}") -and -not ((& "#{vboxmanage_exe}" list vms) -match [regex]::Escape("#{vm_name}")))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: VirtualBox is installed and no VM with the name exists
+    execute:
+      shell: powershell
+      command: |
+        & "#{vboxmanage_exe}" createvm --name "#{vm_name}" --register
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        & "#{vboxmanage_exe}" modifyvm "#{vm_name}" --firmware efi
+        & "#{vboxmanage_exe}" startvm "#{vm_name}" --type headless
+        Start-Sleep -Seconds 5
+        if (-not ((& "#{vboxmanage_exe}" list runningvms) -match [regex]::Escape("#{vm_name}"))) { exit 1 }
+        exit 0
+      timeout_seconds: 300
+    success_criteria: VBoxManage lists the VM as running.
+    cleanup:
+      shell: powershell
+      command: |
+        & "#{vboxmanage_exe}" controlvm "#{vm_name}" poweroff 2>$null
+        Start-Sleep -Seconds 3
+        & "#{vboxmanage_exe}" unregistervm "#{vm_name}" --delete 2>$null
+      verify: if ((& "#{vboxmanage_exe}" list vms) -match [regex]::Escape("#{vm_name}")) { exit 1 } else { exit 0
+        }
+    analyst_notes:
+      triage: VirtualBox, VMware or Hyper-V installed or started on hosts where they are not standard (VBoxDrv service
+        creation, VBoxSVC /reregserver, New-VM), especially followed by large disk images or network traffic from
+        a virtual adapter.
+      false_positives: Developers and IT staff run virtual machines; the signal is a hypervisor appearing on a server
+        or ordinary workstation.
+    references:
+      - https://attack.mitre.org/techniques/T1564/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.006/T1564.006.yaml
+
+  - id: fd5046b4-7cb8-461d-9901-5631fedc3fff
+    name: Hyper-V VM created and started with Secure Boot off
+    description: Creates a generation 2 Hyper-V virtual machine, turns off Secure Boot and starts it.
+    source:
+      type: art
+      art_guid: fb8d4d7e-f5a4-481c-8867-febf13f8b6d3
+      art_name: Create and start Hyper-V virtual machine
+      changes: Runs only where Hyper-V is already enabled (ART enables it, which needs a reboot) and no VM with the
+        name exists; cleanup turns the VM off, removes it and its files, and verifies; success checks the VM is running.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      vm_name:
+        description: VM name.
+        type: string
+        default: SimTest VM
+    dependencies:
+      - check: if ((Get-Command Get-VM -ErrorAction SilentlyContinue) -and (Get-Service vmms -ErrorAction SilentlyContinue).Status
+          -eq "Running" -and -not (Get-VM -Name "#{vm_name}" -ErrorAction SilentlyContinue)) { exit 0 } else { exit
+          1 }
+        shell: powershell
+        description: Hyper-V is enabled and no VM with the name exists
+    execute:
+      shell: powershell
+      command: |
+        $VM = "#{vm_name}"
+        $v = New-VM -Name $VM -Generation 2 -ErrorAction Stop
+        Set-VMFirmware $VM -EnableSecureBoot Off
+        Start-VM $VM -ErrorAction Stop
+        $v.Path | Set-Content "$env:TEMP\simtest-T1564.006-hyperv.txt"
+        if ((Get-VM $VM).State -ne "Running") { exit 1 }
+        exit 0
+    success_criteria: The VM is running.
+    cleanup:
+      shell: powershell
+      command: |
+        Stop-VM "#{vm_name}" -TurnOff -Force -ErrorAction SilentlyContinue
+        Remove-VM "#{vm_name}" -Force -ErrorAction SilentlyContinue
+        $f = "$env:TEMP\simtest-T1564.006-hyperv.txt"
+        if (Test-Path $f) { $p = Join-Path (Get-Content $f) "#{vm_name}"; if (Test-Path $p) { Remove-Item $p -Recurse -Force -ErrorAction SilentlyContinue }; Remove-Item $f -Force }
+      verify: if ((Get-VM -Name "#{vm_name}" -ErrorAction SilentlyContinue) -or (Test-Path "$env:TEMP\simtest-T1564.006-hyperv.txt"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: VirtualBox, VMware or Hyper-V installed or started on hosts where they are not standard (VBoxDrv service
+        creation, VBoxSVC /reregserver, New-VM), especially followed by large disk images or network traffic from
+        a virtual adapter.
+      false_positives: Developers and IT staff run virtual machines; the signal is a hypervisor appearing on a server
+        or ordinary workstation.
+    references:
+      - https://attack.mitre.org/techniques/T1564/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.006/T1564.006.yaml

@@ -1,0 +1,136 @@
+attack_technique: T1070
+display_name: Indicator Removal
+tactics:
+  - stealth
+description: Adversaries delete or change artefacts that record their activity (journals, logs, file contents, timestamps)
+  to hinder investigation.
+defenses:
+  - Forwarding logs and forensic data off the host.
+  - Alerting on journal deletion and log clearing.
+tests:
+  - id: 79e7284e-93eb-4a33-92cc-5c6c67819be8
+    name: NTFS change journal deleted with fsutil usn deletejournal
+    description: Deletes the NTFS update sequence number (USN) change journal of a drive with fsutil usn deletejournal
+      /D, destroying the record of file changes investigators rely on.
+    source:
+      type: art
+      art_guid: b4115c7a-0e92-47f0-a61e-17e7218b2435
+      art_name: Indicator Removal using FSUtil
+      changes: The journal's history cannot be brought back, so the test runs only with confirm_delete_journal=yes;
+        the journal's original maximum size and allocation delta are recorded and the journal is recreated with them
+        (ART recreates it at 1000 bytes); success checks the journal was deleted.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      drive:
+        description: Drive.
+        type: string
+        default: 'C:'
+      confirm_delete_journal:
+        description: Set to yes to allow deleting the journal (its history is lost).
+        type: string
+        default: 'no'
+    dependencies:
+      - check: if ("#{confirm_delete_journal}" -eq "yes") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: confirm_delete_journal is yes
+    execute:
+      shell: powershell
+      command: |
+        $q = fsutil usn queryjournal #{drive}
+        if ($LASTEXITCODE -ne 0) { Write-Error "the drive has no USN journal"; exit 1 }
+        $max = [Convert]::ToInt64((($q | Select-String "Maximum Size").ToString() -split ":")[1].Trim().Split(" ")[0], 16)
+        $delta = [Convert]::ToInt64((($q | Select-String "Allocation Delta").ToString() -split ":")[1].Trim().Split(" ")[0], 16)
+        "$max $delta" | Set-Content "$env:TEMP\simtest-T1070-usn.txt"
+        fsutil usn deletejournal /D #{drive}
+        Start-Sleep -Seconds 2
+        fsutil usn queryjournal #{drive} 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { Write-Error "the journal still exists"; exit 1 }
+        Write-Output "USN journal on #{drive} deleted"
+        exit 0
+    success_criteria: fsutil reports no USN journal on the drive.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1070-usn.txt") {
+          $m, $a = (Get-Content "$env:TEMP\simtest-T1070-usn.txt").Split(" ")
+          fsutil usn createjournal m=$m a=$a #{drive} | Out-Null
+          fsutil usn queryjournal #{drive} | Out-Null
+          if ($LASTEXITCODE -eq 0) { Remove-Item "$env:TEMP\simtest-T1070-usn.txt" -Force }
+        }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1070-usn.txt") { exit 1 }
+        fsutil usn queryjournal #{drive} | Out-Null
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: fsutil usn deletejournal, fsutil file setZeroData and similar commands that destroy forensic records,
+        especially followed by journal recreation.
+      false_positives: Disk maintenance tools occasionally recreate the USN journal; deleting it interactively is
+        rare.
+    references:
+      - https://attack.mitre.org/techniques/T1070/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070/T1070.yaml
+
+  - id: dae774d9-abe3-490d-a537-fb29245b372a
+    name: File contents zeroed with fsutil file setZeroData
+    description: Writes a file and overwrites its first bytes with zeros using fsutil file setZeroData, the way attackers
+      wipe file contents in place.
+    source:
+      type: art
+      art_guid: 96e86706-6afd-45b6-95d6-108d23eaf2e9
+      art_name: Indicator Manipulation using FSUtil
+      changes: Works on a file in a private temp folder; success checks the bytes are now zero; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_to_manipulate:
+        description: File to create and zero.
+        type: path
+        default: $env:TEMP\simtest-T1070\T1070-2.txt
+      file_data_length:
+        description: Bytes to zero.
+        type: integer
+        default: '10'
+    execute:
+      shell: powershell
+      command: |
+        $f = "#{file_to_manipulate}"
+        New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
+        Set-Content -Path $f -Value "1234567890" -NoNewline -Encoding Ascii
+        fsutil file setZeroData offset=0 length=#{file_data_length} "$f"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $b = [IO.File]::ReadAllBytes($f)
+        if (@($b[0..([int]"#{file_data_length}" - 1)] | Where-Object { $_ -ne 0 }).Count -gt 0) { exit 1 }
+        Write-Output "first #{file_data_length} bytes are now zero"
+        exit 0
+    success_criteria: The first bytes of the file are zero.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1070" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1070")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: fsutil usn deletejournal, fsutil file setZeroData and similar commands that destroy forensic records,
+        especially followed by journal recreation.
+      false_positives: Disk maintenance tools occasionally recreate the USN journal; deleting it interactively is
+        rare.
+    references:
+      - https://attack.mitre.org/techniques/T1070/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070/T1070.yaml

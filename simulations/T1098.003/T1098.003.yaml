@@ -1,0 +1,147 @@
+attack_technique: T1098.003
+display_name: 'Account Manipulation: Additional Cloud Roles'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries give accounts they control additional cloud roles (Global Administrator, owner, admin roles)
+  to keep and widen their access.
+defenses:
+  - Privileged Identity Management with approval for privileged roles.
+  - Alerting on role assignments outside PIM.
+tests:
+  - id: dc465b07-0bab-4273-9e68-cd20da21dcce
+    name: User's password reset, then Global Administrator and Global Reader assigned (BEC persistence)
+    description: Resets a user's password and assigns them Global Administrator and Global Reader through Microsoft
+      Graph, as attackers do after business email compromise to keep control of the tenant.
+    source:
+      type: art
+      art_guid: 14f3af20-61f1-45b8-ad31-4637815f3f44
+      art_name: Simulate - Post BEC persistence via user password reset followed by user added to company administrator
+        role
+      changes: Uses Microsoft Graph PowerShell instead of ART's retired MSOnline and AzureAD modules; target_user
+        has no default; the old password cannot be put back, so the test runs only with confirm_password_reset=yes
+        on a test account; the new password is random and never shown; cleanup removes exactly the role assignments
+        it made; success checks both roles are assigned.
+    platforms:
+      - entra-id
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      target_user:
+        description: User (UPN) to take over; a test account. Required.
+        type: string
+        default: ''
+      confirm_password_reset:
+        description: Set to yes to allow resetting the user's password.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: try { if ((Get-Module -ListAvailable Microsoft.Graph.Identity.Governance) -and (Get-MgContext) -and
+          "#{target_user}") { exit 0 } else { exit 1 } } catch { exit 1 }
+        shell: powershell
+        description: The Microsoft Graph PowerShell modules are installed, Connect-MgGraph has been run with RoleManagement.ReadWrite.Directory,
+          and target_user is set
+      - check: if ("#{confirm_password_reset}" -eq "yes") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: confirm_password_reset is yes
+    execute:
+      shell: powershell
+      command: |
+        $u = Get-MgUser -UserId "#{target_user}" -ErrorAction Stop
+        $def = Get-MgRoleManagementDirectoryRoleDefinition -Filter "displayName eq 'Global Administrator'"
+        if (Get-MgRoleManagementDirectoryRoleAssignment -Filter "principalId eq '$($u.Id)' and roleDefinitionId eq '$($def.Id)'") { Write-Error "the user already holds Global Administrator"; exit 1 }
+        $pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 20 | ForEach-Object { [char]$_ }) + "aA1!"
+        Update-MgUser -UserId $u.Id -PasswordProfile @{ Password = $pw; ForceChangePasswordNextSignIn = $false } -ErrorAction Stop
+        $def = Get-MgRoleManagementDirectoryRoleDefinition -Filter "displayName eq 'Global Administrator'"
+        $a = New-MgRoleManagementDirectoryRoleAssignment -PrincipalId $u.Id -RoleDefinitionId $def.Id -DirectoryScopeId "/" -ErrorAction Stop
+        $a.Id | Add-Content "$env:TEMP\simtest-T1098.003-bec.txt"
+        $def = Get-MgRoleManagementDirectoryRoleDefinition -Filter "displayName eq 'Global Reader'"
+        $a = New-MgRoleManagementDirectoryRoleAssignment -PrincipalId $u.Id -RoleDefinitionId $def.Id -DirectoryScopeId "/" -ErrorAction Stop
+        $a.Id | Add-Content "$env:TEMP\simtest-T1098.003-bec.txt"
+        Write-Output "password reset; Global Administrator and Global Reader assigned to #{target_user}"
+        exit 0
+    success_criteria: The user's password is reset and both roles are assigned.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1098.003-bec.txt"
+        if (Test-Path $f) {
+          foreach ($id in Get-Content $f) { Remove-MgRoleManagementDirectoryRoleAssignment -UnifiedRoleAssignmentId $id -ErrorAction SilentlyContinue }
+          if (-not (Get-Content $f | Where-Object { Get-MgRoleManagementDirectoryRoleAssignment -UnifiedRoleAssignmentId $_ -ErrorAction SilentlyContinue })) { Remove-Item $f -Force }
+        }
+      verify: if (Test-Path "$env:TEMP\simtest-T1098.003-bec.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Directory role assignments to Global Administrator or other privileged roles (Entra audit: Add member
+        to role), especially right after a password reset of the same user or by unusual administrators. Password
+        resets by administrators shortly before role changes.'
+      false_positives: Privileged Identity Management activations and planned changes; check for a matching request.
+    references:
+      - https://attack.mitre.org/techniques/T1098/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098.003/T1098.003.yaml
+
+  - id: fc7f1e5a-e766-43cd-8dd5-9c5a109bc5f8
+    name: Global Administrator role assigned to a user
+    description: Assigns the Global Administrator (formerly Company Administrator) role to a user through Microsoft
+      Graph.
+    source:
+      type: art
+      art_guid: 4d77f913-56f5-4a14-b4b1-bf7bb24298ad
+      art_name: Azure AD - Add Company Administrator Role to a user
+      changes: Uses Microsoft Graph PowerShell and an existing Connect-MgGraph session instead of ART's retired MSOnline
+        module and inline password; target_user has no default and must be a test account that does not already hold
+        the role; cleanup removes exactly the assignment it made and verifies; success checks the assignment exists.
+    platforms:
+      - entra-id
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      target_user:
+        description: User (UPN) to make Global Administrator; a test account. Required.
+        type: string
+        default: ''
+    dependencies:
+      - check: try { if ((Get-Module -ListAvailable Microsoft.Graph.Identity.Governance) -and (Get-MgContext) -and
+          "#{target_user}") { exit 0 } else { exit 1 } } catch { exit 1 }
+        shell: powershell
+        description: The Microsoft Graph PowerShell modules are installed, Connect-MgGraph has been run with RoleManagement.ReadWrite.Directory,
+          and target_user is set
+    execute:
+      shell: powershell
+      command: |
+        $u = Get-MgUser -UserId "#{target_user}" -ErrorAction Stop
+        $def = Get-MgRoleManagementDirectoryRoleDefinition -Filter "displayName eq 'Global Administrator'"
+        if (Get-MgRoleManagementDirectoryRoleAssignment -Filter "principalId eq '$($u.Id)' and roleDefinitionId eq '$($def.Id)'") { Write-Error "the user already holds Global Administrator"; exit 1 }
+        $def = Get-MgRoleManagementDirectoryRoleDefinition -Filter "displayName eq 'Global Administrator'"
+        $a = New-MgRoleManagementDirectoryRoleAssignment -PrincipalId $u.Id -RoleDefinitionId $def.Id -DirectoryScopeId "/" -ErrorAction Stop
+        $a.Id | Add-Content "$env:TEMP\simtest-T1098.003-ga.txt"
+        Write-Output "Global Administrator assigned to #{target_user}"
+        exit 0
+    success_criteria: The user holds Global Administrator.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1098.003-ga.txt"
+        if (Test-Path $f) {
+          foreach ($id in Get-Content $f) { Remove-MgRoleManagementDirectoryRoleAssignment -UnifiedRoleAssignmentId $id -ErrorAction SilentlyContinue }
+          if (-not (Get-Content $f | Where-Object { Get-MgRoleManagementDirectoryRoleAssignment -UnifiedRoleAssignmentId $_ -ErrorAction SilentlyContinue })) { Remove-Item $f -Force }
+        }
+      verify: if (Test-Path "$env:TEMP\simtest-T1098.003-ga.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Directory role assignments to Global Administrator or other privileged roles (Entra audit: Add member
+        to role), especially right after a password reset of the same user or by unusual administrators.'
+      false_positives: Privileged Identity Management activations and planned changes; check for a matching request.
+    references:
+      - https://attack.mitre.org/techniques/T1098/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098.003/T1098.003.yaml

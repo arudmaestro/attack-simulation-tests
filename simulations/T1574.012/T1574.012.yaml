@@ -1,0 +1,218 @@
+attack_technique: T1574.012
+display_name: 'Hijack Execution Flow: COR_PROFILER'
+tactics:
+  - execution
+  - stealth
+description: Adversaries set the .NET COR_PROFILER environment variables so the CLR loads their DLL as a profiler
+  into .NET processes.
+defenses:
+  - Alerting on COR_PROFILER variables outside known monitoring agents.
+  - Application control for DLLs loaded from user folders.
+tests:
+  - id: 3b920193-df8d-423e-9aec-007df6bb6749
+    name: Process-scope .NET profiler loaded into a child PowerShell
+    description: Sets the three COR_ variables only in the current process and starts a child PowerShell (a .NET program),
+      which loads ART's profiler DLL without any registry change; the DLL starts Notepad.
+    source:
+      type: art
+      art_guid: 79d57242-bbef-41db-b301-9d01d9f6e817
+      art_name: Registry-free process scope COR_PROFILER
+      changes: The DLL comes from the hash-pinned manifest; success checks Notepad started; cleanup stops only the
+        Notepad the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      clsid_guid:
+        description: Profiler CLSID.
+        type: string
+        default: '{09108e71-974c-4010-89cb-acf471ae9e2c}'
+    dependencies:
+      - tool: art-t1574-012-dll
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name notepad -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1574.012-notepad.txt"
+        $env:COR_ENABLE_PROFILING = 1
+        $env:COR_PROFILER = "#{clsid_guid}"
+        $env:COR_PROFILER_PATH = "#{tool:art-t1574-012-dll}"
+        powershell.exe -NoProfile -c "Start-Sleep 1"
+        $env:COR_ENABLE_PROFILING = $null
+        $n = 0
+        for ($i = 0; $i -lt 15; $i++) { $n = @(Get-Process -Name notepad -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1574.012-notepad.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "the profiler did not start Notepad"; exit 1 }
+        exit 0
+    success_criteria: Notepad starts from the profiler loaded into the child PowerShell.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1574.012-notepad.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name notepad -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1574.012-notepad.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1574.012-notepad.txt")
+        if (@(Get-Process -Name notepad -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1574.012-notepad.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: COR_ENABLE_PROFILING, COR_PROFILER and COR_PROFILER_PATH set in HKCU\Environment, the system environment
+        or a process; profiler DLLs loaded from user folders into .NET processes (mmc.exe, powershell.exe).
+      false_positives: Application performance monitoring agents register .NET profilers system-wide; check the DLL
+        path and signer.
+    references:
+      - https://attack.mitre.org/techniques/T1574/012/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1574.012/T1574.012.yaml
+
+  - id: cbf3692c-1481-4008-8c4f-b9e67fcfe1b5
+    name: User-scope .NET profiler registered and loaded into Event Viewer
+    description: Registers a per-user COM class for ART's profiler DLL and sets COR_ENABLE_PROFILING, COR_PROFILER
+      and COR_PROFILER_PATH in the user's environment, then starts Event Viewer (mmc.exe, a .NET program) with that
+      environment so the profiler loads and starts Notepad.
+    source:
+      type: art
+      art_guid: 9d5f89dc-c3a5-4f8a-a4fc-a6ed02e7cb5a
+      art_name: User scope COR_PROFILER
+      changes: The DLL comes from the hash-pinned manifest; the runner saves and restores the three environment values
+        and the COM key (ART deletes them); Event Viewer is started with the new user environment (ART starts it with
+        PowerShell's old environment, so the profiler does not load); runs only in an interactive desktop session;
+        success checks Notepad started; cleanup stops only the Event Viewer and Notepad the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      clsid_guid:
+        description: Profiler CLSID.
+        type: string
+        default: '{09108e71-974c-4010-89cb-acf471ae9e2c}'
+    dependencies:
+      - tool: art-t1574-012-dll
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    registry:
+      - key: HKCU\Software\Classes\CLSID\#{clsid_guid}\InprocServer32
+        value: ''
+      - key: HKCU\Environment
+        value: COR_ENABLE_PROFILING
+      - key: HKCU\Environment
+        value: COR_PROFILER
+      - key: HKCU\Environment
+        value: COR_PROFILER_PATH
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name notepad -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1574.012-notepad.txt"
+        Get-Process -Name mmc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1574.012-mmc.txt"
+        New-Item -Path "HKCU:\Software\Classes\CLSID\#{clsid_guid}\InprocServer32" -Value "#{tool:art-t1574-012-dll}" -Force | Out-Null
+        New-ItemProperty -Path HKCU:\Environment -Name "COR_ENABLE_PROFILING" -PropertyType String -Value "1" -Force | Out-Null
+        New-ItemProperty -Path HKCU:\Environment -Name "COR_PROFILER" -PropertyType String -Value "#{clsid_guid}" -Force | Out-Null
+        New-ItemProperty -Path HKCU:\Environment -Name "COR_PROFILER_PATH" -PropertyType String -Value "#{tool:art-t1574-012-dll}" -Force | Out-Null
+        foreach ($n in "COR_ENABLE_PROFILING", "COR_PROFILER", "COR_PROFILER_PATH") { Set-Item "env:$n" ([Environment]::GetEnvironmentVariable($n, "User")) }
+        Start-Process mmc.exe -ArgumentList "eventvwr.msc"
+        $n = 0
+        for ($i = 0; $i -lt 20; $i++) { $n = @(Get-Process -Name notepad -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1574.012-notepad.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "the profiler did not start Notepad"; exit 1 }
+        exit 0
+    success_criteria: Notepad starts from the profiler loaded into Event Viewer.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1574.012-notepad.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1574.012-notepad.txt") { @(Get-Process -Name notepad -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        $before = @(Get-Content "$env:TEMP\simtest-T1574.012-mmc.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1574.012-mmc.txt") { @(Get-Process -Name mmc -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1574.012-notepad.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1574.012-notepad.txt")
+          if (@(Get-Process -Name notepad -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1574.012-notepad.txt" -Force
+        }
+        if (Test-Path "$env:TEMP\simtest-T1574.012-mmc.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1574.012-mmc.txt")
+          if (@(Get-Process -Name mmc -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1574.012-mmc.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: COR_ENABLE_PROFILING, COR_PROFILER and COR_PROFILER_PATH set in HKCU\Environment, the system environment
+        or a process; profiler DLLs loaded from user folders into .NET processes (mmc.exe, powershell.exe).
+      false_positives: Application performance monitoring agents register .NET profilers system-wide; check the DLL
+        path and signer.
+    references:
+      - https://attack.mitre.org/techniques/T1574/012/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1574.012/T1574.012.yaml
+
+  - id: cd724c62-058c-4461-bcce-cf94c870c189
+    name: System-wide .NET profiler set in the machine environment
+    description: Sets COR_ENABLE_PROFILING, COR_PROFILER and COR_PROFILER_PATH in the system environment, so every
+      .NET process started afterwards loads ART's profiler DLL.
+    source:
+      type: art
+      art_guid: f373b482-48c8-4ce4-85ed-d40c8b3f7310
+      art_name: System Scope COR_PROFILER
+      changes: The runner saves and restores the three values exactly (ART deletes them); nothing is started, because
+        every new .NET process (services included) would load the DLL while the test runs; success checks the values
+        read back.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      clsid_guid:
+        description: Profiler CLSID.
+        type: string
+        default: '{09108e71-974c-4010-89cb-acf471ae9e2c}'
+    dependencies:
+      - tool: art-t1574-012-dll
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment
+        value: COR_ENABLE_PROFILING
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment
+        value: COR_PROFILER
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment
+        value: COR_PROFILER_PATH
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+        New-ItemProperty -Path $k -Name "COR_ENABLE_PROFILING" -PropertyType String -Value "1" -Force | Out-Null
+        New-ItemProperty -Path $k -Name "COR_PROFILER" -PropertyType String -Value "#{clsid_guid}" -Force | Out-Null
+        New-ItemProperty -Path $k -Name "COR_PROFILER_PATH" -PropertyType String -Value "#{tool:art-t1574-012-dll}" -Force | Out-Null
+        if ((Get-ItemProperty $k).COR_PROFILER -ne "#{clsid_guid}") { exit 1 }
+        exit 0
+    success_criteria: The three system environment values are set.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: COR_ENABLE_PROFILING, COR_PROFILER and COR_PROFILER_PATH set in HKCU\Environment, the system environment
+        or a process; profiler DLLs loaded from user folders into .NET processes (mmc.exe, powershell.exe).
+      false_positives: Application performance monitoring agents register .NET profilers system-wide; check the DLL
+        path and signer.
+    references:
+      - https://attack.mitre.org/techniques/T1574/012/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1574.012/T1574.012.yaml

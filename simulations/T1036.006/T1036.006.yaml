@@ -1,0 +1,102 @@
+attack_technique: T1036.006
+display_name: 'Masquerading: Space after Filename'
+tactics:
+  - stealth
+description: Adversaries add a trailing space to file names so macOS and Linux treat an executable as a different
+  type (a .txt or .jpg) while the shell still runs it.
+defenses:
+  - Flagging file and process names that end in spaces.
+  - Gatekeeper and application control for downloaded executables.
+tests:
+  - id: 548b250c-d665-433d-9057-ffbe116eb53b
+    name: Script with a trailing space in its name run from Terminal (guided)
+    description: 'Guides you through creating an executable script named ''execute.txt '' (with a trailing space)
+      and running it: Finder treats the name as a text file, but the shell runs it.'
+    source:
+      type: art
+      art_guid: 89a7dd26-e510-4c9f-9b15-f3bae333360f
+      art_name: Space After Filename (Manual)
+      changes: Guided, as in ART; uses python3 (ART's /usr/bin/python no longer ships with macOS).
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        In Terminal, in a scratch folder:
+        1. printf '#!/bin/bash\necho "print(\\"hello, world!\\")" | /usr/bin/python3\nexit\n' > execute.txt && chmod +x execute.txt
+        2. mv execute.txt "execute.txt "
+        3. ./"execute.txt "
+        Press Enter when done, b if something blocked it, or s to skip.
+    success_criteria: The script with the trailing space prints hello, world!.
+    cleanup:
+      shell: manual
+      command: echo Delete 'execute.txt ' from the scratch folder.
+    analyst_notes:
+      triage: Executables whose names end in a space ('init ', 'execute.txt '), interpreters copied to new names,
+        and processes whose names look like system daemons but run from user or temp folders.
+      false_positives: Names ending in spaces are almost always accidental or malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1036/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.006/T1036.006.yaml
+
+  - id: 8e1431c6-0067-4f7a-9cc6-2760fc7f07b5
+    name: Perl copied to 'init  ' and run from a script named 'init '
+    description: Writes a Perl script named 'init ' (with a trailing space) in a folder whose name also ends in a
+      space; it copies perl to 'init  ' and runs the copy, so the process list shows a program named like init.
+    source:
+      type: art
+      art_guid: b95ce2eb-a093-4cd8-938d-5258cef656ea
+      art_name: Space After Filename
+      changes: Writes the script with a heredoc instead of ART's echo -e | ed (which needs /usr/bin/echo, missing
+        on macOS) and works in a private folder; success checks the script ran; cleanup is verified.
+    platforms:
+      - macos
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -x /usr/bin/perl ]'
+        shell: sh
+        description: /usr/bin/perl exists
+    execute:
+      shell: sh
+      command: |
+        D="${TMPDIR:-/tmp}/simtest-T1036.006"
+        mkdir -p "$D/testdirwithspaceend " && chmod 700 "$D" && cd "$D" || exit 1
+        cat > 'testdirwithspaceend /init ' <<'EOF'
+        #!/usr/bin/perl
+        print "running T1036.006 with space after filename to masquerade init\n";
+        qx/cp \/usr\/bin\/perl 'init  '/;
+        qx/'.\/init  ' -e 'sleep 5'/;
+        EOF
+        chmod +x 'testdirwithspaceend /init '
+        out=$('./testdirwithspaceend /init ')
+        echo "$out"
+        echo "$out" | grep -q 'masquerade init' || exit 1
+      timeout_seconds: 60
+    success_criteria: The script prints its message and runs the renamed perl.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1036.006"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1036.006" ]'
+    analyst_notes:
+      triage: Executables whose names end in a space ('init ', 'execute.txt '), interpreters copied to new names,
+        and processes whose names look like system daemons but run from user or temp folders.
+      false_positives: Names ending in spaces are almost always accidental or malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1036/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.006/T1036.006.yaml

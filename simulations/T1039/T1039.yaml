@@ -1,0 +1,131 @@
+attack_technique: T1039
+display_name: Data from Network Shared Drive
+tactics:
+  - collection
+description: Adversaries search network shares and admin shares for files worth taking and copy them to a staging
+  host.
+defenses:
+  - Least-privilege share permissions and disabling admin shares where not needed.
+  - File access auditing on sensitive shares.
+tests:
+  - id: 00d47c38-5237-4cc1-a1c0-8005505fb141
+    name: Password-named file copied from an admin share with copy
+    description: Creates a decoy password file on a host's C$ administrative share and copies it to the local machine
+      with cmd's copy.
+    source:
+      type: art
+      art_guid: 6ed67921-1774-44ba-bac6-adb51ed60660
+      art_name: Copy a sensitive File over Administrative share with copy
+      changes: Creates the decoy file on the share in the test (ART's prerequisite step) with a SimTest name, and
+        skips if that file already exists; success checks the copy arrived; cleanup deletes both files and verifies.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      remote:
+        description: Host whose C$ share is read.
+        type: string
+        default: 127.0.0.1
+      share_file:
+        description: File on the share (created by the test).
+        type: path
+        default: Windows\Temp\simtest-Easter_Bunny.password
+      local_file:
+        description: Local copy name.
+        type: string
+        default: simtest-Easter_egg.password
+    dependencies:
+      - check: if ((Test-Path "\\#{remote}\C$") -and -not (Test-Path "\\#{remote}\C$\#{share_file}")) { exit 0 } else
+          { exit 1 }
+        shell: powershell
+        description: The C$ share is reachable and the share file does not exist yet
+    execute:
+      shell: cmd
+      command: |
+        echo SimTest decoy password file> "\\#{remote}\C$\#{share_file}" || exit /b 1
+        copy "\\#{remote}\C$\#{share_file}" "%TEMP%\#{local_file}" || exit /b 1
+        if not exist "%TEMP%\#{local_file}" exit /b 1
+        exit /b 0
+    success_criteria: The file is copied from the share.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item -Path "\\#{remote}\C$\#{share_file}", "$env:TEMP\#{local_file}" -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "\\#{remote}\C$\#{share_file}") -or (Test-Path "$env:TEMP\#{local_file}")) { exit 1 }
+        else { exit 0 }
+    analyst_notes:
+      triage: Reads of sensitive-looking files over SMB shares (5145 detailed share access on C$ and other admin shares),
+        especially by workstations copying from many hosts.
+      false_positives: Administrators and backup software read from admin shares; bulk copying of password or document
+        files is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1039/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1039/T1039.yaml
+
+  - id: 9c7e7788-7a72-45f5-a4f1-b6875c502c05
+    name: Password-named file copied from an admin share with Copy-Item
+    description: Creates a decoy password file on a host's C$ administrative share and copies it to the local machine
+      with Copy-Item.
+    source:
+      type: art
+      art_guid: 7762e120-5879-44ff-97f8-008b401b9a98
+      art_name: Copy a sensitive File over Administrative share with Powershell
+      changes: Creates the decoy file on the share in the test (ART's prerequisite step) with a SimTest name, and
+        skips if that file already exists; success checks the copy arrived; cleanup deletes both files and verifies.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      remote:
+        description: Host whose C$ share is read.
+        type: string
+        default: 127.0.0.1
+      share_file:
+        description: File on the share (created by the test).
+        type: path
+        default: Windows\Temp\simtest-Easter_Bunny.password
+      local_file:
+        description: Local copy name.
+        type: string
+        default: simtest-Easter_egg.password
+    dependencies:
+      - check: if ((Test-Path "\\#{remote}\C$") -and -not (Test-Path "\\#{remote}\C$\#{share_file}")) { exit 0 } else
+          { exit 1 }
+        shell: powershell
+        description: The C$ share is reachable and the share file does not exist yet
+    execute:
+      shell: powershell
+      command: |
+        Set-Content -Path "\\#{remote}\C$\#{share_file}" -Value "SimTest decoy password file"
+        Copy-Item -Path "\\#{remote}\C$\#{share_file}" -Destination "$env:TEMP\#{local_file}"
+        if (-not (Test-Path "$env:TEMP\#{local_file}")) { exit 1 }
+        exit 0
+    success_criteria: The file is copied from the share.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item -Path "\\#{remote}\C$\#{share_file}", "$env:TEMP\#{local_file}" -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "\\#{remote}\C$\#{share_file}") -or (Test-Path "$env:TEMP\#{local_file}")) { exit 1 }
+        else { exit 0 }
+    analyst_notes:
+      triage: Reads of sensitive-looking files over SMB shares (5145 detailed share access on C$ and other admin shares),
+        especially by workstations copying from many hosts.
+      false_positives: Administrators and backup software read from admin shares; bulk copying of password or document
+        files is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1039/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1039/T1039.yaml

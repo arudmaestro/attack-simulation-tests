@@ -174,3 +174,17 @@ exclusions:
     reason: >-
       Searches directory user attributes, not an instance metadata API, and ATT&CK v20 lists only IaaS for T1552.005,
       so an Entra ID test cannot be filed here. It also needs the MSOnline module, which Microsoft has retired.
+  26cde240-0112-4806-8c97-bdde43dab298:
+    technique: T1036.007
+    art_name: Linux File Extension Masquerading
+    reason: >-
+      ATT&CK v20 lists only Windows for T1036.007, so a Linux test cannot be filed here. The Windows port covers double
+      file extensions on executables and scripts.
+  8b56f787-73d9-4f1d-87e8-d07e89cbc7f5:
+    technique: T1055.001
+    art_name: WinPwn - Get SYSTEM shell - Bind System Shell using UsoClient DLL load technique
+    reason: >-
+      The script (S3cur3Th1sSh1t/Get-System-Techniques, unpinned master) writes an embedded, unreviewable DLL into
+      System32 that UsoClient then loads as SYSTEM to open a bind shell on TCP 4444, and ART has no cleanup, so the
+      DLL stays as a persistent SYSTEM backdoor. It also opens an interactive session to that shell, which cannot run
+      unattended. Not ported for safety; the mavinject port covers DLL injection.

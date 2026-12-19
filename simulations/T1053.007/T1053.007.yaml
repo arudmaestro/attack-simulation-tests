@@ -1,0 +1,125 @@
+attack_technique: T1053.007
+display_name: 'Scheduled Task/Job: Container Orchestration Job'
+tactics:
+  - execution
+  - persistence
+  - privilege-escalation
+description: Adversaries create Kubernetes CronJobs and Jobs to run their containers on a schedule across the cluster.
+defenses:
+  - RBAC that limits who can create CronJobs.
+  - Admission policy on images and privileges for scheduled workloads.
+tests:
+  - id: 372fe271-807f-46e6-a92b-485e5c549558
+    name: Kubernetes CronJob created that runs every minute
+    description: Creates a CronJob that runs a busybox container every minute, the Kubernetes way to persist scheduled
+      execution.
+    source:
+      type: art
+      art_guid: f2fa019e-fb2a-4d28-9dc6-fd1a9b7f68c3
+      art_name: CreateCronjob
+      changes: Uses the batch/v1 API (ART's manifest uses batch/v1beta1, removed in Kubernetes 1.25, so it fails on
+        current clusters) and a SimTest name; skipped if a CronJob with that name exists; success checks the CronJob
+        exists; cleanup deletes it and its jobs and verifies.
+    platforms:
+      - containers
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      namespace:
+        description: Namespace.
+        type: string
+        default: default
+      cronjob_name:
+        description: CronJob name.
+        type: string
+        default: simtest-cron
+    dependencies:
+      - check: 'command -v kubectl >/dev/null 2>&1 && [ "$(kubectl auth can-i create cronjobs -n "#{namespace}" 2>/dev/null)"
+          = yes ] && ! kubectl get cronjob #{cronjob_name} -n "#{namespace}" >/dev/null 2>&1'
+        shell: sh
+        description: kubectl may create CronJobs in the namespace and none with the name exists
+    execute:
+      shell: sh
+      command: |
+        kubectl create -n "#{namespace}" -f - <<EOF || exit 1
+        apiVersion: batch/v1
+        kind: CronJob
+        metadata:
+          name: #{cronjob_name}
+        spec:
+          schedule: "*/1 * * * *"
+          jobTemplate:
+            spec:
+              template:
+                spec:
+                  containers:
+                  - name: hello
+                    image: busybox:stable
+                    imagePullPolicy: IfNotPresent
+                    command: ["/bin/sh", "-c", "date; echo Hello from SimTest"]
+                  restartPolicy: OnFailure
+        EOF
+        kubectl get cronjob #{cronjob_name} -n "#{namespace}" >/dev/null || exit 1
+    success_criteria: The CronJob exists.
+    cleanup:
+      shell: sh
+      command: 'kubectl delete cronjob #{cronjob_name} -n "#{namespace}" --cascade=foreground --ignore-not-found >/dev/null
+        2>&1; true'
+      verify: '! kubectl get cronjob #{cronjob_name} -n "#{namespace}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: Kubernetes audit events creating or listing CronJobs, especially by users or service accounts that do
+        not deploy workloads, and CronJobs running shells or pulling unknown images.
+      false_positives: Deployment pipelines create CronJobs; check the identity and image.
+    references:
+      - https://attack.mitre.org/techniques/T1053/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.007/T1053.007.yaml
+
+  - id: db4e28f0-986c-4add-b8db-d54fd3de592f
+    name: Kubernetes CronJobs listed
+    description: Lists the CronJobs in a namespace with kubectl get cronjobs.
+    source:
+      type: art
+      art_guid: ddfb0bc1-3c3f-47e9-a298-550ecfefacbd
+      art_name: ListCronjobs
+      changes: Skipped unless the current context may list CronJobs there; success checks kubectl answered.
+    platforms:
+      - containers
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      namespace:
+        description: Namespace.
+        type: string
+        default: default
+    dependencies:
+      - check: command -v kubectl >/dev/null 2>&1 && [ "$(kubectl auth can-i list cronjobs -n "#{namespace}" 2>/dev/null)"
+          = yes ]
+        shell: sh
+        description: kubectl may list CronJobs in the namespace
+    execute:
+      shell: sh
+      command: |
+        kubectl get cronjobs -n "#{namespace}" || exit 1
+    success_criteria: kubectl lists the namespace's CronJobs.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Kubernetes audit events creating or listing CronJobs, especially by users or service accounts that do
+        not deploy workloads, and CronJobs running shells or pulling unknown images.
+      false_positives: Deployment pipelines create CronJobs; check the identity and image.
+    references:
+      - https://attack.mitre.org/techniques/T1053/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1053.007/T1053.007.yaml

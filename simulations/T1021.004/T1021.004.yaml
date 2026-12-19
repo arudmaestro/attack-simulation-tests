@@ -1,0 +1,139 @@
+attack_technique: T1021.004
+display_name: 'Remote Services: SSH'
+tactics:
+  - lateral-movement
+description: Adversaries log in over SSH with valid credentials, and enable SSH where it is off (notably on ESXi)
+  to come back later.
+defenses:
+  - Keeping SSH off on ESXi and restricting it to management networks elsewhere.
+  - Key-based authentication and alerting on new SSH sources.
+tests:
+  - id: 4efb59ae-9c93-45f6-97d9-6f8acc6674a1
+    name: SSH enabled on an ESXi host with vim-cmd
+    description: Runs vim-cmd hostsvc/enable_ssh on an ESXi host over an existing SSH connection, the command attackers
+      use to keep SSH on.
+    source:
+      type: art
+      art_guid: 280812c8-4dae-43e9-a74e-1d08ab997c0e
+      art_name: ESXi - Enable SSH via VIM-CMD
+      changes: The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART keeps
+        the password in an input and does not check the host key); plink comes from the hash-pinned manifest; because
+        the test connects over SSH, SSH is already on, so cleanup leaves it on (ART disables it, locking you out if
+        you rely on it); success checks vim-cmd succeeded.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: plink
+      - check: if ("#{vm_host}" -and "#{hostkey}" -and $env:SIMTEST_ESXI_PASSWORD) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: vm_host and hostkey are set and SIMTEST_ESXI_PASSWORD holds the ESXi password
+    execute:
+      shell: powershell
+      command: |
+        function Invoke-SimTestEsxi([string]$c) {
+          & "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw $env:SIMTEST_ESXI_PASSWORD "#{vm_host}" $c
+        }
+        $out = (Invoke-SimTestEsxi "vim-cmd hostsvc/enable_ssh && echo SIMTEST-OK") -join "`n"
+        $out
+        if ($out -notmatch "SIMTEST-OK") { exit 1 }
+        exit 0
+    success_criteria: vim-cmd hostsvc/enable_ssh succeeds.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: SSH enabled on ESXi hosts (TSM-SSH service started, vim-cmd hostsvc/enable_ssh, hostd events) outside
+        maintenance, followed by SSH logons.
+      false_positives: Administrators enable ESXi SSH for troubleshooting; it should be off otherwise.
+    references:
+      - https://attack.mitre.org/techniques/T1021/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.004/T1021.004.yaml
+
+  - id: bd3d4f94-d353-43ec-a15d-a4b0a65a2790
+    name: SSH enabled on an ESXi host with PowerCLI
+    description: Starts the ESXi SSH service (TSM-SSH) with PowerCLI.
+    source:
+      type: art
+      art_guid: 8f6c14d1-f13d-4616-b7fc-98cc69fe56ec
+      art_name: ESXi - Enable SSH via PowerCLI
+      changes: The password comes from SIMTEST_ESXI_PASSWORD instead of an input (ART's default is in the test) and
+        the certificate check is relaxed only for this session (ART changes the user's PowerCLI configuration); cleanup
+        stops SSH only if it was stopped before (ART always stops it); success checks the service is running.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+    dependencies:
+      - check: if ("#{vm_host}" -and $env:SIMTEST_ESXI_PASSWORD -and (Get-Module -Name VMware.PowerCLI -ListAvailable))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: VMware PowerCLI is installed, vm_host is set and SIMTEST_ESXI_PASSWORD holds the ESXi password
+    execute:
+      shell: powershell
+      command: |
+        Set-PowerCLIConfiguration -InvalidCertificateAction Ignore -ParticipateInCEIP:$false -Confirm:$false -Scope Session | Out-Null
+        Connect-VIServer -Server "#{vm_host}" -User "#{vm_user}" -Password $env:SIMTEST_ESXI_PASSWORD -ErrorAction Stop | Out-Null
+        $svc = Get-VMHostService -VMHost "#{vm_host}" | Where-Object { $_.Key -eq "TSM-SSH" }
+        [string]$svc.Running | Set-Content "$env:TEMP\simtest-T1021.004-pcli.txt"
+        $svc | Start-VMHostService -Confirm:$false | Out-Null
+        $now = (Get-VMHostService -VMHost "#{vm_host}" | Where-Object { $_.Key -eq "TSM-SSH" }).Running
+        Disconnect-VIServer -Confirm:$false
+        if (-not $now) { exit 1 }
+        exit 0
+    success_criteria: TSM-SSH is running.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1021.004-pcli.txt"
+        if (Test-Path $f) {
+          Set-PowerCLIConfiguration -InvalidCertificateAction Ignore -ParticipateInCEIP:$false -Confirm:$false -Scope Session | Out-Null
+          Connect-VIServer -Server "#{vm_host}" -User "#{vm_user}" -Password $env:SIMTEST_ESXI_PASSWORD -ErrorAction Stop | Out-Null
+          $svc = Get-VMHostService -VMHost "#{vm_host}" | Where-Object { $_.Key -eq "TSM-SSH" }
+          if ((Get-Content $f).Trim() -eq "False") { $svc | Stop-VMHostService -Confirm:$false | Out-Null }
+          Remove-Item $f -Force
+          Disconnect-VIServer -Confirm:$false
+        }
+      verify: if (Test-Path "$env:TEMP\simtest-T1021.004-pcli.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: SSH enabled on ESXi hosts (TSM-SSH service started, vim-cmd hostsvc/enable_ssh, hostd events) outside
+        maintenance, followed by SSH logons.
+      false_positives: Administrators enable ESXi SSH for troubleshooting; it should be off otherwise.
+    references:
+      - https://attack.mitre.org/techniques/T1021/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.004/T1021.004.yaml
