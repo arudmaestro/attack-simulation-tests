@@ -1,0 +1,148 @@
+attack_technique: T1547
+display_name: Boot or Logon Autostart Execution
+tactics:
+  - persistence
+  - privilege-escalation
+description: 'Adversaries register code to run automatically at boot, logon or when a related program starts: drivers,
+  client add-ins and other autostart locations not covered by a sub-technique.'
+defenses:
+  - Driver signing enforcement and allow-listing.
+  - Monitoring autostart locations with tools such as Autoruns.
+tests:
+  - id: 026c6ba3-2c82-4798-8f80-ed681a15ea1c
+    name: Driver package added with pnputil /add-driver
+    description: Adds a driver package to the driver store with pnputil /add-driver; the default is Windows' own usbstor.inf,
+      so nothing new is installed.
+    source:
+      type: art
+      art_guid: cb01b3da-b0e7-4e24-bf6d-de5223526785
+      art_name: Add a driver
+      changes: Needs administrator rights (pnputil does; ART does not say so); success checks pnputil processed the
+        package.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      driver_inf:
+        description: Driver INF to add.
+        type: path
+        default: C:\Windows\INF\usbstor.inf
+    execute:
+      shell: cmd
+      command: |
+        pnputil.exe /add-driver "#{driver_inf}" || exit /b 1
+        exit /b 0
+    success_criteria: pnputil processes the package without error.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: pnputil.exe /add-driver or -i -a from scripts or unusual parents, new driver packages in the driver
+        store (DriverStore events, setupapi.dev.log), and new Terminal Server Client add-ins (virtual channel DLLs).
+      false_positives: Driver installs by Windows Update and device management; manual pnputil use outside IT tooling
+        is uncommon.
+    references:
+      - https://attack.mitre.org/techniques/T1547/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547/T1547.yaml
+
+  - id: 605f5263-3055-43c9-bf0d-f901ca28e33b
+    name: Driver installed with pnputil -i -a
+    description: Adds and installs a driver package with the older pnputil -i -a syntax; the default is Windows' own
+      acpipmi.inf.
+    source:
+      type: art
+      art_guid: 5cb0b071-8a5a-412f-839d-116beb2ed9f7
+      art_name: Driver Installation Using pnputil.exe
+      changes: Needs administrator rights; success checks pnputil processed the package.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      driver_path:
+        description: Driver INF to install.
+        type: path
+        default: C:\Windows\INF\acpipmi.inf
+    execute:
+      shell: powershell
+      command: |
+        pnputil.exe -i -a "#{driver_path}"
+        if ($LASTEXITCODE -notin 0, 259, 3010) { exit 1 }
+        exit 0
+    success_criteria: pnputil processes the package (exit 0, 259 when no device needed it, or 3010 when a restart
+      is needed).
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: pnputil.exe /add-driver or -i -a from scripts or unusual parents, new driver packages in the driver
+        store (DriverStore events, setupapi.dev.log), and new Terminal Server Client add-ins (virtual channel DLLs).
+      false_positives: Driver installs by Windows Update and device management; manual pnputil use outside IT tooling
+        is uncommon.
+    references:
+      - https://attack.mitre.org/techniques/T1547/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547/T1547.yaml
+
+  - id: 8c9cc873-f9d4-4195-ba54-89bc3d2b1aaf
+    name: Remote Desktop client add-in registered
+    description: Registers a Remote Desktop client virtual channel add-in under HKCU\...\Terminal Server Client\Default\Addins,
+      so mstsc.exe loads the named DLL on every successful RDP connection.
+    source:
+      type: art
+      art_guid: fdd45306-74f6-4ade-9a97-0a4895961228
+      art_name: Leverage Virtual Channels to execute custom DLL during successful RDP session
+      changes: Needs no elevation (HKCU; ART marks it elevated); the runner saves the value and restores it, removing
+        the key it created; success checks the value reads back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      Subkey_Added:
+        description: Add-in key name.
+        type: string
+        default: Malware
+      dll_inf:
+        description: DLL mstsc should load.
+        type: path
+        default: C:\Windows\System32\amsi.dll
+    registry:
+      - key: HKCU\Software\Microsoft\Terminal Server Client\Default\Addins\#{Subkey_Added}
+        value: Name
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Terminal Server Client\Default\Addins\#{Subkey_Added}" /v Name /t REG_SZ /d "#{dll_inf}" /f || exit /b 1
+        reg query "HKEY_CURRENT_USER\Software\Microsoft\Terminal Server Client\Default\Addins\#{Subkey_Added}" /v Name >nul || exit /b 1
+        exit /b 0
+    success_criteria: The add-in's Name value points at the DLL.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: pnputil.exe /add-driver or -i -a from scripts or unusual parents, new driver packages in the driver
+        store (DriverStore events, setupapi.dev.log), and new Terminal Server Client add-ins (virtual channel DLLs).
+      false_positives: Driver installs by Windows Update and device management; manual pnputil use outside IT tooling
+        is uncommon.
+    references:
+      - https://attack.mitre.org/techniques/T1547/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547/T1547.yaml

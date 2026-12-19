@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -14,6 +15,29 @@ from .base import ExecResult, Target, TargetError
 def _local_os() -> str:
     system = platform.system().lower()
     return {"darwin": "macos"}.get(system, system)
+
+
+_PWSH_MODULE_DIR = re.compile(r"(?i)(^|\\)PowerShell\\")
+
+
+def windows_powershell_env(env: dict[str, str]) -> dict[str, str]:
+    """Environment for a Windows PowerShell 5.1 child process.
+
+    When simtest itself is started from PowerShell 7, PSModulePath lists PowerShell 7's module folders first, and
+    Windows PowerShell 5.1 then fails to load its own built-in modules (Get-FileHash and others are "not recognized").
+    Drop the PowerShell 7 folders and make sure 5.1's own module folder is present.
+    """
+    out = dict(env)
+    key = next((k for k in out if k.upper() == "PSMODULEPATH"), None)
+    if key is None:
+        return out
+    keep = [p for p in out[key].split(";") if p and not _PWSH_MODULE_DIR.search(p)]
+    root = next((out[k] for k in out if k.upper() == "SYSTEMROOT"), r"C:\Windows")
+    system_modules = root.rstrip("\\") + r"\System32\WindowsPowerShell\v1.0\Modules"
+    if not any(p.rstrip("\\").lower() == system_modules.lower() for p in keep):
+        keep.append(system_modules)
+    out[key] = ";".join(keep)
+    return out
 
 
 class LocalTarget(Target):
@@ -61,6 +85,8 @@ class LocalTarget(Target):
                 if not command.endswith("\n"):
                     fh.write("\n")
             full_env = {**os.environ, **(env or {})}
+            if shell == "powershell" and self.os == "windows":
+                full_env = windows_powershell_env(full_env)
             return self._run_group(self._argv(shell, script), timeout, full_env)
         finally:
             script.unlink(missing_ok=True)

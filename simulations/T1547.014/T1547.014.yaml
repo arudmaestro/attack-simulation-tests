@@ -1,0 +1,208 @@
+attack_technique: T1547.014
+display_name: 'Boot or Logon Autostart Execution: Active Setup'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries add or change Active Setup components, whose StubPath commands Windows runs once per user
+  at logon, to run code for every user.
+defenses:
+  - Monitoring Active Setup StubPath values.
+  - Restricting administrator rights; components live under HKLM.
+tests:
+  - id: 84dc2e29-02e5-4723-9e09-949dcd1218ad
+    name: StubPath of an existing Active Setup component replaced
+    description: Replaces the StubPath of the existing Internet Explorer Core Fonts Active Setup component with the
+      calculator and runs runonce.exe /AlternateShellStartup.
+    source:
+      type: art
+      art_guid: 39e417dd-4fed-4d9c-ae3a-ba433b4d0e9a
+      art_name: HKLM - Add malicious StubPath value to existing Active Setup Entry
+      changes: The runner saves the component's StubPath and the user's Version value and restores both exactly (ART
+        deletes StubPath, destroying the original); success checks StubPath was replaced; whether runonce ran it is
+        reported (it only does when the user's Version is older). runonce.exe /AlternateShellStartup also runs any
+        other Active Setup component the user has not run yet.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      payload:
+        description: Program the StubPath runs.
+        type: path
+        default: C:\Windows\System32\calc.exe
+    dependencies:
+      - check: if (Test-Path "HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\{C9E9A340-D1F1-11D0-821E-444553540600}")
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The Internet Explorer Core Fonts Active Setup component exists
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Active Setup\Installed Components\{C9E9A340-D1F1-11D0-821E-444553540600}
+        value: StubPath
+      - key: HKCU\SOFTWARE\Microsoft\Active Setup\Installed Components\{C9E9A340-D1F1-11D0-821E-444553540600}
+        value: Version
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1547.014-calc.txt"
+        # runonce writes the user's Version value under HKCU when it runs the StubPath; the runner restores StubPath and Version
+        $k = "HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\{C9E9A340-D1F1-11D0-821E-444553540600}"
+        Set-ItemProperty $k "StubPath" "#{payload}" -Force
+        if ((Get-ItemProperty $k).StubPath -ne "#{payload}") { exit 1 }
+        & "$env:SystemRoot\System32\runonce.exe" /AlternateShellStartup
+        Start-Sleep -Seconds 2
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1547.014-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        Write-Output "StubPath replaced; runonce started $n calculator(s)"
+        exit 0
+    success_criteria: The component's StubPath is the payload.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1547.014-calc.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1547.014-calc.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1547.014-calc.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1547.014-calc.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: New or changed StubPath values under HKLM\SOFTWARE\Microsoft\Active Setup\Installed Components, lowered
+        Version values under the HKCU copy, and runonce.exe /AlternateShellStartup starting unexpected programs.
+      false_positives: Installers add Active Setup components with signed StubPaths; scripts changing StubPath on
+        Windows components are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1547/014/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.014/T1547.014.yaml
+
+  - id: b7dc8548-aaf8-483b-b452-114d776677a6
+    name: New Active Setup component that starts a program at logon
+    description: Creates an Active Setup component with a StubPath (the calculator) and runs runonce.exe /AlternateShellStartup,
+      which runs StubPaths the current user has not run yet, as logon does.
+    source:
+      type: art
+      art_guid: deff4586-0517-49c2-981d-bbea24d48d71
+      art_name: HKLM - Add atomic_test key to launch executable as part of user setup
+      changes: Skipped if the component already exists in HKLM or HKCU; success checks a calculator started; cleanup
+        removes both keys and stops only calculators the test started. runonce.exe /AlternateShellStartup also runs
+        any other Active Setup component the user has not run yet.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      payload:
+        description: Program the StubPath runs.
+        type: path
+        default: C:\Windows\System32\calc.exe
+    dependencies:
+      - check: if ((Test-Path "HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\atomic_test") -or (Test-Path
+          "HKCU:\SOFTWARE\Microsoft\Active Setup\Installed Components\atomic_test")) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No atomic_test Active Setup component exists yet
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1547.014-calc.txt"
+        $k = "HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\atomic_test"
+        New-Item -Path $k -Force | Out-Null
+        Set-ItemProperty $k "(Default)" "ART TEST" -Force
+        Set-ItemProperty $k "StubPath" "#{payload}" -Force
+        & "$env:SystemRoot\System32\runonce.exe" /AlternateShellStartup
+        Start-Sleep -Seconds 2
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1547.014-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "runonce did not run the StubPath"; exit 1 }
+        exit 0
+    success_criteria: runonce.exe runs the StubPath and a calculator starts.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1547.014-calc.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1547.014-calc.txt") { @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        Remove-Item "HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\atomic_test", "HKCU:\SOFTWARE\Microsoft\Active Setup\Installed Components\atomic_test" -Force -ErrorAction SilentlyContinue
+      verify: |
+        if ((Test-Path "HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\atomic_test") -or (Test-Path "HKCU:\SOFTWARE\Microsoft\Active Setup\Installed Components\atomic_test")) { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1547.014-calc.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1547.014-calc.txt")
+          if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1547.014-calc.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: New or changed StubPath values under HKLM\SOFTWARE\Microsoft\Active Setup\Installed Components, lowered
+        Version values under the HKCU copy, and runonce.exe /AlternateShellStartup starting unexpected programs.
+      false_positives: Installers add Active Setup components with signed StubPaths; scripts changing StubPath on
+        Windows components are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1547/014/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.014/T1547.014.yaml
+
+  - id: f28df8ac-7335-465f-9f42-ea7f8fa620a6
+    name: Active Setup component re-run by lowering the user's Version
+    description: 'Sets the user''s Version for the Internet Explorer Core Fonts component to 0,0,0,0 and runs runonce.exe
+      /AlternateShellStartup, which then runs that component''s StubPath again: how an attacker re-triggers a StubPath
+      they changed.'
+    source:
+      type: art
+      art_guid: 04d55cef-f283-40ba-ae2a-316bc3b5e78c
+      art_name: HKLM - re-execute 'Internet Explorer Core Fonts' StubPath payload by decreasing version number
+      changes: The runner saves the user's Version value and restores it exactly (ART leaves it at 0,0,0,0); success
+        checks runonce ran the component and wrote the Version back. runonce.exe /AlternateShellStartup also runs
+        any other Active Setup component the user has not run yet.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "HKLM:\SOFTWARE\Microsoft\Active Setup\Installed Components\{C9E9A340-D1F1-11D0-821E-444553540600}")
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The Internet Explorer Core Fonts Active Setup component exists
+    registry:
+      - key: HKCU\SOFTWARE\Microsoft\Active Setup\Installed Components\{C9E9A340-D1F1-11D0-821E-444553540600}
+        value: Version
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKCU:\SOFTWARE\Microsoft\Active Setup\Installed Components\{C9E9A340-D1F1-11D0-821E-444553540600}"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        Set-ItemProperty -Path $k -Name "Version" -Value "0,0,0,0"
+        & "$env:SystemRoot\System32\runonce.exe" /AlternateShellStartup
+        Start-Sleep -Seconds 2
+        $v = (Get-ItemProperty -Path $k -Name Version -ErrorAction SilentlyContinue).Version
+        Write-Output "user Version after runonce: $v"
+        if ($v -eq "0,0,0,0") { exit 1 }
+        exit 0
+    success_criteria: runonce runs the component and replaces the lowered Version.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: New or changed StubPath values under HKLM\SOFTWARE\Microsoft\Active Setup\Installed Components, lowered
+        Version values under the HKCU copy, and runonce.exe /AlternateShellStartup starting unexpected programs.
+      false_positives: Installers add Active Setup components with signed StubPaths; scripts changing StubPath on
+        Windows components are not legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1547/014/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.014/T1547.014.yaml

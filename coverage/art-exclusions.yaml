@@ -156,3 +156,21 @@ exclusions:
       The test's extractor, github.com/raghavsingh7/Extract-Invoke-PSImage, has been deleted, so its prerequisite can no
       longer be fetched, and the test executes an unreviewed script hidden in a third-party image. The tarball and
       strings | base64 | sh ports cover hiding and extracting data in images.
+  2d97c626-7652-449e-a986-b02d9051c298:
+    technique: T1132.001
+    art_name: Base64 Encoded data (freebsd)
+    reason: >-
+      FreeBSD copy of the base64 test that uses b64encode instead of base64. FreeBSD is not an ATT&CK platform; the
+      Linux and macOS port sends the same encoded label.
+  b17eacac-282d-4ca8-a240-46602cf863e3:
+    technique: T1556.003
+    art_name: Malicious PAM rule (freebsd)
+    reason: >-
+      FreeBSD copy of the malicious PAM rule test (BSD sed and /etc/pam.d/su). FreeBSD is not an ATT&CK platform; the
+      Linux port inserts the same rule.
+  ae9b2e3e-efa1-4483-86e2-fae529ab9fb6:
+    technique: T1552.005
+    art_name: Azure - Search Azure AD User Attributes for Passwords
+    reason: >-
+      Searches directory user attributes, not an instance metadata API, and ATT&CK v20 lists only IaaS for T1552.005,
+      so an Entra ID test cannot be filed here. It also needs the MSOnline module, which Microsoft has retired.

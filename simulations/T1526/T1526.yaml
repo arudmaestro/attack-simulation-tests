@@ -1,0 +1,189 @@
+attack_technique: T1526
+display_name: Cloud Service Discovery
+tactics:
+  - discovery
+description: Adversaries list the services and resources in cloud accounts (compute, storage, identity, automation,
+  networking) to find data and paths to escalate.
+defenses:
+  - Least-privilege read access for users and workloads.
+  - Alerting on broad enumeration from new identities or addresses.
+tests:
+  - id: 2385ea7a-7fc8-44e4-9d8b-c455e1c9ec56
+    name: Azure subscription dumped with MicroBurst Get-AzDomainInfo
+    description: 'Signs in with a user account and runs MicroBurst''s Get-AzDomainInfo against one subscription: it
+      exports users, groups, storage, resources, automation runbooks and variables, VMs, networking and role assignments
+      to files.'
+    source:
+      type: art
+      art_guid: 1e40bb1d-195e-401e-a86b-c192f55e005c
+      art_name: Azure - Dump Subscription Data with MicroBurst
+      changes: The script comes from the hash-pinned manifest (ART downloads it); the account comes from SIMTEST_AZURE_USER
+        and SIMTEST_AZURE_PASSWORD instead of inputs; subscription_name is required because without it the script
+        opens an interactive picker; the dump can include automation variables and scale-set passwords, so it goes
+        to a private folder, stays out of reports and is deleted in cleanup; success checks the users file was written.
+    platforms:
+      - azure
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      subscription_name:
+        description: Subscription to dump (one of yours). Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: microburst-get-azdomaininfo
+      - check: if ("#{subscription_name}" -and $env:SIMTEST_AZURE_USER -and $env:SIMTEST_AZURE_PASSWORD -and (Get-Module
+          -ListAvailable Az.Accounts) -and $IsWindows -ne $false) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Windows with the Az module, SIMTEST_AZURE_USER and SIMTEST_AZURE_PASSWORD set, and subscription_name
+          set
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        Import-Module "#{tool:microburst-get-azdomaininfo}" -Force
+        $password = ConvertTo-SecureString -String $env:SIMTEST_AZURE_PASSWORD -AsPlainText -Force
+        $credential = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_AZURE_USER, $password
+        Connect-AzAccount -Credential $credential -ErrorAction Stop | Out-Null
+        Get-AzDomainInfo -folder "$env:TEMP\simtest-T1526-microburst" -Subscription "#{subscription_name}" -Verbose 4>$null
+        if (-not (Get-ChildItem "$env:TEMP\simtest-T1526-microburst" -Recurse -Filter Users.CSV -ErrorAction SilentlyContinue)) { exit 1 }
+        Write-Output "$(@(Get-ChildItem "$env:TEMP\simtest-T1526-microburst" -Recurse -File).Count) files dumped (kept private)"
+        exit 0
+      timeout_seconds: 3600
+    success_criteria: Get-AzDomainInfo writes Users.CSV and the other exports.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1526-microburst" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1526-microburst")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Bursts of read and list calls across many services from one identity (Get/List in CloudTrail, Microsoft.*/read
+        in the Azure activity log), especially from new addresses or soon after a sign-in.
+      false_positives: Cloud security posture and inventory tools do the same on schedules from known identities.
+    references:
+      - https://attack.mitre.org/techniques/T1526/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1526/T1526.yaml
+
+  - id: b8c39fc2-9753-4b8c-9d21-275ded50b4e4
+    name: AWS account, EC2, S3 and IAM enumerated with ART's discovery script
+    description: Uses ART's AWSDiscovery.ps1 with the AWS PowerShell module to list the account, EC2 instances in
+      several regions, S3 buckets and IAM users into CSV files.
+    source:
+      type: art
+      art_guid: aa8b9bcc-46fa-4a59-9237-73c7b93a980c
+      art_name: AWS - Enumerate common cloud services
+      changes: The script comes from the hash-pinned manifest; uses an existing AWS profile for this session instead
+        of keys in inputs, and does not call ART's Set-AWSAuthentication, which saves the keys as a permanent profile
+        named atomic; output goes to a private folder (ART's path uses $env:TMPDIR, which is empty on Windows) and
+        is deleted in cleanup; success checks the account ID was written.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      profile:
+        description: AWS profile to use.
+        type: string
+        default: default
+      regions:
+        description: Regions to list EC2 instances in.
+        type: string
+        default: us-east-1,us-east-2,us-west-1,us-west-2
+    dependencies:
+      - tool: art-t1526-awsdiscovery
+      - check: try { Import-Module AWSPowerShell -ErrorAction Stop; Get-STSCallerIdentity -ProfileName "#{profile}"
+          -ErrorAction Stop | Out-Null; exit 0 } catch { exit 1 }
+        shell: powershell
+        description: The AWSPowerShell module is installed and the profile works
+    execute:
+      shell: powershell
+      command: |
+        Import-Module "#{tool:art-t1526-awsdiscovery}" -Force
+        Set-AWSCredential -ProfileName "#{profile}"
+        Get-AWSDiscoveryData -Regions "#{regions}" -OutputDirectory "$env:TEMP\simtest-T1526-aws"
+        Remove-BlankFiles -OutputDirectory "$env:TEMP\simtest-T1526-aws"
+        if (-not (Select-String -Path "$env:TEMP\simtest-T1526-aws\account.csv" -Pattern "^\d{12}" -Quiet)) { exit 1 }
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: account.csv holds the account ID.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1526-aws" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1526-aws")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Bursts of read and list calls across many services from one identity (Get/List in CloudTrail, Microsoft.*/read
+        in the Azure activity log), especially from new addresses or soon after a sign-in.
+      false_positives: Cloud security posture and inventory tools do the same on schedules from known identities.
+    references:
+      - https://attack.mitre.org/techniques/T1526/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1526/T1526.yaml
+
+  - id: f3b21f68-ecf5-4d95-bcc4-5a2e6c8514b9
+    name: Azure subscriptions, VMs, storage and key vaults enumerated with ART's discovery script
+    description: Signs in as a service principal and uses ART's AzureDiscovery.ps1 to list subscriptions, VMs, storage
+      accounts and key vaults into CSV files.
+    source:
+      type: art
+      art_guid: 58f57c8f-db14-4e62-a4d3-5aaf556755d7
+      art_name: Azure - Enumerate common cloud services
+      changes: The script comes from the hash-pinned manifest; the service principal comes from SIMTEST_AZURE_CLIENT_ID,
+        SIMTEST_AZURE_CLIENT_SECRET and SIMTEST_AZURE_TENANT_ID instead of inputs; output goes to a private folder
+        and is deleted in cleanup; success checks subscriptions were listed.
+    platforms:
+      - azure
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      cloud:
+        description: Azure environment.
+        type: string
+        default: AzureCloud
+    dependencies:
+      - tool: art-t1526-azurediscovery
+      - check: if ($env:SIMTEST_AZURE_CLIENT_ID -and $env:SIMTEST_AZURE_CLIENT_SECRET -and $env:SIMTEST_AZURE_TENANT_ID
+          -and (Get-Module -ListAvailable Az.Accounts)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The Az module is installed and SIMTEST_AZURE_CLIENT_ID, SIMTEST_AZURE_CLIENT_SECRET and SIMTEST_AZURE_TENANT_ID
+          are set
+    execute:
+      shell: powershell
+      command: |
+        Import-Module "#{tool:art-t1526-azurediscovery}" -Force
+        Set-AzureAuthentication -ClientID $env:SIMTEST_AZURE_CLIENT_ID -ClientSecret $env:SIMTEST_AZURE_CLIENT_SECRET -TenantID $env:SIMTEST_AZURE_TENANT_ID -Environment "#{cloud}"
+        Get-AzureDiscoveryData -OutputDirectory "$env:TEMP\simtest-T1526-azure" -Environment "#{cloud}"
+        Remove-BlankFiles -OutputDirectory "$env:TEMP\simtest-T1526-azure"
+        if (@(Get-Content "$env:TEMP\simtest-T1526-azure\subscriptions.csv" -ErrorAction SilentlyContinue).Count -lt 2) { exit 1 }
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: subscriptions.csv lists at least one subscription.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1526-azure" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1526-azure")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Bursts of read and list calls across many services from one identity (Get/List in CloudTrail, Microsoft.*/read
+        in the Azure activity log), especially from new addresses or soon after a sign-in.
+      false_positives: Cloud security posture and inventory tools do the same on schedules from known identities.
+    references:
+      - https://attack.mitre.org/techniques/T1526/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1526/T1526.yaml

@@ -1,0 +1,159 @@
+attack_technique: T1547.007
+display_name: 'Boot or Logon Autostart Execution: Re-opened Applications'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries add their programs to macOS's list of applications reopened at login, or set login hooks,
+  so they start every time the user logs in.
+defenses:
+  - Monitoring loginwindow preferences and login hooks.
+  - Disabling 'Reopen windows when logging back in' by profile where it is not needed.
+tests:
+  - id: 0504b00b-43c4-490f-9254-96751e9ec651
+    name: Login hook set with defaults write com.apple.loginwindow LoginHook
+    description: Sets a login hook, a script loginwindow runs as root at every login, with defaults write com.apple.loginwindow
+      LoginHook. The script only touches a marker file.
+    source:
+      type: art
+      art_guid: 5f5b71da-e03f-42e7-ac98-d63f9e0465cb
+      art_name: Re-Opened Applications using LoginHook
+      changes: Writes its own script to a root-only folder (ART's default is /path/to/script); saves any existing
+        LoginHook and puts it back (ART deletes it); success checks the hook points at the script.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+    execute:
+      shell: sh
+      command: |
+        mkdir -p /var/tmp/simtest-T1547.007 && chmod 700 /var/tmp/simtest-T1547.007
+        printf "#!/bin/sh\ntouch /var/tmp/simtest-T1547.007/ran\n" > /var/tmp/simtest-T1547.007/hook.sh && chmod 700 /var/tmp/simtest-T1547.007/hook.sh
+        defaults read com.apple.loginwindow LoginHook > /var/tmp/simtest-T1547.007/previous 2>/dev/null || rm -f /var/tmp/simtest-T1547.007/previous
+        defaults write com.apple.loginwindow LoginHook /var/tmp/simtest-T1547.007/hook.sh || exit 1
+        [ "$(defaults read com.apple.loginwindow LoginHook)" = "/var/tmp/simtest-T1547.007/hook.sh" ] || exit 1
+    success_criteria: The LoginHook value points at the test's script.
+    cleanup:
+      shell: sh
+      command: |
+        if [ -s /var/tmp/simtest-T1547.007/previous ]; then defaults write com.apple.loginwindow LoginHook "$(cat /var/tmp/simtest-T1547.007/previous)"; else defaults delete com.apple.loginwindow LoginHook 2>/dev/null; fi
+        h=$(defaults read com.apple.loginwindow LoginHook 2>/dev/null)
+        if [ "$h" != "/var/tmp/simtest-T1547.007/hook.sh" ]; then rm -rf /var/tmp/simtest-T1547.007; fi
+      verify: '[ ! -e /var/tmp/simtest-T1547.007 ]'
+    analyst_notes:
+      triage: Writes to ~/Library/Preferences/ByHost/com.apple.loginwindow.*.plist by anything but loginwindow, new
+        TALAppsToRelaunchAtLogin entries (especially hidden ones), and LoginHook or LogoutHook values in com.apple.loginwindow.
+      false_positives: macOS writes the reopen list at logout when 'Reopen windows when logging back in' is ticked;
+        hidden entries and login hooks are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1547/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.007/T1547.007.yaml
+
+  - id: b7df6d04-427a-4492-8940-67473c1f9aaf
+    name: Hidden Calculator entry appended to the real reopen list
+    description: Compiles ART's Objective-C program and uses it to append a hidden Calculator entry to the user's
+      real loginwindow reopen list, so Calculator starts hidden at the next login.
+    source:
+      type: art
+      art_guid: 766b6c3c-9353-4033-8b7e-38b309fa3a93
+      art_name: Append to existing loginwindow for Re-Opened Applications
+      changes: The source comes from the hash-pinned manifest and is built in a private folder; the original plist
+        is backed up to a private folder (ART uses world-readable /tmp) and copied back exactly, then compared; success
+        checks the plist now lists Calculator.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1547-007-append-m
+      - check: ls "$HOME/Library/Preferences/ByHost"/com.apple.loginwindow.*.plist >/dev/null 2>&1 && xcode-select
+          -p >/dev/null 2>&1
+        shell: sh
+        description: The user has a loginwindow plist with a host ID and the Xcode command line tools are installed
+    execute:
+      shell: sh
+      command: |
+        D="${TMPDIR:-/tmp}/simtest-T1547.007"
+        mkdir -p "$D" && chmod 700 "$D"
+        FILE=$(find "$HOME/Library/Preferences/ByHost" -name "com.apple.loginwindow.*.plist" -type f | head -1)
+        [ -n "$FILE" ] || { echo "No loginwindow plist file found"; exit 1; }
+        echo "$FILE" > "$D/file"
+        cp -p "$FILE" "$D/backup.plist"
+        cc "#{tool:art-t1547-007-append-m}" -o "$D/append" -framework Cocoa || exit 1
+        "$D/append" "$FILE" || exit 1
+        plutil -p "$FILE" | grep -q com.apple.calculator || exit 1
+    success_criteria: The real reopen list now includes a hidden Calculator entry.
+    cleanup:
+      shell: sh
+      command: |
+        D="${TMPDIR:-/tmp}/simtest-T1547.007"
+        if [ -e "$D/backup.plist" ]; then F=$(cat "$D/file"); cp -p "$D/backup.plist" "$F" && cmp -s "$D/backup.plist" "$F" && rm -rf "$D"; else rm -rf "$D"; fi
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1547.007" ]'
+    analyst_notes:
+      triage: Writes to ~/Library/Preferences/ByHost/com.apple.loginwindow.*.plist by anything but loginwindow, new
+        TALAppsToRelaunchAtLogin entries (especially hidden ones), and LoginHook or LogoutHook values in com.apple.loginwindow.
+      false_positives: macOS writes the reopen list at logout when 'Reopen windows when logging back in' is ticked;
+        hidden entries and login hooks are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1547/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.007/T1547.007.yaml
+
+  - id: d1f11599-c618-42de-8fbf-a34f2848a287
+    name: loginwindow plist that reopens Calculator copied into ByHost
+    description: Copies a loginwindow plist whose TALAppsToRelaunchAtLogin list reopens Calculator into the user's
+      ByHost preferences folder.
+    source:
+      type: art
+      art_guid: 5fefd767-ef54-4ac6-84d3-751ab85e8aba
+      art_name: Copy in loginwindow.plist for Re-Opened Applications
+      changes: The plist comes from the hash-pinned manifest; skipped if a file with that name already exists, so
+        cleanup can delete it; success checks the file lists Calculator.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1547-007-plist
+      - check: '[ -d "$HOME/Library/Preferences/ByHost" ] && [ ! -e "$HOME/Library/Preferences/ByHost/com.apple.loginwindow.plist"
+          ]'
+        shell: sh
+        description: ByHost exists and has no com.apple.loginwindow.plist (without a host ID) yet
+    execute:
+      shell: sh
+      command: |
+        cp "#{tool:art-t1547-007-plist}" "$HOME/Library/Preferences/ByHost/com.apple.loginwindow.plist" || exit 1
+        plutil -p "$HOME/Library/Preferences/ByHost/com.apple.loginwindow.plist" | grep -q com.apple.calculator || exit 1
+    success_criteria: The plist in ByHost lists com.apple.calculator to reopen.
+    cleanup:
+      shell: sh
+      command: rm -f "$HOME/Library/Preferences/ByHost/com.apple.loginwindow.plist"
+      verify: '[ ! -e "$HOME/Library/Preferences/ByHost/com.apple.loginwindow.plist" ]'
+    analyst_notes:
+      triage: Writes to ~/Library/Preferences/ByHost/com.apple.loginwindow.*.plist by anything but loginwindow, new
+        TALAppsToRelaunchAtLogin entries (especially hidden ones), and LoginHook or LogoutHook values in com.apple.loginwindow.
+      false_positives: macOS writes the reopen list at logout when 'Reopen windows when logging back in' is ticked;
+        hidden entries and login hooks are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1547/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.007/T1547.007.yaml

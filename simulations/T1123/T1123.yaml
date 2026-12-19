@@ -1,0 +1,155 @@
+attack_technique: T1123
+display_name: Audio Capture
+tactics:
+  - collection
+description: Adversaries record from the microphone to capture conversations and meetings.
+defenses:
+  - Operating-system microphone privacy controls and prompts.
+  - Alerting on unknown programs in microphone-use history.
+tests:
+  - id: 73c45d41-6278-4e8f-8d68-57b411faba47
+    name: Audio recorded with QuickTime Player through osascript
+    description: Runs ART's script, which has QuickTime Player record from the microphone for a few seconds and save
+      the recording.
+    source:
+      type: art
+      art_guid: c7a0bb71-70ce-4a53-b115-881f241b795b
+      art_name: using Quicktime Player
+      changes: The script comes from the hash-pinned manifest; the recording goes to a private folder instead of /tmp
+        and is deleted in cleanup; the first run may need you to allow microphone access; success checks the script
+        saved a recording with audio data.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      duration:
+        description: Seconds to record.
+        type: integer
+        default: '5'
+    dependencies:
+      - tool: art-t1123-quicktime
+      - check: '[ "$(stat -f %Su /dev/console)" != "root" ] && [ -d "/System/Applications/QuickTime Player.app" ]'
+        shell: sh
+        description: A user is logged in at the console and QuickTime Player is installed
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1123" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1123"
+        sh "#{tool:art-t1123-quicktime}" "${TMPDIR:-/tmp}/simtest-T1123"/recording.m4a #{duration} || exit 1
+      timeout_seconds: 180
+    success_criteria: A recording larger than an empty one (100 KB) is saved.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1123"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1123" ]'
+    analyst_notes:
+      triage: Programs from unusual folders appearing under CapabilityAccessManager\ConsentStore\microphone (LastUsedTimeStart/Stop),
+        audio-device cmdlets in scripts, osascript driving QuickTime audio recording, and new audio files in temp
+        folders.
+      false_positives: Conferencing and dictation apps use the microphone constantly; the signal is an unknown program
+        or a scripted recording.
+    references:
+      - https://attack.mitre.org/techniques/T1123/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1123/T1123.yaml
+
+  - id: 8256d1ef-9705-4127-9d42-afa25a7e9011
+    name: Microphone-use registry record written for a program in Windows\Temp
+    description: Writes the LastUsedTimeStart and LastUsedTimeStop values Windows records when a non-packaged program
+      uses the microphone, for a program in C:\Windows\Temp, so detections that read this capability-access history
+      can be tested.
+    source:
+      type: art
+      art_guid: 7a21cce2-6ada-4f7c-afd9-e1e9c481e44a
+      art_name: Registry artefact when application use microphone
+      changes: The runner saves both values and restores them, removing the key it created (ART deletes the key);
+        success checks both values exist.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged\C:#Windows#Temp#atomic.exe
+        value: LastUsedTimeStart
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged\C:#Windows#Temp#atomic.exe
+        value: LastUsedTimeStop
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged\C:#Windows#Temp#atomic.exe" /v LastUsedTimeStart /t REG_BINARY /d a273b6f07104d601 /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged\C:#Windows#Temp#atomic.exe" /v LastUsedTimeStop /t REG_BINARY /d 96ef514b7204d601 /f || exit /b 1
+        reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged\C:#Windows#Temp#atomic.exe" /v LastUsedTimeStop >nul || exit /b 1
+        exit /b 0
+    success_criteria: Both values exist under the program's key.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Programs from unusual folders appearing under CapabilityAccessManager\ConsentStore\microphone (LastUsedTimeStart/Stop),
+        audio-device cmdlets in scripts, osascript driving QuickTime audio recording, and new audio files in temp
+        folders.
+      false_positives: Conferencing and dictation apps use the microphone constantly; the signal is an unknown program
+        or a scripted recording.
+    references:
+      - https://attack.mitre.org/techniques/T1123/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1123/T1123.yaml
+
+  - id: b522b29d-32c0-42a5-87e3-47c21e944cf0
+    name: Recording device selected with AudioDeviceCmdlets
+    description: Finds the default recording device with the AudioDeviceCmdlets module and selects it, the setup step
+      before recording.
+    source:
+      type: art
+      art_guid: 9c3ad250-b185-4444-b5a9-d69218a10c95
+      art_name: using device audio capture commandlet
+      changes: Runs only where AudioDeviceCmdlets is installed and a recording device exists; selects the device that
+        is already the default, so nothing changes; success checks the device was found and selected.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Get-Module -ListAvailable -Name AudioDeviceCmdlets) -and (Get-AudioDevice -Recording -ErrorAction
+          SilentlyContinue)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The AudioDeviceCmdlets module is installed and a recording device exists
+    execute:
+      shell: powershell
+      command: |
+        $mic = Get-AudioDevice -Recording
+        if (-not $mic) { Write-Error "no recording device"; exit 1 }
+        Set-AudioDevice -ID $mic.ID | Out-Null
+        Start-Sleep -Seconds 5
+        Write-Output "recording device: $($mic.Name)"
+        exit 0
+    success_criteria: The default recording device is found and selected.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Programs from unusual folders appearing under CapabilityAccessManager\ConsentStore\microphone (LastUsedTimeStart/Stop),
+        audio-device cmdlets in scripts, osascript driving QuickTime audio recording, and new audio files in temp
+        folders.
+      false_positives: Conferencing and dictation apps use the microphone constantly; the signal is an unknown program
+        or a scripted recording.
+    references:
+      - https://attack.mitre.org/techniques/T1123/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1123/T1123.yaml

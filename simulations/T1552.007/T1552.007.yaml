@@ -1,0 +1,151 @@
+attack_technique: T1552.007
+display_name: 'Unsecured Credentials: Container API'
+tactics:
+  - credential-access
+description: Adversaries read secrets and service account tokens through container orchestration APIs (Kubernetes
+  secrets, mounted tokens, Docker APIs).
+defenses:
+  - RBAC that limits who can read secrets and exec into pods.
+  - Disabling automatic service account token mounting where pods do not need it.
+tests:
+  - id: 4b94a348-5e25-4a09-ab39-643cb79f991d
+    name: Kubernetes secrets listed in every namespace
+    description: Lists the secrets in every namespace of the current cluster with kubectl get secrets --all-namespaces
+      (names and types, not values).
+    source:
+      type: art
+      art_guid: 31e794c4-48fd-4a76-aca4-6587c155bc11
+      art_name: List All Secrets
+      changes: Skipped unless the current context may list secrets cluster-wide; success checks kubectl answered.
+    platforms:
+      - containers
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    dependencies:
+      - check: command -v kubectl >/dev/null 2>&1 && [ "$(kubectl auth can-i list secrets --all-namespaces 2>/dev/null)"
+          = yes ]
+        shell: sh
+        description: kubectl is configured and may list secrets --all-namespaces
+    execute:
+      shell: sh
+      command: |
+        kubectl get secrets --all-namespaces || exit 1
+    success_criteria: kubectl lists secrets across namespaces.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Kubernetes audit events for list or get on secrets across namespaces, and exec into pods reading /run/secrets/kubernetes.io/serviceaccount/token,
+        by users or service accounts that do not normally do so.
+      false_positives: Operators and CI tooling read secrets in their own namespaces; cluster-wide listing is rarer.
+    references:
+      - https://attack.mitre.org/techniques/T1552/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.007/T1552.007.yaml
+
+  - id: b4264c84-932f-4c5e-8287-fc68e9ca1f52
+    name: Service account token read from inside a pod
+    description: Starts a small pod and reads its service account token from /run/secrets/kubernetes.io/serviceaccount/token
+      with kubectl exec, as an attacker inside a container would to call the API server.
+    source:
+      type: art
+      art_guid: 788e0019-a483-45da-bcfe-96353d46820f
+      art_name: Cat the contents of a Kubernetes service account token file
+      changes: Uses the current cluster and a pod the test creates and deletes (ART installs Docker, kind and kubectl
+        and creates a kind cluster); the token is never printed; success checks it looks like a JWT.
+    platforms:
+      - containers
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      pod_name:
+        description: Pod to create.
+        type: string
+        default: simtest-sa-token
+      image:
+        description: Container image.
+        type: string
+        default: alpine
+    dependencies:
+      - check: 'command -v kubectl >/dev/null 2>&1 && [ "$(kubectl auth can-i create pods 2>/dev/null)" = yes ] &&
+          [ "$(kubectl auth can-i create pods/exec 2>/dev/null)" = yes ] && ! kubectl get pod #{pod_name} >/dev/null
+          2>&1'
+        shell: sh
+        description: kubectl may create pods and exec into them in the current namespace, and the test's pod does
+          not exist
+    sensitive_output: true
+    execute:
+      shell: sh
+      command: |
+        kubectl run #{pod_name} --image=#{image} --restart=Never --command -- sleep 600 >/dev/null || exit 1
+        kubectl wait --for=condition=Ready pod/#{pod_name} --timeout=120s >/dev/null || exit 1
+        tok=$(kubectl exec #{pod_name} -- cat /run/secrets/kubernetes.io/serviceaccount/token) || exit 1
+        case "$tok" in eyJ*) echo "service account token read from the pod (${#tok} characters, not shown)";; *) exit 1;; esac
+      timeout_seconds: 300
+    success_criteria: The token read from the pod is a JWT.
+    cleanup:
+      shell: sh
+      command: 'kubectl delete pod #{pod_name} --ignore-not-found --wait=true >/dev/null 2>&1; true'
+      verify: '! kubectl get pod #{pod_name} >/dev/null 2>&1'
+    analyst_notes:
+      triage: Kubernetes audit events for list or get on secrets across namespaces, and exec into pods reading /run/secrets/kubernetes.io/serviceaccount/token,
+        by users or service accounts that do not normally do so.
+      false_positives: Operators and CI tooling read secrets in their own namespaces; cluster-wide listing is rarer.
+    references:
+      - https://attack.mitre.org/techniques/T1552/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.007/T1552.007.yaml
+
+  - id: e485258d-ef70-40f8-9476-e276a6b0163d
+    name: Kubernetes secrets listed in one namespace
+    description: Lists the secrets in one namespace with kubectl get secrets -n.
+    source:
+      type: art
+      art_guid: 43c3a49d-d15c-45e6-b303-f6e177e44a9a
+      art_name: ListSecrets
+      changes: Skipped unless the current context may list secrets there; success checks kubectl answered.
+    platforms:
+      - containers
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      namespace:
+        description: Namespace.
+        type: string
+        default: default
+    dependencies:
+      - check: 'command -v kubectl >/dev/null 2>&1 && [ "$(kubectl auth can-i list secrets -n #{namespace} 2>/dev/null)"
+          = yes ]'
+        shell: sh
+        description: 'kubectl is configured and may list secrets -n #{namespace}'
+    execute:
+      shell: sh
+      command: |
+        kubectl get secrets -n "#{namespace}" || exit 1
+    success_criteria: kubectl lists the namespace's secrets.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Kubernetes audit events for list or get on secrets across namespaces, and exec into pods reading /run/secrets/kubernetes.io/serviceaccount/token,
+        by users or service accounts that do not normally do so.
+      false_positives: Operators and CI tooling read secrets in their own namespaces; cluster-wide listing is rarer.
+    references:
+      - https://attack.mitre.org/techniques/T1552/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.007/T1552.007.yaml

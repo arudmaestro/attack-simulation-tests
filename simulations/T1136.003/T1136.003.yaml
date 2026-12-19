@@ -1,0 +1,166 @@
+attack_technique: T1136.003
+display_name: 'Create Account: Cloud Account'
+tactics:
+  - persistence
+description: Adversaries create cloud users in identity providers and cloud platforms to keep access that does not
+  depend on a compromised account.
+defenses:
+  - Restricting user creation to provisioning systems and a few administrators.
+  - Alerting on users created outside those paths.
+tests:
+  - id: bdbc311a-4d61-46e3-b76b-98f998610d13
+    name: IAM user created with the AWS CLI
+    description: Creates an IAM user with aws iam create-user.
+    source:
+      type: art
+      art_guid: 8d1c2368-b503-40c9-9057-8e42f21c58ad
+      art_name: AWS - Create a new IAM user
+      changes: Skipped if the user already exists, so cleanup never deletes a real user; cleanup removes any access
+        keys the user got (for example from T1098.001) before deleting it; success checks the user exists. The default
+        name matches the user T1098.001 expects.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      username:
+        description: User to create.
+        type: string
+        default: atomicredteam
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1 && ! aws iam get-user
+          --user-name "#{username}" >/dev/null 2>&1
+        shell: sh
+        description: The AWS CLI is configured and the user does not exist yet
+    execute:
+      shell: sh
+      command: |
+        aws iam create-user --user-name "#{username}" || exit 1
+        aws iam get-user --user-name "#{username}" >/dev/null || exit 1
+    success_criteria: aws iam get-user finds the new user.
+    cleanup:
+      shell: sh
+      command: |
+        for k in $(aws iam list-access-keys --user-name "#{username}" --query "AccessKeyMetadata[].AccessKeyId" --output text 2>/dev/null); do aws iam delete-access-key --user-name "#{username}" --access-key-id "$k"; done
+        aws iam delete-user --user-name "#{username}" 2>/dev/null; true
+      verify: '! aws iam get-user --user-name "#{username}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: New cloud users created by people rather than provisioning systems (CloudTrail CreateUser, Entra audit
+        Add user), especially followed by credential or role additions.
+      false_positives: Identity teams and HR provisioning create users daily through known service identities.
+    references:
+      - https://attack.mitre.org/techniques/T1136/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.003/T1136.003.yaml
+
+  - id: e0c406bd-8a6d-4053-a0df-c263b42d5428
+    name: Entra ID user created with the Azure CLI
+    description: Creates an Entra ID user with az ad user create.
+    source:
+      type: art
+      art_guid: 228c7498-be31-48e9-83b7-9cb906504ec8
+      art_name: Azure AD - Create a new user via Azure CLI
+      changes: Uses the existing az login session instead of an interactive az login; the user name is unique per
+        run and the user principal name uses the signed-in account's domain; the password is random and never shown;
+        cleanup deletes the user and checks it is gone.
+    platforms:
+      - entra-id
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: az ad signed-in-user show --output none 2>$null; if ($LASTEXITCODE -eq 0) { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: The Azure CLI is installed and signed in as a user
+    execute:
+      shell: powershell
+      command: |
+        $suffix = -join ((97..122) | Get-Random -Count 6 | ForEach-Object { [char]$_ })
+        $me = az ad signed-in-user show --query userPrincipalName --output tsv
+        $upn = "simtest-$suffix@$($me.Split("@")[1])"
+        $pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ }) + "aA1!"
+        $upn | Set-Content "$env:TEMP\simtest-T1136.003-cli.txt"
+        az ad user create --display-name "SimTest $suffix" --password $pw --user-principal-name $upn --output none
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        az ad user show --id $upn --output none
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        Write-Output "created $upn"
+        exit 0
+    success_criteria: az ad user show finds the new user.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1136.003-cli.txt"
+        if (Test-Path $f) { $upn = (Get-Content $f).Trim(); az ad user delete --id $upn 2>$null; az ad user show --id $upn --output none 2>$null; if ($LASTEXITCODE -ne 0) { Remove-Item $f -Force } }
+      verify: if (Test-Path "$env:TEMP\simtest-T1136.003-cli.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: New cloud users created by people rather than provisioning systems (CloudTrail CreateUser, Entra audit
+        Add user), especially followed by credential or role additions.
+      false_positives: Identity teams and HR provisioning create users daily through known service identities.
+    references:
+      - https://attack.mitre.org/techniques/T1136/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.003/T1136.003.yaml
+
+  - id: f0e53cf5-0ff9-40e0-8c12-a3253a53e95b
+    name: Entra ID user created with the Az module
+    description: Creates an enabled Entra ID user with a password in the signed-in tenant.
+    source:
+      type: art
+      art_guid: e62d23ef-3153-4837-8625-fa4a3829134d
+      art_name: Azure AD - Create a new user
+      changes: Uses the Az module instead of ART's retired AzureAD module and the existing Connect-AzAccount session;
+        the user name is unique per run and the user principal name uses the signed-in account's domain (ART's default
+        is yourdomain.com); the password is random and never shown (ART's is in the test); cleanup deletes the user
+        and checks it is gone.
+    platforms:
+      - entra-id
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: try { if ((Get-Module -ListAvailable Az.Resources) -and (Get-AzContext)) { exit 0 } else { exit 1 }
+          } catch { exit 1 }
+        shell: powershell
+        description: The Az module is installed and Connect-AzAccount has been run with a user allowed to create users
+    execute:
+      shell: powershell
+      command: |
+        $suffix = -join ((97..122) | Get-Random -Count 6 | ForEach-Object { [char]$_ })
+        $domain = (Get-AzContext).Account.Id.Split("@")[1]
+        $upn = "simtest-$suffix@$domain"
+        $pw = ConvertTo-SecureString (-join ((33..126) | Get-Random -Count 24 | ForEach-Object { [char]$_ }) + "aA1!") -AsPlainText -Force
+        $upn | Set-Content "$env:TEMP\simtest-T1136.003-az.txt"
+        New-AzADUser -DisplayName "SimTest $suffix" -UserPrincipalName $upn -Password $pw -MailNickname "simtest$suffix" -AccountEnabled:$true -ErrorAction Stop | Out-Null
+        if (-not (Get-AzADUser -UserPrincipalName $upn)) { exit 1 }
+        Write-Output "created $upn"
+        exit 0
+    success_criteria: The new user is found by its user principal name.
+    cleanup:
+      shell: powershell
+      command: |
+        $f = "$env:TEMP\simtest-T1136.003-az.txt"
+        if (Test-Path $f) { $upn = (Get-Content $f).Trim(); Remove-AzADUser -UserPrincipalName $upn -ErrorAction SilentlyContinue; if (-not (Get-AzADUser -UserPrincipalName $upn -ErrorAction SilentlyContinue)) { Remove-Item $f -Force } }
+      verify: if (Test-Path "$env:TEMP\simtest-T1136.003-az.txt") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: New cloud users created by people rather than provisioning systems (CloudTrail CreateUser, Entra audit
+        Add user), especially followed by credential or role additions.
+      false_positives: Identity teams and HR provisioning create users daily through known service identities.
+    references:
+      - https://attack.mitre.org/techniques/T1136/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1136.003/T1136.003.yaml

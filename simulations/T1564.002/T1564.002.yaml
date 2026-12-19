@@ -1,0 +1,174 @@
+attack_technique: T1564.002
+display_name: 'Hide Artifacts: Hidden Users'
+tactics:
+  - stealth
+description: Adversaries create accounts that do not show on login screens or in user lists, to keep access without
+  drawing attention.
+defenses:
+  - Alerting on new local accounts, especially ones ending in $ or with hiding attributes.
+  - Regular reviews of local accounts on every host.
+tests:
+  - id: 6ec618f0-fc55-47f8-89f3-7fd7807485a7
+    name: macOS user record with IsHidden 1 created
+    description: Creates a local user record with IsHidden 1, which hides it from the login window.
+    source:
+      type: art
+      art_guid: de87ed7b-52c3-43fd-9554-730f695e7f31
+      art_name: Create Hidden User using IsHidden option
+      changes: Skipped if a record with that name exists; success checks the record has IsHidden 1; cleanup deletes
+        it and verifies.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      user_name:
+        description: Record name.
+        type: string
+        default: SimTestAPT
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '! dscl . -read "/Users/#{user_name}" >/dev/null 2>&1'
+        shell: sh
+        description: No user record with that name exists
+    execute:
+      shell: sh
+      command: |
+        dscl . -create "/Users/#{user_name}" IsHidden 1 || exit 1
+        [ "$(dscl . -read "/Users/#{user_name}" IsHidden | awk '{print $2}')" = 1 ] || exit 1
+    success_criteria: The record exists with IsHidden 1.
+    cleanup:
+      shell: sh
+      command: dscl . -delete "/Users/#{user_name}"
+      verify: '! dscl . -read "/Users/#{user_name}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: macOS user records with UniqueID below 500 or IsHidden 1 created with dscl; Windows accounts ending
+        in $ and values under Winlogon\SpecialAccounts\UserList that hide accounts from the logon screen (4720 for
+        the account).
+      false_positives: Service accounts on macOS have low UniqueIDs but are created by installers; $-suffixed local
+        user accounts are almost never legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1564/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.002/T1564.002.yaml
+
+  - id: 90ffdd3d-065e-42e7-a913-245c9b808afe
+    name: macOS user record with UniqueID 333 created
+    description: Creates a local user record with UniqueID 333, below 500, which macOS hides from the login window
+      and Users & Groups.
+    source:
+      type: art
+      art_guid: 4238a7f0-a980-4fff-98a2-dfc0a363d507
+      art_name: Create Hidden User using UniqueID < 500
+      changes: Skipped if a record with that name exists; success checks the record has UniqueID 333; cleanup deletes
+        it and verifies.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      user_name:
+        description: Record name.
+        type: string
+        default: SimTestAPT
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '! dscl . -read "/Users/#{user_name}" >/dev/null 2>&1'
+        shell: sh
+        description: No user record with that name exists
+    execute:
+      shell: sh
+      command: |
+        dscl . -create "/Users/#{user_name}" UniqueID 333 || exit 1
+        [ "$(dscl . -read "/Users/#{user_name}" UniqueID | awk '{print $2}')" = 333 ] || exit 1
+    success_criteria: The record exists with UniqueID 333.
+    cleanup:
+      shell: sh
+      command: dscl . -delete "/Users/#{user_name}"
+      verify: '! dscl . -read "/Users/#{user_name}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: macOS user records with UniqueID below 500 or IsHidden 1 created with dscl; Windows accounts ending
+        in $ and values under Winlogon\SpecialAccounts\UserList that hide accounts from the logon screen (4720 for
+        the account).
+      false_positives: Service accounts on macOS have low UniqueIDs but are created by installers; $-suffixed local
+        user accounts are almost never legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1564/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.002/T1564.002.yaml
+
+  - id: baa7471d-b173-4f0c-9949-5901daed6dbf
+    name: Local account ending in $ created and hidden from the logon screen
+    description: Creates a local account whose name ends in $ (so it looks like a computer account) and hides it from
+      the logon screen with a SpecialAccounts\UserList value of 0.
+    source:
+      type: art
+      art_guid: 173126b7-afe4-45eb-8680-fa9f6400431c
+      art_name: Create Hidden User in Registry
+      changes: The password is random for each run (ART's is in the test); skipped if the account or value exists;
+        cleanup deletes both (ART's cleanup deletes a user named ${user_name}$, so the account stays) and verifies.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      user_name:
+        description: Account name (a $ is added).
+        type: string
+        default: SimTestOperator
+    dependencies:
+      - check: |-
+          $u = "#{user_name}$"
+          if ((Get-LocalUser -Name $u -ErrorAction SilentlyContinue) -or (Get-ItemProperty "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList" -Name $u -ErrorAction SilentlyContinue)) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Neither the account nor its UserList value exists
+    execute:
+      shell: powershell
+      command: |
+        $u = "#{user_name}$"
+        $pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 20 | ForEach-Object { [char]$_ }) + "aA1!"
+        net user $u $pw /add /expires:never | Out-Null
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        reg add "HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList" /v $u /t REG_DWORD /d 0 /f | Out-Null
+        if (-not (Get-LocalUser -Name $u -ErrorAction SilentlyContinue)) { exit 1 }
+        if ((Get-ItemProperty "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList" -Name $u -ErrorAction SilentlyContinue).$u -ne 0) { exit 1 }
+        exit 0
+    success_criteria: The account exists and its UserList value is 0.
+    cleanup:
+      shell: powershell
+      command: |
+        $u = "#{user_name}$"
+        Remove-ItemProperty "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList" -Name $u -ErrorAction SilentlyContinue
+        net user $u /delete 2>&1 | Out-Null
+      verify: |-
+        $u = "#{user_name}$"
+        if ((Get-LocalUser -Name $u -ErrorAction SilentlyContinue) -or (Get-ItemProperty "HKLM:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList" -Name $u -ErrorAction SilentlyContinue)) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: macOS user records with UniqueID below 500 or IsHidden 1 created with dscl; Windows accounts ending
+        in $ and values under Winlogon\SpecialAccounts\UserList that hide accounts from the logon screen (4720 for
+        the account).
+      false_positives: Service accounts on macOS have low UniqueIDs but are created by installers; $-suffixed local
+        user accounts are almost never legitimate.
+    references:
+      - https://attack.mitre.org/techniques/T1564/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.002/T1564.002.yaml

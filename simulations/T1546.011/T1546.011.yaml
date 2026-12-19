@@ -1,0 +1,182 @@
+attack_technique: T1546.011
+display_name: 'Event Triggered Execution: Application Shimming'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries install application compatibility shims (shim databases) that make Windows inject DLLs
+  or change behaviour whenever a chosen program starts.
+defenses:
+  - Alerting on sdbinst.exe and new shim databases.
+  - Restricting administrator rights; installing shims needs them.
+tests:
+  - id: 1e6efa89-4a8c-445b-afab-4fd82c698bf1
+    name: Shim database files dropped into apppatch\Custom
+    description: Copies a shim database into C:\Windows\apppatch\Custom and Custom\Custom64, where installed custom
+      shim databases live.
+    source:
+      type: art
+      art_guid: aefd6866-d753-431f-a7a4-215ca7e3f13d
+      art_name: New shim database files created in the default shim database directory
+      changes: The database comes from the hash-pinned manifest; skipped if files with that name exist; success checks
+        both copies exist; cleanup removes them and verifies.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1546-011-compat-sdb
+      - check: if ((Test-Path "$env:SystemRoot\apppatch\Custom\T1546.011CompatDatabase.sdb") -or (Test-Path "$env:SystemRoot\apppatch\Custom\Custom64\T1546.011CompatDatabase.sdb"))
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No file with the test's name exists in apppatch\Custom yet
+    execute:
+      shell: powershell
+      command: |
+        $c = "$env:SystemRoot\apppatch\Custom"
+        New-Item -ItemType Directory -Force -Path "$c\Custom64" | Out-Null
+        Copy-Item "#{tool:art-t1546-011-compat-sdb}" "$c\T1546.011CompatDatabase.sdb"
+        Copy-Item "#{tool:art-t1546-011-compat-sdb}" "$c\Custom64\T1546.011CompatDatabase.sdb"
+        if (-not (Test-Path "$c\T1546.011CompatDatabase.sdb") -or -not (Test-Path "$c\Custom64\T1546.011CompatDatabase.sdb")) { exit 1 }
+        exit 0
+    success_criteria: Both copies exist.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:SystemRoot\apppatch\Custom\T1546.011CompatDatabase.sdb", "$env:SystemRoot\apppatch\Custom\Custom64\T1546.011CompatDatabase.sdb" -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:SystemRoot\apppatch\Custom\T1546.011CompatDatabase.sdb") -or (Test-Path "$env:SystemRoot\apppatch\Custom\Custom64\T1546.011CompatDatabase.sdb"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: sdbinst.exe installs, new files in C:\Windows\apppatch\Custom, and new values under AppCompatFlags\Custom
+        and InstalledSDB; processes that load DLLs named by an InjectDll shim.
+      false_positives: Application compatibility fixes deployed by IT; they come with change records and known database
+        names.
+    references:
+      - https://attack.mitre.org/techniques/T1546/011/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.011/T1546.011.yaml
+
+  - id: 9fa46db8-89ee-4db0-9048-da96a19b1e96
+    name: Shim registration values written under AppCompatFlags
+    description: Writes values under AppCompatFlags\Custom and AppCompatFlags\InstalledSDB, the registry entries a
+      shim installation creates.
+    source:
+      type: art
+      art_guid: 9b6a06f9-ab5e-4e8d-8289-1df4289db02f
+      art_name: Registry key creation and/or modification events for SDB
+      changes: Creates the keys if they are missing (ART's New-ItemProperty fails where the Custom key does not exist);
+        the runner saves both values and restores them, removing keys it created; success checks both values read
+        back.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Custom
+        value: AtomicRedTeamT1546.011
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\InstalledSDB
+        value: AtomicRedTeamT1546.011
+    execute:
+      shell: powershell
+      command: |
+        $b = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags"
+        foreach ($k in "Custom", "InstalledSDB") { if (-not (Test-Path "$b\$k")) { New-Item -Path "$b\$k" -Force | Out-Null }
+          New-ItemProperty -Path "$b\$k" -Name "AtomicRedTeamT1546.011" -Value "AtomicRedTeamT1546.011" -Force | Out-Null
+          if ((Get-ItemProperty -Path "$b\$k")."AtomicRedTeamT1546.011" -ne "AtomicRedTeamT1546.011") { exit 1 } }
+        exit 0
+    success_criteria: Both values exist.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: sdbinst.exe installs, new files in C:\Windows\apppatch\Custom, and new values under AppCompatFlags\Custom
+        and InstalledSDB; processes that load DLLs named by an InjectDll shim.
+      false_positives: Application compatibility fixes deployed by IT; they come with change records and known database
+        names.
+    references:
+      - https://attack.mitre.org/techniques/T1546/011/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.011/T1546.011.yaml
+
+  - id: e7d840b5-4bfe-4a5f-a5ce-ffc981895b69
+    name: InjectDll shim database installed with sdbinst and triggered
+    description: Installs ART's shim database with sdbinst.exe; it tells Windows to inject C:\Tools\AtomicTest.dll
+      into AtomicTest.exe. The test then runs AtomicTest.exe to show the shim loading the DLL.
+    source:
+      type: art
+      art_guid: 9ab27e22-ee62-4211-962b-d36d9a0e6a18
+      art_name: Application Shim Installation
+      changes: All three files come from the hash-pinned manifest; skipped if the shim is already installed or C:\Tools\AtomicTest.dll
+        exists; ART only installs the shim, this also proves it works; success checks AtomicTest.exe loaded the DLL;
+        cleanup uninstalls the shim, removes the DLL (and C:\Tools if the test created it) and stops the AtomicTest.exe
+        it started (the DLL's message box keeps it open).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1546-011-shim-sdb
+      - tool: art-t1546-011-atomictest-dll
+      - tool: art-t1546-011-atomictest-exe
+      - check: |-
+          $installed = Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\InstalledSDB" -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath).DatabaseDescription -eq "AtomicShim" }
+          if ($installed -or (Test-Path "C:\Tools\AtomicTest.dll")) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The AtomicShim database is not installed and C:\Tools\AtomicTest.dll does not exist
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name AtomicTest -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1546.011-atomictest.txt"
+        if (-not (Test-Path "C:\Tools")) { New-Item -ItemType Directory -Path "C:\Tools" | Out-Null; New-Item -ItemType File -Path "$env:TEMP\simtest-T1546.011-created-tools" -Force | Out-Null }
+        Copy-Item "#{tool:art-t1546-011-atomictest-dll}" "C:\Tools\AtomicTest.dll"
+        & sdbinst.exe -q "#{tool:art-t1546-011-shim-sdb}"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $p = Start-Process -FilePath "#{tool:art-t1546-011-atomictest-exe}" -PassThru
+        $loaded = $false
+        for ($i = 0; $i -lt 15 -and -not $loaded; $i++) { Start-Sleep -Seconds 1; $loaded = [bool](Get-Process -Id $p.Id -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Modules -ErrorAction SilentlyContinue | Where-Object { $_.FileName -like "*\Tools\AtomicTest.dll" }) }
+        if (-not $loaded) { Write-Error "the shim did not inject the DLL"; exit 1 }
+        Write-Output "the shim injected C:\Tools\AtomicTest.dll into AtomicTest.exe"
+        exit 0
+    success_criteria: AtomicTest.exe loads C:\Tools\AtomicTest.dll through the shim.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1546.011-atomictest.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1546.011-atomictest.txt") { @(Get-Process -Name AtomicTest -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        & sdbinst.exe -q -u "#{tool:art-t1546-011-shim-sdb}" | Out-Null
+        Start-Sleep -Seconds 1
+        Remove-Item "C:\Tools\AtomicTest.dll" -Force -ErrorAction SilentlyContinue
+        if (Test-Path "$env:TEMP\simtest-T1546.011-created-tools") { Remove-Item "C:\Tools" -Force -ErrorAction SilentlyContinue; Remove-Item "$env:TEMP\simtest-T1546.011-created-tools" -Force }
+      verify: |
+        $installed = Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\InstalledSDB" -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath).DatabaseDescription -eq "AtomicShim" }
+        if ($installed -or (Test-Path "C:\Tools\AtomicTest.dll") -or (Test-Path "$env:TEMP\simtest-T1546.011-created-tools")) { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1546.011-atomictest.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1546.011-atomictest.txt")
+          if (@(Get-Process -Name AtomicTest -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1546.011-atomictest.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: sdbinst.exe installs, new files in C:\Windows\apppatch\Custom, and new values under AppCompatFlags\Custom
+        and InstalledSDB; processes that load DLLs named by an InjectDll shim.
+      false_positives: Application compatibility fixes deployed by IT; they come with change records and known database
+        names.
+    references:
+      - https://attack.mitre.org/techniques/T1546/011/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.011/T1546.011.yaml

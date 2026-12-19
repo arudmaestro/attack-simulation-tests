@@ -1,0 +1,173 @@
+attack_technique: T1564.003
+display_name: 'Hide Artifacts: Hidden Window'
+tactics:
+  - stealth
+description: Adversaries run programs with hidden or no windows (hidden PowerShell, headless conhost and browsers)
+  so users do not notice them.
+defenses:
+  - Alerting on hidden-window and headless launches from scripts.
+  - Application control for script hosts.
+tests:
+  - id: 03cce466-8475-41bd-bea5-19301a9474f7
+    name: Program started through conhost.exe --headless
+    description: Runs conhost.exe --headless calc.exe, starting a program with no visible console.
+    source:
+      type: art
+      art_guid: 5510d22f-2595-4911-8456-4d630c978616
+      art_name: Hidden Window-Conhost Execution
+      changes: Needs no elevation (ART marks it elevated); success checks a calculator started; cleanup stops only
+        calculators the test started (ART stops every calc*).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1564.003-calc.txt"
+        Start-Process -FilePath conhost.exe -ArgumentList "--headless", "calc.exe"
+        $n = 0
+        for ($i = 0; $i -lt 15; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1564.003-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { exit 1 }
+        exit 0
+    success_criteria: A calculator starts through headless conhost.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1564.003-calc.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1564.003-calc.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1564.003-calc.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1564.003-calc.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: powershell.exe -WindowStyle Hidden, conhost.exe --headless, and browsers started with --headless by
+        scripts, especially followed by network connections or child processes.
+      false_positives: Scheduled maintenance scripts use hidden windows; headless browsers are used by test automation.
+    references:
+      - https://attack.mitre.org/techniques/T1564/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.003/T1564.003.yaml
+
+  - id: 5029e8b5-43c5-4b95-8307-8cb0e8f63421
+    name: Web page fetched by a headless Chrome
+    description: Starts Chrome with --headless to fetch a web page with no window, as malware uses headless browsers
+      for C2 and downloads.
+    source:
+      type: art
+      art_guid: 0ad9ab92-c48c-4f08-9b20-9633277c4646
+      art_name: Headless Browser Accessing Mockbin
+      changes: Mockbin, ART's default endpoint, has been shut down, so the default URL is httpbin.org; cleanup stops
+        only the headless Chrome the test started (ART stops every Chrome window); success checks headless Chrome
+        started with the URL.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      url:
+        description: Page to fetch.
+        type: url
+        default: https://httpbin.org/get
+      browser:
+        description: Chrome program.
+        type: string
+        default: chrome
+    dependencies:
+      - check: if (Get-Command "#{browser}" -ErrorAction SilentlyContinue) { exit 0 } elseif (Test-Path "${env:ProgramFiles}\Google\Chrome\Application\chrome.exe")
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Chrome is installed
+    execute:
+      shell: powershell
+      command: |
+        Start-Process -FilePath "#{browser}" -ArgumentList "--headless", "--disable-gpu", "--user-data-dir=$env:TEMP\simtest-T1564.003-chrome", "#{url}"
+        $seen = $false
+        for ($i = 0; $i -lt 10 -and -not $seen; $i++) { Start-Sleep -Seconds 1; $seen = [bool](Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" | Where-Object { $_.CommandLine -like "*--headless*simtest-T1564.003-chrome*" }) }
+        if (-not $seen) { exit 1 }
+        exit 0
+    success_criteria: A headless Chrome process with the URL starts.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" | Where-Object { $_.CommandLine -like "*simtest-T1564.003-chrome*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 2
+        Remove-Item "$env:TEMP\simtest-T1564.003-chrome" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" | Where-Object { $_.CommandLine -like "*simtest-T1564.003-chrome*" }) { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1564.003-chrome") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: powershell.exe -WindowStyle Hidden, conhost.exe --headless, and browsers started with --headless by
+        scripts, especially followed by network connections or child processes.
+      false_positives: Scheduled maintenance scripts use hidden windows; headless browsers are used by test automation.
+    references:
+      - https://attack.mitre.org/techniques/T1564/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.003/T1564.003.yaml
+
+  - id: 565f066d-82dd-4ef8-8559-a843a05a6886
+    name: Program started from a hidden PowerShell window
+    description: Starts PowerShell with -WindowStyle Hidden, which runs the calculator.
+    source:
+      type: art
+      art_guid: f151ee37-9e2b-47e6-80e4-550b9f999b7a
+      art_name: Hidden Window
+      changes: Success checks a calculator started; cleanup stops only calculators the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      powershell_command:
+        description: Command to start.
+        type: string
+        default: powershell.exe -WindowStyle hidden calc.exe
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1564.003-calc.txt"
+        Start-Process #{powershell_command}
+        $n = 0
+        for ($i = 0; $i -lt 15; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1564.003-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { exit 1 }
+        exit 0
+    success_criteria: A calculator starts from the hidden PowerShell.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1564.003-calc.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1564.003-calc.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1564.003-calc.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1564.003-calc.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: powershell.exe -WindowStyle Hidden, conhost.exe --headless, and browsers started with --headless by
+        scripts, especially followed by network connections or child processes.
+      false_positives: Scheduled maintenance scripts use hidden windows; headless browsers are used by test automation.
+    references:
+      - https://attack.mitre.org/techniques/T1564/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1564.003/T1564.003.yaml

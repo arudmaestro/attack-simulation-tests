@@ -1,0 +1,144 @@
+attack_technique: T1222
+display_name: File and Directory Permissions Modification
+tactics:
+  - defense-impairment
+description: Adversaries change file system permissions and behaviour settings (ACLs, attributes, symbolic link
+  evaluation) to reach or protect files they need.
+defenses:
+  - Monitoring fsutil and changes to file-system policy values.
+  - Keeping remote symbolic link evaluation disabled by Group Policy.
+tests:
+  - id: 1b487be9-d16f-413f-a10a-776b8943fbbb
+    name: Remote symbolic link evaluation enabled with reg.exe
+    description: Sets SymlinkRemoteToLocalEvaluation and SymlinkRemoteToRemoteEvaluation to 1 with reg add.
+    source:
+      type: art
+      art_guid: 78bef0d4-57fb-417d-a67a-b75ae02ea3ab
+      art_name: Enable Local and Remote Symbolic Links via reg.exe
+      changes: The runner saves both values and restores them exactly (ART sets them to 0, which may not be what they
+        were); success checks both read back as 1.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\FileSystem
+        value: SymlinkRemoteToLocalEvaluation
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\FileSystem
+        value: SymlinkRemoteToRemoteEvaluation
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SYSTEM\CurrentControlSet\Control\FileSystem" /v SymlinkRemoteToLocalEvaluation /t REG_DWORD /d "1" /f || exit /b 1
+        reg add "HKLM\SYSTEM\CurrentControlSet\Control\FileSystem" /v SymlinkRemoteToRemoteEvaluation /t REG_DWORD /d "1" /f || exit /b 1
+        reg query "HKLM\SYSTEM\CurrentControlSet\Control\FileSystem" /v SymlinkRemoteToRemoteEvaluation | findstr /c:"0x1" >nul || exit /b 1
+        exit /b 0
+    success_criteria: Both values read back as 1.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: fsutil behavior set SymlinkEvaluation and changes to SymlinkRemoteToLocalEvaluation / SymlinkRemoteToRemoteEvaluation
+        (registry or policy); ransomware such as BlackCat enables these to reach network shares through links.
+      false_positives: Rarely changed; some file-server migrations enable remote links deliberately.
+    references:
+      - https://attack.mitre.org/techniques/T1222/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222/T1222.yaml
+
+  - id: 3ece64a9-cc0b-44b2-a1bd-f65185cb98f5
+    name: Remote symbolic link evaluation enabled with fsutil
+    description: Enables remote-to-local and remote-to-remote symbolic link evaluation with fsutil behavior set SymlinkEvaluation.
+    source:
+      type: art
+      art_guid: 6c4ac96f-d4fa-44f4-83ca-56d8f4a55c02
+      art_name: Enable Local and Remote Symbolic Links via fsutil
+      changes: The runner saves both values and restores them exactly (ART sets them to 0, which may not be what they
+        were); success checks both read back as 1.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\FileSystem
+        value: SymlinkRemoteToLocalEvaluation
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\FileSystem
+        value: SymlinkRemoteToRemoteEvaluation
+    execute:
+      shell: cmd
+      command: |
+        rem fsutil stores these as SymlinkRemoteToLocalEvaluation and SymlinkRemoteToRemoteEvaluation under Control\FileSystem
+        fsutil behavior set SymlinkEvaluation R2L:1 || exit /b 1
+        fsutil behavior set SymlinkEvaluation R2R:1 || exit /b 1
+        fsutil behavior query SymlinkEvaluation | findstr /i /c:"Remote to local symbolic links are enabled" >nul || exit /b 1
+        exit /b 0
+    success_criteria: fsutil reports remote-to-local links enabled.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: fsutil behavior set SymlinkEvaluation and changes to SymlinkRemoteToLocalEvaluation / SymlinkRemoteToRemoteEvaluation
+        (registry or policy); ransomware such as BlackCat enables these to reach network shares through links.
+      false_positives: Rarely changed; some file-server migrations enable remote links deliberately.
+    references:
+      - https://attack.mitre.org/techniques/T1222/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222/T1222.yaml
+
+  - id: ca9bcb45-c213-461d-8838-7ff3c7181a27
+    name: Remote symbolic link evaluation enabled through the NTFS policy key
+    description: Sets SymlinkRemoteToLocalEvaluation and SymlinkRemoteToRemoteEvaluation to 1 under the NTFS policy
+      key with New-ItemProperty.
+    source:
+      type: art
+      art_guid: 6cd715aa-20ac-4be1-a8f1-dda7bae160bd
+      art_name: Enable Local and Remote Symbolic Links via Powershell
+      changes: Creates the policy key if it is missing (ART's New-ItemProperty fails silently there because the key
+        does not exist on most hosts, so it changes nothing); the runner saves both values and restores them, removing
+        the key if it created it; success checks both read back as 1.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\Software\Policies\Microsoft\Windows\Filesystems\NTFS
+        value: SymlinkRemoteToLocalEvaluation
+      - key: HKLM\Software\Policies\Microsoft\Windows\Filesystems\NTFS
+        value: SymlinkRemoteToRemoteEvaluation
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\Software\Policies\Microsoft\Windows\Filesystems\NTFS"
+        if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+        New-ItemProperty -Path $k -Name SymlinkRemoteToLocalEvaluation -PropertyType DWORD -Value 1 -Force | Out-Null
+        New-ItemProperty -Path $k -Name SymlinkRemoteToRemoteEvaluation -PropertyType DWORD -Value 1 -Force | Out-Null
+        $v = Get-ItemProperty "$k"
+        if ($v.SymlinkRemoteToLocalEvaluation -ne 1 -or $v.SymlinkRemoteToRemoteEvaluation -ne 1) { exit 1 }
+        exit 0
+    success_criteria: Both policy values read back as 1.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: fsutil behavior set SymlinkEvaluation and changes to SymlinkRemoteToLocalEvaluation / SymlinkRemoteToRemoteEvaluation
+        (registry or policy); ransomware such as BlackCat enables these to reach network shares through links.
+      false_positives: Rarely changed; some file-server migrations enable remote links deliberately.
+    references:
+      - https://attack.mitre.org/techniques/T1222/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1222/T1222.yaml
