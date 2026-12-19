@@ -1,0 +1,63 @@
+attack_technique: T1056.004
+display_name: 'Input Capture: Credential API Hooking'
+tactics:
+  - credential-access
+  - collection
+description: Adversaries hook Windows API functions that handle credentials and secrets (EncryptMessage, CredUI,
+  LsaLogonUser) to capture data before it is encrypted or after it is decrypted.
+defenses:
+  - EDR detection of inline hooks and breakpoints in security DLLs.
+  - Blocking mavinject.exe where App-V is not used.
+tests:
+  - id: d18abca9-0b94-4b0f-a832-3239892204b5
+    name: EncryptMessage/DecryptMessage hooked in PowerShell with a DLL loaded by mavinject
+    description: Uses mavinject.exe to load ART's hooking DLL into the test's own PowerShell process, then makes an
+      HTTPS request; the DLL hooks EncryptMessage and DecryptMessage and prints the plaintext before encryption.
+    source:
+      type: art
+      art_guid: de1934ea-1fbf-425b-8795-65fb27dd7e33
+      art_name: Hook PowerShell TLS Encrypt/Decrypt Messages
+      changes: The DLL comes from the hash-pinned manifest; the hook lives only in the test's PowerShell process,
+        which exits at the end; success checks the DLL is loaded in the process (the hook's own output may stay buffered),
+        and any captured text is shown.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      server_name:
+        description: HTTPS URL requested after hooking.
+        type: url
+        default: https://www.example.com
+    dependencies:
+      - tool: art-t1056-004-dll64
+      - check: if (Test-Path "$env:WINDIR\System32\mavinject.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: mavinject.exe is present
+    execute:
+      shell: powershell
+      command: |
+        mavinject.exe $PID /INJECTRUNNING "#{tool:art-t1056-004-dll64}"
+        Start-Sleep -Seconds 2
+        $m = @((Get-Process -Id $PID).Modules | Where-Object { $_.FileName -eq (Resolve-Path "#{tool:art-t1056-004-dll64}").Path })
+        if ($m.Count -lt 1) { Write-Error "the hooking DLL is not loaded (mavinject failed or was blocked)"; exit 1 }
+        Write-Output "Hooking DLL loaded into PowerShell ($PID)"
+        try { $r = Invoke-WebRequest "#{server_name}" -UseBasicParsing -TimeoutSec 30; Write-Output "HTTPS request returned $($r.StatusCode)" } catch { Write-Output "HTTPS request failed: $_" }
+        exit 0
+    success_criteria: The DLL is loaded into the PowerShell process before the HTTPS request.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: mavinject.exe /INJECTRUNNING into processes (especially PowerShell and browsers), unsigned DLLs loaded
+        into them (Sysmon 7), and breakpoints or patches on sspicli.dll and secur32.dll functions.
+      false_positives: App-V uses mavinject; outside App-V environments it is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1056/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1056.004/T1056.004.yaml

@@ -1,0 +1,135 @@
+attack_technique: T1574.011
+display_name: 'Hijack Execution Flow: Services Registry Permissions Weakness'
+tactics:
+  - execution
+  - stealth
+description: Adversaries change a service's registry values (ImagePath, FailureCommand, Parameters) through weak
+  key permissions so the service runs their program, usually as SYSTEM.
+defenses:
+  - Auditing and fixing service key ACLs so only administrators and SYSTEM can write them.
+  - Alerting on ImagePath changes outside software installs.
+tests:
+  - id: 772fe353-7875-4f20-bcdf-7b89398a4129
+    name: Service registry keys searched for write access by ordinary users
+    description: Reads the ACL of every service key under HKLM\SYSTEM\CurrentControlSet\Services and lists keys that
+      Everyone, Users, Authenticated Users or INTERACTIVE can write, the weakness this technique abuses.
+    source:
+      type: art
+      art_guid: f7536d63-7fd4-466f-89da-7e48d550752a
+      art_name: Service Registry Permissions Weakness
+      changes: Reports only keys ordinary users can write (ART prints every ACL in full); success checks the service
+        keys were read.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      weak_service_name:
+        description: A service whose ACL is also printed in full.
+        type: string
+        default: weakservicename
+    execute:
+      shell: powershell
+      command: |
+        $weak = "Everyone|BUILTIN\\Users|NT AUTHORITY\\Authenticated Users|NT AUTHORITY\\INTERACTIVE"
+        $rights = "FullControl|SetValue|WriteKey|ChangePermissions|TakeOwnership|CreateSubKey"
+        $keys = @(Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Services" -ErrorAction SilentlyContinue)
+        $hits = 0
+        foreach ($k in $keys) {
+          $acl = Get-Acl $k.PSPath -ErrorAction SilentlyContinue
+          if (-not $acl) { continue }
+          foreach ($a in $acl.Access) {
+            if ($a.AccessControlType -eq "Allow" -and $a.IdentityReference.Value -match "^($weak)$" -and $a.RegistryRights.ToString() -match $rights) {
+              Write-Output "$($k.PSChildName): $($a.IdentityReference) has $($a.RegistryRights)"; $hits++
+            }
+          }
+        }
+        if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\#{weak_service_name}") { Get-Acl "HKLM:\SYSTEM\CurrentControlSet\Services\#{weak_service_name}" | Format-List | Out-String | Write-Output }
+        Write-Output "$($keys.Count) service keys read, $hits writable by ordinary users"
+        if ($keys.Count -lt 1) { exit 1 }
+        exit 0
+    success_criteria: Service key ACLs are read and the weak ones listed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Enumeration of service registry ACLs by non-administrators, and writes to HKLM\SYSTEM\CurrentControlSet\Services\*\ImagePath
+        (event 4657 / Sysmon 13) by reg.exe or PowerShell rather than services.exe or installers.
+      false_positives: Installers and services.exe change ImagePath; reg.exe or scripts doing it outside software
+        deployment are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1574/011/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1574.011/T1574.011.yaml
+
+  - id: 18fe02b6-533b-4a3e-9508-8acca14d9f96
+    name: Service ImagePath changed to cmd.exe with reg.exe
+    description: Creates a stopped test service, then uses reg.exe to point its ImagePath at cmd.exe, the change an
+      attacker makes to a service whose key they can write.
+    source:
+      type: art
+      art_guid: f38e9eea-e1d7-4ba6-b716-584791963827
+      art_name: Service ImagePath Change with reg.exe
+      changes: The service is created by the test only if no service with the name exists, so cleanup deletes only
+        the test's own service (ART's cleanup deletes whatever service the input names, and its default points at
+        win32calc.exe, which current Windows does not have); the service is never started; success checks ImagePath
+        changed.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      weak_service_name:
+        description: Name of the test service (must not exist).
+        type: string
+        default: simtest-calcservice
+      weak_service_path:
+        description: Original binary path of the test service.
+        type: path
+        default: '%windir%\system32\hostname.exe'
+      malicious_service_path:
+        description: Binary path written by reg.exe.
+        type: path
+        default: '%windir%\system32\cmd.exe'
+    dependencies:
+      - check: if (Get-Service -Name "#{weak_service_name}" -ErrorAction SilentlyContinue) { exit 1 } else { exit
+          0 }
+        shell: powershell
+        description: No service with the test service's name exists
+    execute:
+      shell: powershell
+      command: |
+        sc.exe create "#{weak_service_name}" binpath= "#{weak_service_path}" start= demand | Out-Null
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        reg.exe add "HKLM\SYSTEM\CurrentControlSet\Services\#{weak_service_name}" /f /v ImagePath /d "#{malicious_service_path}"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $v = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\#{weak_service_name}").ImagePath
+        Write-Output "ImagePath is now $v"
+        if ($v -ne [Environment]::ExpandEnvironmentVariables("#{malicious_service_path}") -and $v -ne "#{malicious_service_path}") { exit 1 }
+        exit 0
+    success_criteria: The test service's ImagePath becomes cmd.exe.
+    cleanup:
+      shell: powershell
+      command: sc.exe delete "#{weak_service_name}" | Out-Null
+      verify: |-
+        Start-Sleep -Seconds 2
+        if (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Services\#{weak_service_name}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Enumeration of service registry ACLs by non-administrators, and writes to HKLM\SYSTEM\CurrentControlSet\Services\*\ImagePath
+        (event 4657 / Sysmon 13) by reg.exe or PowerShell rather than services.exe or installers.
+      false_positives: Installers and services.exe change ImagePath; reg.exe or scripts doing it outside software
+        deployment are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1574/011/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1574.011/T1574.011.yaml

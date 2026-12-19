@@ -1,0 +1,97 @@
+attack_technique: T1654
+display_name: Log Enumeration
+tactics:
+  - discovery
+description: Adversaries read and list logs (Windows event logs, syslog, cloud audit logs) to find accounts, hosts
+  and security tools, or to see what their own activity left behind.
+defenses:
+  - Restricting Event Log Readers and log file permissions.
+  - Alerting on Security log exports outside the SIEM pipeline.
+tests:
+  - id: cbd69e72-1bc7-419c-a79b-c4858352a60f
+    name: Security log events mentioning SYSTEM exported with Get-EventLog
+    description: Reads the Security log with Get-EventLog, keeps events whose message mentions SYSTEM and exports
+      them to a CSV file.
+    source:
+      type: art
+      art_guid: a9030b20-dd4b-4405-875e-3462c6078fdc
+      art_name: Get-EventLog To Enumerate Windows Security Log
+      changes: Reads only the newest events (5,000 by default; ART renders every event's message, which takes a very
+        long time on busy hosts), writes the CSV to the test's own folder and reports only the count, since the events
+        name accounts and hosts; cleanup deletes the folder.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      max_events:
+        description: Newest Security events to read.
+        type: integer
+        default: '5000'
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1654"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        try { $ev = @(Get-EventLog -LogName Security -Newest #{max_events} -ErrorAction Stop | Where-Object { $_.Message -like "*SYSTEM*" }) } catch { Write-Error $_; exit 1 }
+        $ev | Export-Csv "$d\T1654_events.csv" -NoTypeInformation
+        Write-Output "$($ev.Count) Security events mentioning SYSTEM exported"
+        if (-not (Test-Path "$d\T1654_events.csv")) { exit 1 }
+        exit 0
+      timeout_seconds: 900
+    success_criteria: Security events are read and the matching ones exported to the CSV.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1654" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1654")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Bulk reads or exports of the Security log by PowerShell (Get-EventLog, Get-WinEvent) or wevtutil outside
+        SIEM forwarders, and wevtutil enum-logs or qe on servers.
+      false_positives: SIEM agents and administrators read logs; scripts exporting the Security log to files are rarer.
+    references:
+      - https://attack.mitre.org/techniques/T1654/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1654/T1654.yaml
+
+  - id: 2fd5e2f1-2058-4d70-82f5-bafbbe791b46
+    name: Event logs listed with wevtutil
+    description: Lists every event log on the host with wevtutil enum-logs.
+    source:
+      type: art
+      art_guid: fef0ace1-3550-4bf1-a075-9fea55a778dd
+      art_name: Enumerate Windows Security Log via WevtUtil
+      changes: Unchanged apart from a success check that the Security log is listed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        set n=0
+        for /f %%L in ('wevtutil enum-logs') do set /a n+=1
+        wevtutil enum-logs | findstr /x /c:"Security" >nul || exit /b 1
+        echo %n% event logs listed
+    success_criteria: wevtutil lists the event logs, including Security.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Bulk reads or exports of the Security log by PowerShell (Get-EventLog, Get-WinEvent) or wevtutil outside
+        SIEM forwarders, and wevtutil enum-logs or qe on servers.
+      false_positives: SIEM agents and administrators read logs; scripts exporting the Security log to files are rarer.
+    references:
+      - https://attack.mitre.org/techniques/T1654/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1654/T1654.yaml

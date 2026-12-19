@@ -1,0 +1,92 @@
+attack_technique: T1680
+display_name: Local Storage Discovery
+tactics:
+  - discovery
+description: Adversaries list local drives, volumes and their sizes to decide what to collect, encrypt or wipe.
+defenses:
+  - Alerting on drive enumeration chained with mass file access.
+tests:
+  - id: c1398a5c-aa62-4cd6-a618-b4e2ec4a991d
+    name: Drives and volumes listed with Get-PSDrive and Get-Volume
+    description: Lists file-system drives with Get-PSDrive and volumes with Get-Volume.
+    source:
+      type: art
+      art_guid: 3a4d51bd-b0f5-4249-821c-ba8997c42c00
+      art_name: Local Storage Discovery via PSDrive
+      changes: Unchanged apart from a success check that drives were listed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $d = @(Get-PSDrive -PSProvider FileSystem)
+        $d | Format-Table -AutoSize | Out-String | Write-Output
+        Get-Volume -ErrorAction SilentlyContinue | Format-Table -AutoSize | Out-String | Write-Output
+        Write-Output "$($d.Count) file-system drive(s)"
+        if ($d.Count -lt 1) { exit 1 }
+        exit 0
+    success_criteria: The drives and volumes are listed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Drive and volume enumeration (Get-PSDrive, Get-Volume, wmic logicaldisk, fsutil fsinfo drives) by scripts
+        shortly before file collection or encryption.
+      false_positives: Administrators and inventory agents list drives routinely; it matters in combination with collection
+        or ransomware activity.
+    references:
+      - https://attack.mitre.org/techniques/T1680/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1680/T1680.yaml
+
+  - id: 8567e3a8-8151-4c2c-a841-a70c634d6a62
+    name: Logical disks listed with wmic
+    description: Lists logical disks with their free space, size and serial number with wmic logicaldisk.
+    source:
+      type: art
+      art_guid: 1c11a623-e783-4b2f-ad4a-0a62591e8f85
+      art_name: 'Local Storage Discovery via wmic '
+      changes: Skipped where wmic is no longer installed (Windows 11 24H2 and later remove it by default); success
+        checks a disk was listed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wbem\wmic.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: wmic.exe is present
+    execute:
+      shell: cmd
+      command: |
+        wmic logicaldisk get deviceid, freespace, size, volumeserialnumber > "%TEMP%\simtest-T1680.txt" || exit /b 1
+        type "%TEMP%\simtest-T1680.txt"
+        findstr /r /c:"[A-Z]:" "%TEMP%\simtest-T1680.txt" >nul
+        set rc=%errorlevel%
+        del /q "%TEMP%\simtest-T1680.txt"
+        exit /b %rc%
+    success_criteria: wmic lists at least one logical disk.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Drive and volume enumeration (Get-PSDrive, Get-Volume, wmic logicaldisk, fsutil fsinfo drives) by scripts
+        shortly before file collection or encryption.
+      false_positives: Administrators and inventory agents list drives routinely; it matters in combination with collection
+        or ransomware activity.
+    references:
+      - https://attack.mitre.org/techniques/T1680/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1680/T1680.yaml

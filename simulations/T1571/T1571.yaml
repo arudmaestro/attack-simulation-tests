@@ -1,0 +1,118 @@
+attack_technique: T1571
+display_name: Non-Standard Port
+tactics:
+  - command-and-control
+description: Adversaries talk to command and control over ports that do not match the protocol (HTTPS on 8081, SSH
+  on 443) to slip past port-based rules.
+defenses:
+  - Egress filtering that allows only the ports each host needs.
+  - Protocol-aware inspection that flags mismatched ports.
+tests:
+  - id: 6bd7d2be-e1df-49cd-8d34-99c884b73c46
+    name: Outbound connection to an uncommon port (Test-NetConnection)
+    description: Connects to an internet host on TCP 8081 with Test-NetConnection.
+    source:
+      type: art
+      art_guid: 21fe622f-8e53-4b31-ba83-6d333c2583f4
+      art_name: Testing usage of uncommonly used port with PowerShell
+      changes: Defaults to portquiz.net, which listens on every port, so the result shows whether egress on the port
+        is allowed (ART's google.com does not listen on 8081, so the test always fails to connect); success means
+        the attempt was made, and the output says whether it connected.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      port:
+        description: Destination port.
+        type: integer
+        default: '8081'
+      domain:
+        description: Destination host. portquiz.net answers on every TCP port, so a block shows as a failed connection.
+        type: string
+        default: portquiz.net
+    execute:
+      shell: powershell
+      command: |
+        $r = Test-NetConnection -ComputerName "#{domain}" -Port #{port} -WarningAction SilentlyContinue
+        if (-not $r.RemoteAddress) { Write-Error "could not resolve #{domain}"; exit 1 }
+        Write-Output "Connection to #{domain} ($($r.RemoteAddress)) on TCP #{port}: $(if ($r.TcpTestSucceeded) { "connected" } else { "failed (blocked or no listener)" })"
+        exit 0
+    success_criteria: A TCP connection attempt to the host on the port is made.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Outbound connections to internet hosts on ports that do not match the protocol or the host's role (8081,
+        4444, 8443 from workstations).
+      false_positives: Some vendor software and developer tools use high ports; new destinations on uncommon ports
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1571/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1571/T1571.yaml
+
+  - id: 6fb9ff6c-b53e-43f9-b287-81fab91f873f
+    name: Outbound connection to an uncommon port (telnet)
+    description: Connects to an internet host on TCP 8081 with telnet, or nc where telnet is not installed.
+    source:
+      type: art
+      art_guid: 5db21e1d-dd9c-4a50-b885-b1e748912767
+      art_name: Testing usage of uncommonly used port
+      changes: Defaults to portquiz.net (see the PowerShell test); falls back to nc because current macOS and many
+        Linux images no longer ship telnet; success means the attempt was made (ART always exits 0), and the output
+        says whether it connected.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      port:
+        description: Destination port.
+        type: integer
+        default: '8081'
+      domain:
+        description: Destination host. portquiz.net answers on every TCP port, so a block shows as a failed connection.
+        type: string
+        default: portquiz.net
+    dependencies:
+      - check: command -v telnet >/dev/null 2>&1 || command -v nc >/dev/null 2>&1
+        shell: sh
+        description: telnet or nc is installed
+    execute:
+      shell: sh
+      command: |
+        h="#{domain}"; p="#{port}"
+        if command -v telnet >/dev/null 2>&1; then
+          tool=telnet; out=$(echo quit | telnet "$h" "$p" 2>&1)
+        else
+          tool=nc; out=$(nc -vz -w 10 "$h" "$p" 2>&1)
+        fi
+        echo "$out"
+        case "$out" in *"nknown host"*|*"not known"*|*"resolve"*|*"nodename nor servname"*) echo "could not resolve $h"; exit 1;; esac
+        case "$out" in *"Connected to"*|*"succeeded"*|*"open"*) echo "$tool: connected to $h:$p";; *) echo "$tool: connection to $h:$p failed (blocked or no listener)";; esac
+      timeout_seconds: 300
+    success_criteria: A TCP connection attempt to the host on the port is made.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Outbound connections to internet hosts on ports that do not match the protocol or the host's role (8081,
+        4444, 8443 from workstations).
+      false_positives: Some vendor software and developer tools use high ports; new destinations on uncommon ports
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1571/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1571/T1571.yaml

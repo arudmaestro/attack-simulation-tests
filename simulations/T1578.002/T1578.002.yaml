@@ -1,0 +1,180 @@
+attack_technique: T1578.002
+display_name: 'Modify Cloud Compute Infrastructure: Create Cloud Instance'
+tactics:
+  - defense-impairment
+description: Adversaries create new cloud instances (for mining, staging or to mount snapshots) where defenses and
+  logging are weaker than on existing hosts.
+defenses:
+  - Service control policies limiting regions and instance types.
+  - Alerting on RunInstances outside infrastructure pipelines.
+tests:
+  - id: 94a5d770-7fc7-4cf8-be0a-4090ea65778a
+    name: EC2 instance launched from a new launch template
+    description: Creates a launch template, then launches one instance from it.
+    source:
+      type: art
+      art_guid: 09186a16-e7f1-4d26-9524-6999a95a2ea5
+      art_name: Create EC2 Instance from Launch Template
+      changes: 'Rewritten so it works: ART passes a file path as the template name, reads template.json from the wrong
+        folder with a placeholder subnet and an invalid CPU setting, and launches a fake AMI as the non-existent type
+        tg4.nano, then terminates a fake instance ID; here the AMI comes from AWS''s public SSM parameter, names carry
+        a random suffix and the simtest tag, and cleanup terminates only the instance and deletes only the template
+        the test created; the instance is billable while it runs.'
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      aws_region:
+        description: Region.
+        type: string
+        default: us-east-1
+      aws_profile:
+        description: AWS CLI profile to use.
+        type: string
+        default: default
+      instance_type:
+        description: Instance type.
+        type: string
+        default: t3.nano
+      ami_param:
+        description: SSM parameter holding the AMI to launch.
+        type: string
+        default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+      subnet_id:
+        description: Subnet to launch in; empty uses the default VPC.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && AWS_PROFILE="#{aws_profile}" aws sts get-caller-identity >/dev/null
+          2>&1
+        shell: sh
+        description: The AWS CLI is installed and the profile has working credentials
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1578.002-lt"
+        rm -rf "$d"; mkdir -p "$d" && chmod 700 "$d" || exit 1
+        export AWS_PROFILE="#{aws_profile}" AWS_DEFAULT_REGION="#{aws_region}"
+        ami=$(aws ssm get-parameter --name "#{ami_param}" --query Parameter.Value --output text) || exit 1
+        net=""; [ -n "#{subnet_id}" ] && net="--subnet-id #{subnet_id}"
+        lt="simtest-T1578002-$(LC_ALL=C tr -dc a-z0-9 </dev/urandom | head -c 8)"
+        aws ec2 create-launch-template --launch-template-name "$lt" --version-description simtest --tag-specifications "ResourceType=launch-template,Tags=[{Key=simtest,Value=T1578.002}]" --launch-template-data "{\"ImageId\":\"$ami\",\"InstanceType\":\"#{instance_type}\",\"TagSpecifications\":[{\"ResourceType\":\"instance\",\"Tags\":[{\"Key\":\"Name\",\"Value\":\"simtest-T1578.002\"}]}]}" >/dev/null || exit 1
+        echo "$lt" > "$d/template"
+        id=$(aws ec2 run-instances --launch-template "LaunchTemplateName=$lt,Version=1" --count 1 $net --query "Instances[0].InstanceId" --output text) || exit 1
+        [ -n "$id" ] && [ "$id" != "None" ] || exit 1
+        echo "$id" > "$d/instance"
+        echo "Launched $id"
+      timeout_seconds: 900
+    success_criteria: A launch template is created and an instance launches from it.
+    cleanup:
+      shell: sh
+      command: |-
+        d="${TMPDIR:-/tmp}/simtest-T1578.002-lt"
+        export AWS_PROFILE="#{aws_profile}" AWS_DEFAULT_REGION="#{aws_region}"
+        if [ -f "$d/instance" ]; then
+          id=$(cat "$d/instance")
+          aws ec2 terminate-instances --instance-ids "$id" >/dev/null || exit 1
+          aws ec2 wait instance-terminated --instance-ids "$id" || exit 1
+        fi
+        if [ -f "$d/template" ]; then aws ec2 delete-launch-template --launch-template-name "$(cat "$d/template")" >/dev/null || exit 1; fi
+        rm -rf "$d"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1578.002-lt" ]'
+    analyst_notes:
+      triage: ec2:RunInstances and ec2:CreateLaunchTemplate in CloudTrail from identities or regions that do not normally
+        create instances, especially with user data, public IPs or GPU and large instance types.
+      false_positives: Infrastructure pipelines create instances constantly; new identities, regions and off-pipeline
+        creation are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1578/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1578.002/T1578.002.yaml
+
+  - id: 38f895d2-86f4-49dc-a702-ffb7c644c1b7
+    name: EC2 instance launched with a user-data script
+    description: Launches one instance whose user data writes the date to /var/tmp/userdata-ran.txt at first boot,
+      the way attackers run code on new instances.
+    source:
+      type: art
+      art_guid: e0c5c285-8903-4927-a9f8-a7c37eac37e2
+      art_name: Create EC2 Instance with user data
+      changes: 'Rewritten so it works: ART launches a fake AMI as the non-existent type tg4.nano in a placeholder
+        subnet with a key pair that does not exist, then terminates a fake instance ID; here no key pair is needed,
+        the AMI comes from AWS''s public SSM parameter, and cleanup terminates only the instance the test launched;
+        the instance is billable while it runs.'
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      aws_region:
+        description: Region.
+        type: string
+        default: us-east-1
+      aws_profile:
+        description: AWS CLI profile to use.
+        type: string
+        default: default
+      instance_type:
+        description: Instance type.
+        type: string
+        default: t3.nano
+      ami_param:
+        description: SSM parameter holding the AMI to launch.
+        type: string
+        default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+      subnet_id:
+        description: Subnet to launch in; empty uses the default VPC.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && AWS_PROFILE="#{aws_profile}" aws sts get-caller-identity >/dev/null
+          2>&1
+        shell: sh
+        description: The AWS CLI is installed and the profile has working credentials
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1578.002-ud"
+        rm -rf "$d"; mkdir -p "$d" && chmod 700 "$d" || exit 1
+        export AWS_PROFILE="#{aws_profile}" AWS_DEFAULT_REGION="#{aws_region}"
+        ami=$(aws ssm get-parameter --name "#{ami_param}" --query Parameter.Value --output text) || exit 1
+        net=""; [ -n "#{subnet_id}" ] && net="--subnet-id #{subnet_id}"
+        printf '%s\n' '#!/bin/bash' 'date -u > /var/tmp/userdata-ran.txt' > "$d/user-data.txt"
+        id=$(aws ec2 run-instances --image-id "$ami" --instance-type "#{instance_type}" --count 1 $net --user-data "file://$d/user-data.txt" --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=simtest-T1578.002},{Key=simtest,Value=T1578.002}]" --query "Instances[0].InstanceId" --output text) || exit 1
+        [ -n "$id" ] && [ "$id" != "None" ] || exit 1
+        echo "$id" > "$d/instance"
+        echo "Launched $id"
+      timeout_seconds: 900
+    success_criteria: An instance launches with the user-data script.
+    cleanup:
+      shell: sh
+      command: |-
+        d="${TMPDIR:-/tmp}/simtest-T1578.002-ud"
+        export AWS_PROFILE="#{aws_profile}" AWS_DEFAULT_REGION="#{aws_region}"
+        if [ -f "$d/instance" ]; then
+          id=$(cat "$d/instance")
+          aws ec2 terminate-instances --instance-ids "$id" >/dev/null || exit 1
+          aws ec2 wait instance-terminated --instance-ids "$id" || exit 1
+        fi
+        rm -rf "$d"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1578.002-ud" ]'
+    analyst_notes:
+      triage: ec2:RunInstances and ec2:CreateLaunchTemplate in CloudTrail from identities or regions that do not normally
+        create instances, especially with user data, public IPs or GPU and large instance types.
+      false_positives: Infrastructure pipelines create instances constantly; new identities, regions and off-pipeline
+        creation are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1578/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1578.002/T1578.002.yaml

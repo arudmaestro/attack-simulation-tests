@@ -1,0 +1,48 @@
+attack_technique: T1003.005
+display_name: 'OS Credential Dumping: Cached Domain Credentials'
+tactics:
+  - credential-access
+description: Adversaries go after cached domain logon credentials (DCC2 hashes in the SECURITY hive, Linux SSSD
+  caches) and other saved credentials that let them log on while the domain controller is unreachable.
+defenses:
+  - Lowering CachedLogonsCount where offline logon is not needed.
+  - Credential Guard and LSA protection.
+tests:
+  - id: 9b773276-ed65-46d9-8874-6d6a018e01b1
+    name: Saved credentials listed with cmdkey /list
+    description: Lists the credentials saved in Credential Manager with cmdkey /list, which shows their targets and
+      user names (not passwords).
+    source:
+      type: art
+      art_guid: 56506854-89d6-46a3-9804-b7fde90791f9
+      art_name: Cached Credential Dump via Cmdkey
+      changes: The target and user names are kept out of reports; success checks the list was produced.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    sensitive_output: true
+    execute:
+      shell: cmd
+      command: |
+        cmdkey /list > "%TEMP%\simtest-T1003.005.txt" || exit /b 1
+        for /f %%n in ('findstr /c:"Target:" "%TEMP%\simtest-T1003.005.txt" ^| find /c /v ""') do echo %%n saved credential(s)
+        type "%TEMP%\simtest-T1003.005.txt"
+        del /q "%TEMP%\simtest-T1003.005.txt"
+    success_criteria: cmdkey lists the saved credentials (or reports none).
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: cmdkey.exe /list run by scripts or remote sessions, often followed by runas /savecred or use of the
+        listed targets.
+      false_positives: Users and helpdesk staff run cmdkey occasionally; it is rare from scripts and remote shells.
+    references:
+      - https://attack.mitre.org/techniques/T1003/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1003.005/T1003.005.yaml

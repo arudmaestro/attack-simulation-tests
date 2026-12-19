@@ -1,0 +1,69 @@
+attack_technique: T1055.002
+display_name: 'Process Injection: Portable Executable Injection'
+tactics:
+  - privilege-escalation
+  - stealth
+description: Adversaries copy a whole PE into another process's memory and start it there with CreateRemoteThread
+  or similar, so their code runs under a trusted process name.
+defenses:
+  - EDR monitoring of cross-process memory writes and remote threads.
+  - Attack surface reduction and code integrity policies.
+tests:
+  - id: 7dcdd492-0bcb-40e6-82ef-e01e47a07303
+    name: PE injected into a suspended notepad.exe and run with CreateRemoteThread
+    description: Runs ART's RedInjection.exe, which starts notepad.exe suspended, allocates memory in it, writes a
+      small PE there and starts it with CreateRemoteThread; the PE shows an 'Atomic Red Team' message box.
+    source:
+      type: art
+      art_guid: 578025d5-faa9-4f6d-8390-aae739d503e1
+      art_name: Portable Executable Injection
+      changes: The injector comes from the hash-pinned manifest and runs in the test's console, so its messages are
+        captured (ART starts it in a separate window and then kills every notepad on the host); success checks a new
+        notepad.exe appeared and the injector reported no failure; cleanup stops only the notepad processes the test
+        started.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1055-002-redinjection
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1055.002-notepad.txt"
+        $out = & "#{tool:art-t1055-002-redinjection}" 2>&1 | Out-String
+        $out
+        Start-Sleep -Seconds 3
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1055.002-notepad.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1 -or $out -match "Failed") { exit 1 }
+        Write-Output "Injected into a new notepad.exe"
+        exit 0
+    success_criteria: A new notepad.exe holds the injected PE (its message box appears) and the injector reports success.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1055.002-notepad.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1055.002-notepad.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1055.002-notepad.txt")
+        if (@(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1055.002-notepad.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Cross-process memory writes and remote threads into notepad, regedit or explorer (Sysmon 8 CreateRemoteThread,
+        10 ProcessAccess with VM_WRITE), executable private memory in those processes, and unexpected child processes
+        or message boxes from them.
+      false_positives: Some accessibility, debugging and security tools inject into other processes; unsigned programs
+        doing it are not normal.
+    references:
+      - https://attack.mitre.org/techniques/T1055/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.002/T1055.002.yaml

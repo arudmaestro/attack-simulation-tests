@@ -1,0 +1,60 @@
+attack_technique: T1021.005
+display_name: 'Remote Services: VNC'
+tactics:
+  - lateral-movement
+description: Adversaries use VNC and Apple Remote Desktop, with valid or newly enabled access, to control hosts
+  remotely.
+defenses:
+  - Managing Remote Management and Screen Sharing through MDM.
+  - Alerting on VNC listeners appearing on endpoints.
+tests:
+  - id: 7db8ae1c-ce02-46e4-86ca-b800de594f7a
+    name: Apple Remote Desktop (Remote Management) turned on for all users with kickstart
+    description: Uses the ARD kickstart tool to turn on Remote Management with every privilege for all local users,
+      the way attackers open a Mac to VNC and ARD control.
+    source:
+      type: art
+      art_guid: 8a930abe-841c-4d4f-a877-72e9fe90b9ea
+      art_name: Enable Apple Remote Desktop Agent
+      changes: Runs only when Remote Management is off, so cleanup returns it to off instead of turning off a service
+        you use (ART's cleanup always deactivates it); on macOS 12.1 and later kickstart can no longer turn it on
+        outside System Settings or MDM, which the test reports as a failure; success checks ARDAgent is running.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -x "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart" ] &&
+          ! pgrep -x ARDAgent >/dev/null'
+        shell: sh
+        description: kickstart is present and Remote Management is currently off
+    execute:
+      shell: sh
+      command: |
+        "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart" -activate -configure -allowAccessFor -allUsers -privs -all -quiet
+        sleep 5
+        if pgrep -x ARDAgent >/dev/null; then echo "Remote Management is on (ARDAgent running)"; else echo "Remote Management was not activated (macOS 12.1 and later only allow it from System Settings or MDM)"; exit 1; fi
+    success_criteria: ARDAgent starts and Remote Management is on for all users.
+    cleanup:
+      shell: sh
+      command: |-
+        "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart" -deactivate -configure -access -off -quiet
+        "/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart" -stop -quiet
+        sleep 3
+      verify: '! pgrep -x ARDAgent >/dev/null'
+    analyst_notes:
+      triage: kickstart run with -activate or -configure -privs, ARDAgent and screensharing starting outside MDM changes,
+        and new listeners on TCP 5900 and 3283.
+      false_positives: IT enables ARD through MDM or System Settings; kickstart from shells and scripts is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1021/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1021.005/T1021.005.yaml

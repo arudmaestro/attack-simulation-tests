@@ -1,0 +1,119 @@
+attack_technique: T1613
+display_name: Container and Resource Discovery
+tactics:
+  - discovery
+description: Adversaries list containers, images, pods and their configuration (through docker, podman, kubectl
+  or the APIs behind them) to find secrets, mounts and paths to the host.
+defenses:
+  - Restricting access to the Docker socket and Kubernetes API.
+  - Auditing list and inspect calls from unexpected identities.
+tests:
+  - id: b7661d61-4bfb-4ffc-b59b-fae9790c7161
+    name: Containers listed and inspected with docker
+    description: Starts a container, then lists running containers, their resource use and the new container's full
+      configuration with docker ps, stats and inspect.
+    source:
+      type: art
+      art_guid: ea2255df-d781-493b-9693-ac328f9afc3f
+      art_name: Docker Container and Resource Discovery
+      changes: The image and container carry names unique to SimTest (ART uses t1613 and t1613_container and removes
+        any image with that name); docker info replaces ART's sudo systemctl check, which fails on macOS and rootless
+        setups; a missing stats feature does not fail the test; cleanup removes only the test's container and image.
+    platforms:
+      - containers
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && ! docker container inspect simtest-t1613-docker
+          >/dev/null 2>&1 && ! docker image inspect simtest-t1613-docker:latest >/dev/null 2>&1
+        shell: sh
+        description: docker is running and no container or image with the test's name exists
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1613-docker"
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        printf '%s\n' 'FROM ubuntu:24.04' 'LABEL key="canonical"' 'RUN echo canonical' 'ENTRYPOINT ["tail", "-f", "/dev/null"]' > "$d/Dockerfile"
+        docker build -q -t simtest-t1613-docker:latest "$d" || exit 1
+        rm -rf "$d"
+        docker run --name simtest-t1613-docker -d simtest-t1613-docker:latest >/dev/null || exit 1
+        docker ps || exit 1
+        docker stats --no-stream || echo "(docker stats is not available here)"
+        docker inspect "$(docker ps -l -q --filter ancestor=simtest-t1613-docker:latest)" || exit 1
+      timeout_seconds: 600
+    success_criteria: docker ps lists the container and docker inspect prints its configuration.
+    cleanup:
+      shell: sh
+      command: docker rm -f simtest-t1613-docker >/dev/null 2>&1; docker rmi -f simtest-t1613-docker:latest >/dev/null
+        2>&1; rm -rf "${TMPDIR:-/tmp}/simtest-T1613-docker"; true
+      verify: '! docker container inspect simtest-t1613-docker >/dev/null 2>&1 && ! docker image inspect simtest-t1613-docker:latest
+        >/dev/null 2>&1'
+    analyst_notes:
+      triage: docker/podman ps, stats and inspect (or calls to the Docker API socket and /containers/json) by users
+        or processes that do not normally manage containers, especially from inside a container.
+      false_positives: Administrators and monitoring agents list containers constantly; unusual users, hosts and API
+        clients are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1613/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1613/T1613.yaml
+
+  - id: 240d2693-6c95-4da7-8cb3-099d1e7e86f8
+    name: Containers listed and inspected with podman
+    description: Starts a container, then lists running containers, their resource use and the new container's full
+      configuration with podman ps, stats and inspect.
+    source:
+      type: art
+      art_guid: fc631702-3f03-4f2b-8d8a-6b3d055580a1
+      art_name: Podman Container and Resource Discovery
+      changes: The image and container carry names unique to SimTest (ART uses t1613 and t1613_container and removes
+        any image with that name); podman info replaces ART's sudo systemctl check, which fails on macOS and rootless
+        setups; a missing stats feature does not fail the test; cleanup removes only the test's container and image.
+    platforms:
+      - containers
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1 && ! podman container inspect simtest-t1613-podman
+          >/dev/null 2>&1 && ! podman image inspect simtest-t1613-podman:latest >/dev/null 2>&1
+        shell: sh
+        description: podman is running and no container or image with the test's name exists
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1613-podman"
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        printf '%s\n' 'FROM ubuntu:24.04' 'LABEL key="canonical"' 'RUN echo canonical' 'ENTRYPOINT ["tail", "-f", "/dev/null"]' > "$d/Dockerfile"
+        podman build -q -t simtest-t1613-podman:latest "$d" || exit 1
+        rm -rf "$d"
+        podman run --name simtest-t1613-podman -d simtest-t1613-podman:latest >/dev/null || exit 1
+        podman ps || exit 1
+        podman stats --no-stream || echo "(podman stats is not available here)"
+        podman inspect "$(podman ps -l -q --filter ancestor=simtest-t1613-podman:latest)" || exit 1
+      timeout_seconds: 600
+    success_criteria: podman ps lists the container and podman inspect prints its configuration.
+    cleanup:
+      shell: sh
+      command: podman rm -f simtest-t1613-podman >/dev/null 2>&1; podman rmi -f simtest-t1613-podman:latest >/dev/null
+        2>&1; rm -rf "${TMPDIR:-/tmp}/simtest-T1613-podman"; true
+      verify: '! podman container inspect simtest-t1613-podman >/dev/null 2>&1 && ! podman image inspect simtest-t1613-podman:latest
+        >/dev/null 2>&1'
+    analyst_notes:
+      triage: docker/podman ps, stats and inspect (or calls to the Docker API socket and /containers/json) by users
+        or processes that do not normally manage containers, especially from inside a container.
+      false_positives: Administrators and monitoring agents list containers constantly; unusual users, hosts and API
+        clients are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1613/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1613/T1613.yaml

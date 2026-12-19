@@ -1,0 +1,44 @@
+attack_technique: T1025
+display_name: Data from Removable Media
+tactics:
+  - collection
+description: Adversaries search removable media (USB drives, SD cards, optical discs) for documents and data to
+  collect.
+defenses:
+  - Removable media control and DLP.
+  - Alerting on recursive document searches of removable drives.
+tests:
+  - id: 49a761bd-e819-4557-b2b3-f68ae2956414
+    name: Documents searched for on removable drives
+    description: Runs PowerShell from cmd to list Word, Excel, PDF and text files on every removable drive.
+    source:
+      type: art
+      art_guid: 0b29f7e3-a050-44b7-bf05-9fb86af1ec2e
+      art_name: Identify Documents on USB and Removable Media via PowerShell
+      changes: Reports how many documents were found instead of their paths, which can be sensitive; success checks
+        the search ran (with or without removable media).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        powershell.exe -NoProfile -c "$v = @(Get-Volume | Where-Object { $_.DriveType -eq 'Removable' -and $_.DriveLetter }); $n = 0; foreach ($x in $v) { $n += @(Get-ChildItem -Path ($x.DriveLetter + ':\*') -Recurse -Include '*.doc*','*.xls*','*.txt','*.pdf' -ErrorAction SilentlyContinue).Count }; if ($v.Count -eq 0) { Write-Output 'No removable media.' } else { Write-Output (\"$n document(s) on $($v.Count) removable drive(s)\") }" || exit /b 1
+    success_criteria: The search runs and reports the documents found, or that there is no removable media.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: PowerShell enumerating removable volumes (Get-Volume DriveType Removable) and recursively listing documents
+        on them.
+      false_positives: Backup and DLP agents scan removable media; scripts doing it ad hoc are rarer.
+    references:
+      - https://attack.mitre.org/techniques/T1025/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1025/T1025.yaml

@@ -1,0 +1,78 @@
+attack_technique: T1055.003
+display_name: 'Process Injection: Thread Execution Hijacking'
+tactics:
+  - privilege-escalation
+  - stealth
+description: Adversaries suspend a thread in another process, write their code into the process and redirect the
+  thread to it (SetThreadContext), avoiding a new remote thread.
+defenses:
+  - EDR monitoring of SetThreadContext on other processes and cross-process writes.
+tests:
+  - id: c426af78-a3ee-4b5e-9cfe-d91fbf300bff
+    name: Thread of a new notepad.exe hijacked to run message-box shellcode
+    description: Starts notepad.exe, then runs ART's InjectContext.exe, which suspends one of notepad's threads, writes
+      shellcode into it, points the thread at it with SetThreadContext and resumes it; the shellcode shows an 'Atomic
+      Red Team' message box.
+    source:
+      type: art
+      art_guid: 578025d5-faa9-4f6d-8390-aae527d503e1
+      art_name: Thread Execution Hijacking
+      changes: The injector comes from the hash-pinned manifest; it injects into the first notepad it finds, so the
+        test runs only when no notepad is open (ART could inject into the user's own Notepad); the injector runs in
+        the test's console; cleanup stops only the notepad the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1055-003-injectcontext
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+      - check: if (Get-Process -Name notepad -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No notepad is open (the injector picks the first one it finds)
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1055.003-notepad.txt"
+        Start-Process notepad
+        $n = 0
+        for ($i = 0; $i -lt 15; $i++) { $n = @(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1055.003-notepad.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "notepad did not start"; exit 1 }
+        Start-Sleep -Seconds 2
+        $out = & "#{tool:art-t1055-003-injectcontext}" 2>&1 | Out-String
+        $out
+        if ($LASTEXITCODE -ne 0 -or $out -match "Error|not running") { exit 1 }
+        Write-Output "Thread of notepad.exe hijacked"
+        exit 0
+    success_criteria: InjectContext reports no error and notepad shows the message box.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1055.003-notepad.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1055.003-notepad.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1055.003-notepad.txt")
+        if (@(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1055.003-notepad.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Cross-process memory writes and remote threads into notepad, regedit or explorer (Sysmon 8 CreateRemoteThread,
+        10 ProcessAccess with VM_WRITE), executable private memory in those processes, and unexpected child processes
+        or message boxes from them.
+      false_positives: Some accessibility, debugging and security tools inject into other processes; unsigned programs
+        doing it are not normal.
+    references:
+      - https://attack.mitre.org/techniques/T1055/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.003/T1055.003.yaml

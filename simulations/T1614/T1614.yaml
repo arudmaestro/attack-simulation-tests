@@ -1,0 +1,110 @@
+attack_technique: T1614
+display_name: System Location Discovery
+tactics:
+  - discovery
+description: Adversaries work out where a victim is (public IP geolocation, time zone, language, cloud region) to
+  decide whether to continue or to tailor the payload.
+defenses:
+  - Egress controls that block geolocation services for servers.
+  - Alerting on command-line requests to IP lookup services.
+tests:
+  - id: 9cf51420-18dd-473a-b7c8-fe49b05c9000
+    name: Public IP location looked up with curl.exe
+    description: Asks an IP geolocation service for this host's public IP and location with the curl.exe built into
+      Windows.
+    source:
+      type: art
+      art_guid: fe53e878-10a3-477b-963e-4367348f5af5
+      art_name: Get geolocation info through IP-Lookup services using curl Windows
+      changes: TLS certificates are checked (ART passes -k, which turns checking off for no reason); success checks
+        a location came back.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      ip_lookup_url:
+        description: IP geolocation service.
+        type: url
+        default: https://ipinfo.io/
+      curl_path:
+        description: curl.exe.
+        type: path
+        default: C:\Windows\System32\curl.exe
+    dependencies:
+      - check: if (Test-Path "#{curl_path}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: curl.exe is present (Windows 10 1803 and later)
+    execute:
+      shell: powershell
+      command: |
+        $out = & "#{curl_path}" -s "#{ip_lookup_url}"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $out
+        if (($out -join "`n") -notmatch '"country"') { exit 1 }
+        exit 0
+    success_criteria: The service returns this host's public IP and country.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Requests to IP geolocation services (ipinfo.io, ip-api.com, ifconfig.co) from scripts and command-line
+        tools rather than browsers.
+      false_positives: Some software checks its public IP; command-line requests from servers and freshly started
+        processes are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1614/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1614/T1614.yaml
+
+  - id: 28c60b69-77f0-4b3b-b10c-f7d0d539aa82
+    name: Public IP location looked up with curl
+    description: Asks an IP geolocation service for this host's public IP and location with curl.
+    source:
+      type: art
+      art_guid: 552b4db3-8850-412c-abce-ab5cc8a86604
+      art_name: Get geolocation info through IP-Lookup services using curl freebsd, linux or macos
+      changes: TLS certificates are checked (ART passes -k); success checks a location came back.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      ip_lookup_url:
+        description: IP geolocation service.
+        type: url
+        default: https://ipinfo.io/
+    dependencies:
+      - check: command -v curl >/dev/null 2>&1
+        shell: sh
+        description: curl is installed
+    execute:
+      shell: sh
+      command: |
+        out=$(curl -s "#{ip_lookup_url}") || exit 1
+        echo "$out"
+        echo "$out" | grep -q '"country"' || exit 1
+    success_criteria: The service returns this host's public IP and country.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Requests to IP geolocation services (ipinfo.io, ip-api.com, ifconfig.co) from scripts and command-line
+        tools rather than browsers.
+      false_positives: Some software checks its public IP; command-line requests from servers and freshly started
+        processes are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1614/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1614/T1614.yaml

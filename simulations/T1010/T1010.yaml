@@ -1,0 +1,62 @@
+attack_technique: T1010
+display_name: Application Window Discovery
+tactics:
+  - discovery
+description: Adversaries list open application windows to learn what the user is working on, find security tools
+  or pick targets for keylogging and screen capture.
+defenses:
+  - Alerting on unsigned or freshly compiled programs enumerating windows.
+tests:
+  - id: 3cbb2b23-219d-4b6a-9f05-5c8cd2a989e5
+    name: Window titles listed by a program compiled with csc.exe
+    description: Compiles ART's C# window lister with the .NET Framework compiler (csc.exe) and runs it to print every
+      process's main window title.
+    source:
+      type: art
+      art_guid: fe94a1c3-3e22-4dc9-9fdf-3a8bdbc10dc4
+      art_name: List Process Main Windows - C# .NET
+      changes: The source comes from the hash-pinned manifest; the program is built in the test's own folder; window
+        titles can name documents, mailboxes and sites, so they are kept out of reports; success checks the program
+        ran; cleanup deletes the folder.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1010-cs
+      - check: if (Test-Path "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The .NET Framework 4 compiler (csc.exe) is present
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1010"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        & "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" /nologo "-out:$d\T1010.exe" "#{tool:art-t1010-cs}"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $out = @(& "$d\T1010.exe")
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $out
+        Write-Output "$($out.Count) window title(s) listed"
+        exit 0
+    success_criteria: The compiled program runs and lists the window titles (none in a non-interactive session).
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1010" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1010")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: csc.exe compiling into temp folders followed by the new program running, and window enumeration (EnumWindows,
+        MainWindowTitle) by unsigned programs.
+      false_positives: Developers compile with csc; on ordinary hosts csc.exe building and immediately running programs
+        is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1010/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1010/T1010.yaml

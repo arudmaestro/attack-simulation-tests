@@ -1,0 +1,56 @@
+attack_technique: T1016.002
+display_name: 'System Network Configuration Discovery: Wi-Fi Discovery'
+tactics:
+  - discovery
+description: Adversaries list saved Wi-Fi networks and their keys to learn where a device has been and to reuse
+  the credentials.
+defenses:
+  - Alerting on netsh wlan ... key=clear outside helpdesk tooling.
+tests:
+  - id: 586fbc85-1a47-4c62-a669-a1ea926c3104
+    name: Saved Wi-Fi profiles and keys shown with netsh
+    description: Shows every saved Wi-Fi profile with its key in clear text (netsh wlan show profile * key=clear).
+    source:
+      type: art
+      art_guid: 53cf1903-0fa7-4177-ab14-f358ae809eec
+      art_name: Enumerate Stored Wi-Fi Profiles And Passwords via netsh
+      changes: The keys are kept out of reports, and only the number of profiles and keys is counted; skipped where
+        the WLAN AutoConfig service is not running (servers and most VMs, where ART's command just fails).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Get-Service -Name WlanSvc -ErrorAction SilentlyContinue).Status -eq "Running") { exit 0 } else
+          { exit 1 }
+        shell: powershell
+        description: The WLAN AutoConfig service (WlanSvc) is running
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $out = netsh wlan show profile * key=clear | Out-String
+        if ($LASTEXITCODE -ne 0 -and $out -notmatch "is not found") { Write-Output $out; exit 1 }
+        $out
+        $p = ([regex]::Matches($out, "(?m)^\s*SSID name\s*:")).Count
+        $k = ([regex]::Matches($out, "(?m)^\s*Key Content\s*:")).Count
+        Write-Output "$p Wi-Fi profile(s), $k with a key shown in clear text"
+        exit 0
+    success_criteria: netsh shows the saved profiles (or reports none).
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: netsh wlan show profile ... key=clear run by scripts or remote sessions, often in infostealer and post-exploitation
+        chains.
+      false_positives: Users and helpdesk occasionally look up a Wi-Fi password this way; scripted or remote use is
+        suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1016/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1016.002/T1016.002.yaml

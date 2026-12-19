@@ -1,0 +1,121 @@
+attack_technique: T1580
+display_name: Cloud Infrastructure Discovery
+tactics:
+  - discovery
+description: Adversaries list cloud resources (instances, security groups, snapshots, storage) to find targets and
+  paths through the environment.
+defenses:
+  - Least privilege for Describe/List permissions on workload roles.
+  - Alerting on enumeration bursts from instance roles.
+tests:
+  - id: 0fc5192d-41d2-4262-841c-8382fac11918
+    name: EC2 resources enumerated from an instance with Stratus Red Team
+    description: Uses Stratus Red Team to set up and detonate aws.discovery.ec2-enumerate-from-instance, which runs
+      many EC2 describe calls from an instance's role.
+    source:
+      type: art
+      art_guid: 99ee161b-dcb1-4276-8ecb-7cfdcb207820
+      art_name: AWS - EC2 Enumeration from Cloud Instance
+      changes: Stratus must already be installed (ART downloads whatever release is latest and needs a default profile
+        in ~/.aws/credentials); warmup creates billable AWS resources, which cleanup tears down for this technique
+        only (ART also deletes the Stratus binary); success checks detonation completed.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      aws_region:
+        description: Region.
+        type: string
+        default: us-west-2
+    dependencies:
+      - check: command -v stratus >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
+        shell: sh
+        description: Stratus Red Team is installed and AWS credentials are configured
+    execute:
+      shell: sh
+      command: |
+        export AWS_REGION=#{aws_region}
+        stratus warmup aws.discovery.ec2-enumerate-from-instance || exit 1
+        stratus detonate aws.discovery.ec2-enumerate-from-instance --force || exit 1
+      timeout_seconds: 1800
+    success_criteria: Stratus detonates the technique.
+    cleanup:
+      shell: sh
+      command: |-
+        export AWS_REGION=#{aws_region}
+        stratus cleanup aws.discovery.ec2-enumerate-from-instance; true
+      verify: |-
+        export AWS_REGION=#{aws_region}
+        ! stratus status 2>/dev/null | grep "ec2-enumerate-from-instance" | grep -qiE "WARM|DETONATED"
+    analyst_notes:
+      triage: Bursts of ec2:Describe* calls (instances, security groups, snapshots, volumes) from one identity, especially
+        from an instance role or an identity that does not normally enumerate.
+      false_positives: Inventory tools, CSPM scanners and Terraform describe everything regularly; new identities
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1580/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1580/T1580.yaml
+
+  - id: 50be4948-f1b7-40aa-bb44-94aafe4c8263
+    name: EC2 security groups listed with the AWS CLI
+    description: Lists every security group and its rules in the region with aws ec2 describe-security-groups.
+    source:
+      type: art
+      art_guid: 99b38f24-5acc-4aa3-85e5-b7f97a5d37ac
+      art_name: AWS - EC2 Security Group Enumeration
+      changes: Rewritten for sh (ART marks it command_prompt although it targets the AWS CLI on any OS); prints group
+        names and rule counts instead of the full JSON; success checks the call returned.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      aws_profile:
+        description: AWS CLI profile to use.
+        type: string
+        default: default
+      aws_region:
+        description: Region.
+        type: string
+        default: us-east-1
+      output_format:
+        description: AWS CLI output format.
+        type: string
+        default: text
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && AWS_PROFILE="#{aws_profile}" aws sts get-caller-identity >/dev/null
+          2>&1
+        shell: sh
+        description: The AWS CLI is installed and the profile has working credentials
+    execute:
+      shell: sh
+      command: |
+        export AWS_PROFILE="#{aws_profile}"
+        out=$(aws ec2 describe-security-groups --region "#{aws_region}" --output #{output_format} --query "SecurityGroups[].[GroupId,GroupName,length(IpPermissions)]") || exit 1
+        echo "$out"
+        echo "$(printf "%s\n" "$out" | grep -c sg-) security group(s) listed"
+    success_criteria: The security groups in the region are listed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Bursts of ec2:Describe* calls (instances, security groups, snapshots, volumes) from one identity, especially
+        from an instance role or an identity that does not normally enumerate.
+      false_positives: Inventory tools, CSPM scanners and Terraform describe everything regularly; new identities
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1580/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1580/T1580.yaml

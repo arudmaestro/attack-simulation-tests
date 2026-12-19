@@ -1,0 +1,148 @@
+attack_technique: T1570
+display_name: Lateral Tool Transfer
+tactics:
+  - lateral-movement
+description: Adversaries copy tools and files between hosts inside a network, over SMB (including SMB over QUIC),
+  admin shares, RDP or remote copy tools.
+defenses:
+  - Restricting SMB over QUIC to approved servers (client access control).
+  - Monitoring file writes to shares from unusual hosts.
+tests:
+  - id: 3870c86c-16f2-4374-a133-b2417a014ca3
+    name: Decoy file copied to a share mapped with New-SmbMapping over QUIC
+    description: Maps a share with New-SmbMapping -TransportType QUIC and copies a decoy file to it.
+    source:
+      type: art
+      art_guid: d8d13303-159e-4f33-89f4-9f07812d016f
+      art_name: Exfiltration Over SMB over QUIC (New-SmbMapping)
+      changes: The share must be your own SMB over QUIC server (ART defaults to \\example.com\sales); the mapping
+        gets a free drive letter (ART maps no drive letter, then copies to Z:\, which fails); a decoy is copied instead
+        of a path you must fill in; cleanup deletes the decoy from the share and removes the mapping.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      remote_path:
+        description: UNC path of a share on your SMB over QUIC server (for example \\files.lab.example\share). Required.
+        type: string
+        default: ''
+    dependencies:
+      - check: if ("#{remote_path}" -like "\\*") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: remote_path is set to a share on your SMB over QUIC server
+      - check: if ((Get-Command New-SmbMapping -ErrorAction SilentlyContinue).Parameters.ContainsKey('TransportType'))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: This Windows version supports SMB over QUIC (New-SmbMapping -TransportType)
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1570"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Set-Content "$d\simtest-T1570-decoy.txt" "SimTest decoy file - no real data"
+        $l = [char[]](68..90) | Where-Object { -not (Test-Path "$($_):\") -and -not (Get-PSDrive -Name $_ -ErrorAction SilentlyContinue) } | Select-Object -Last 1
+        if (-not $l) { Write-Error "no free drive letter"; exit 1 }
+        Set-Content "$d\drive.txt" $l
+        try { New-SmbMapping -LocalPath "$($l):" -RemotePath "#{remote_path}" -TransportType QUIC -SkipCertificateCheck -ErrorAction Stop | Out-Null }
+        catch { Write-Error $_; exit 1 }
+        Copy-Item "$d\simtest-T1570-decoy.txt" "$($l):\simtest-T1570-decoy.txt" -ErrorAction Stop
+        if (-not (Test-Path "$($l):\simtest-T1570-decoy.txt")) { exit 1 }
+        Write-Output "Decoy copied to $($l): (#{remote_path}) over QUIC"
+        exit 0
+    success_criteria: The share is mapped over QUIC and the decoy appears on it.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1570"
+        if (Test-Path "$d\drive.txt") {
+          $l = (Get-Content "$d\drive.txt").Trim()
+          Remove-Item "$($l):\simtest-T1570-*.txt" -Force -ErrorAction SilentlyContinue
+          Remove-SmbMapping -LocalPath "$($l):" -Force -UpdateProfile -ErrorAction SilentlyContinue
+          if (Test-Path "$($l):\") { exit 1 }
+        }
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1570") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: SMB connections over QUIC (UDP 443) to hosts that are not approved file servers, New-SmbMapping -TransportType
+        QUIC or net use /TRANSPORT:QUIC on clients, and files copied to those shares.
+      false_positives: SMB over QUIC is used by some remote workers with Windows Server Azure Edition or 2025 file
+        servers; unknown servers are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1570/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1570/T1570.yaml
+
+  - id: 0b8bb375-5892-4df4-94ee-3ab51e56343b
+    name: Decoy file copied to a share mapped with net use /TRANSPORT:QUIC
+    description: Maps a share with net use /TRANSPORT:QUIC /SKIPCERTCHECK and copies a decoy file to it.
+    source:
+      type: art
+      art_guid: 183235ca-8e6c-422c-88c2-3aa28c4825d9
+      art_name: Exfiltration Over SMB over QUIC (NET USE)
+      changes: The share must be your own SMB over QUIC server; the mapping gets an explicit free drive letter (ART
+        maps with * and then copies to the literal path '*:\', which fails); a decoy is copied; cleanup deletes it
+        from the share and removes the mapping.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      remote_path:
+        description: UNC path of a share on your SMB over QUIC server (for example \\files.lab.example\share). Required.
+        type: string
+        default: ''
+    dependencies:
+      - check: if ("#{remote_path}" -like "\\*") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: remote_path is set to a share on your SMB over QUIC server
+      - check: if ([Environment]::OSVersion.Version.Build -ge 22000) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Windows 11, Windows Server 2022 or later (net use /TRANSPORT:QUIC)
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1570"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Set-Content "$d\simtest-T1570-decoy.txt" "SimTest decoy file - no real data"
+        $l = [char[]](68..90) | Where-Object { -not (Test-Path "$($_):\") -and -not (Get-PSDrive -Name $_ -ErrorAction SilentlyContinue) } | Select-Object -Last 1
+        if (-not $l) { Write-Error "no free drive letter"; exit 1 }
+        Set-Content "$d\drive.txt" $l
+        net use "$($l):" "#{remote_path}" /TRANSPORT:QUIC /SKIPCERTCHECK
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        Copy-Item "$d\simtest-T1570-decoy.txt" "$($l):\simtest-T1570-decoy.txt" -ErrorAction Stop
+        if (-not (Test-Path "$($l):\simtest-T1570-decoy.txt")) { exit 1 }
+        Write-Output "Decoy copied to $($l): (#{remote_path}) over QUIC"
+        exit 0
+    success_criteria: The share is mapped over QUIC and the decoy appears on it.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1570"
+        if (Test-Path "$d\drive.txt") {
+          $l = (Get-Content "$d\drive.txt").Trim()
+          Remove-Item "$($l):\simtest-T1570-*.txt" -Force -ErrorAction SilentlyContinue
+          net use "$($l):" /delete /y | Out-Null
+          if (Test-Path "$($l):\") { exit 1 }
+        }
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1570") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: SMB connections over QUIC (UDP 443) to hosts that are not approved file servers, New-SmbMapping -TransportType
+        QUIC or net use /TRANSPORT:QUIC on clients, and files copied to those shares.
+      false_positives: SMB over QUIC is used by some remote workers with Windows Server Azure Edition or 2025 file
+        servers; unknown servers are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1570/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1570/T1570.yaml

@@ -1,0 +1,59 @@
+attack_technique: T1027.007
+display_name: 'Obfuscated Files or Information: Dynamic API Resolution'
+tactics:
+  - stealth
+description: Adversaries resolve Windows API functions at run time (by hash, from ntdll on disk, through syscall
+  stubs) so the functions they use do not appear in the import table and user-mode hooks are skipped.
+defenses:
+  - EDR telemetry from the kernel (ETW Threat Intelligence) rather than user-mode hooks alone.
+tests:
+  - id: eba15c64-effd-4db9-9625-27721f551dc1
+    name: NtCreateFile resolved by hash and called through a copied syscall stub
+    description: Runs ART's ninja_syscall1.exe, which reads ntdll.dll from disk, finds NtCreateFile by its CityHash,
+      copies its syscall stub to the heap and calls it to create hello.log in the Default profile's temp folder, so
+      the function never appears in its import table and hooks in the loaded ntdll are bypassed.
+    source:
+      type: art
+      art_guid: 578025d5-faa9-4f6d-8390-aae739d507e1
+      art_name: Dynamic API Resolution-Ninja-syscall
+      changes: The program comes from the hash-pinned manifest and runs in the test's console instead of a separate
+        window (ART deletes hello.log in the same step, so its success cannot be checked); runs only when no hello.log
+        is there already; success checks hello.log was created; cleanup deletes it.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1027-007-ninja
+      - check: if (Test-Path "C:\Users\Default\AppData\Local\Temp\hello.log") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: hello.log is not already in the Default profile's temp folder
+    execute:
+      shell: powershell
+      command: |
+        $out = & "#{tool:art-t1027-007-ninja}" 2>&1 | Out-String
+        $out
+        Start-Sleep -Seconds 2
+        if (-not (Test-Path "C:\Users\Default\AppData\Local\Temp\hello.log")) { exit 1 }
+        Write-Output "hello.log created through the resolved syscall stub"
+        exit 0
+    success_criteria: C:\Users\Default\AppData\Local\Temp\hello.log is created.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "C:\Users\Default\AppData\Local\Temp\hello.log" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "C:\Users\Default\AppData\Local\Temp\hello.log")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Processes reading ntdll.dll from disk (file reads of System32\ntdll.dll by non-system programs) and
+        making syscalls from memory outside ntdll (ETW Threat Intelligence, call-stack anomalies).
+      false_positives: Some security and anti-cheat products read ntdll from disk; unsigned programs doing it are
+        suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1027/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1027.007/T1027.007.yaml

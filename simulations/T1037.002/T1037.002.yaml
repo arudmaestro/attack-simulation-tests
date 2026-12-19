@@ -1,0 +1,76 @@
+attack_technique: T1037.002
+display_name: 'Boot or Logon Initialization Scripts: Login Hook'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries set a macOS login hook (LoginHook in com.apple.loginwindow), a script loginwindow runs
+  as root whenever a user logs in.
+defenses:
+  - Monitoring com.apple.loginwindow for LoginHook and LogoutHook.
+  - Configuration profiles that flag unexpected loginwindow settings.
+tests:
+  - id: 4deed0ad-213c-47e5-843c-96cf28ac9533
+    name: Login hook set for root and for the console user
+    description: Sets com.apple.loginwindow LoginHook, in root's preferences and in the logged-in user's, to a script,
+      so loginwindow runs it as root at every login.
+    source:
+      type: art
+      art_guid: f047c7de-a2d9-406e-a62b-12a09d9516f4
+      art_name: Logon Scripts - Mac
+      changes: Automated (ART lists the commands as manual steps pointing at /Library/Scripts/AtomicRedTeam.sh, a
+        script that does not exist); the script only touches a marker file in a root-only folder; any existing LoginHook
+        values are saved and put back; success checks both values point at the script.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+    execute:
+      shell: sh
+      command: |
+        d="/var/tmp/simtest-T1037.002"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        printf "#!/bin/sh\ntouch /var/tmp/simtest-T1037.002/ran\n" > "$d/hook.sh" && chmod 700 "$d/hook.sh"
+        defaults read com.apple.loginwindow LoginHook > "$d/previous-root" 2>/dev/null || rm -f "$d/previous-root"
+        defaults write com.apple.loginwindow LoginHook "$d/hook.sh" || exit 1
+        [ "$(defaults read com.apple.loginwindow LoginHook)" = "$d/hook.sh" ] || exit 1
+        u=$(stat -f %Su /dev/console)
+        if [ -n "$u" ] && [ "$u" != root ] && [ "$u" != _mbsetupuser ]; then
+          echo "$u" > "$d/user"
+          sudo -u "$u" defaults read com.apple.loginwindow LoginHook > "$d/previous-user" 2>/dev/null || rm -f "$d/previous-user"
+          sudo -u "$u" defaults write com.apple.loginwindow LoginHook "$d/hook.sh" || exit 1
+          [ "$(sudo -u "$u" defaults read com.apple.loginwindow LoginHook)" = "$d/hook.sh" ] || exit 1
+          echo "LoginHook set for root and for $u"
+        else
+          echo "LoginHook set for root (no user is logged in at the console)"
+        fi
+    success_criteria: LoginHook points at the test's script in root's preferences (and the console user's).
+    cleanup:
+      shell: sh
+      command: |-
+        d="/var/tmp/simtest-T1037.002"
+        [ -d "$d" ] || exit 0
+        if [ -s "$d/previous-root" ]; then defaults write com.apple.loginwindow LoginHook "$(cat "$d/previous-root")"; else defaults delete com.apple.loginwindow LoginHook 2>/dev/null; fi
+        if [ -f "$d/user" ]; then u=$(cat "$d/user")
+          if [ -s "$d/previous-user" ]; then sudo -u "$u" defaults write com.apple.loginwindow LoginHook "$(cat "$d/previous-user")"; else sudo -u "$u" defaults delete com.apple.loginwindow LoginHook 2>/dev/null; fi
+          [ "$(sudo -u "$u" defaults read com.apple.loginwindow LoginHook 2>/dev/null)" = "$d/hook.sh" ] && exit 1
+        fi
+        [ "$(defaults read com.apple.loginwindow LoginHook 2>/dev/null)" = "$d/hook.sh" ] && exit 1
+        rm -rf "$d"
+      verify: '[ ! -e "/var/tmp/simtest-T1037.002" ]'
+    analyst_notes:
+      triage: Writes of LoginHook or LogoutHook to com.apple.loginwindow (defaults write, plist changes in /var/root/Library/Preferences
+        and ~/Library/Preferences), and scripts run by loginwindow at login.
+      false_positives: Login hooks are deprecated; a few legacy management tools still set them.
+    references:
+      - https://attack.mitre.org/techniques/T1037/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1037.002/T1037.002.yaml

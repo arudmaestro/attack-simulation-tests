@@ -1,0 +1,129 @@
+attack_technique: T1609
+display_name: Container Administration Command
+tactics:
+  - execution
+description: Adversaries run commands inside containers through administration services (kubectl exec, docker exec,
+  the kubelet API) instead of deploying new workloads.
+defenses:
+  - RBAC that limits pods/exec to the operators who need it.
+  - Kubernetes audit logging of exec sessions.
+tests:
+  - id: 1916dbb2-1407-4eeb-a6bf-f7a31fdfcc82
+    name: Command run in a new pod with kubectl exec
+    description: Creates a busybox pod and runs a command in it with kubectl exec.
+    source:
+      type: art
+      art_guid: d03bfcd3-ed87-49c8-8880-44bb772dea4b
+      art_name: ExecIntoContainer
+      changes: The pod is defined inline with a pinned busybox tag and a name unique to SimTest, and the test waits
+        until it is ready (ART uses busybox:latest with the shared name busybox, waits a fixed 3 seconds, and deletes
+        any pod called busybox); cleanup deletes only the test's pod.
+    platforms:
+      - kubernetes
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      namespace:
+        description: Namespace.
+        type: string
+        default: default
+      command:
+        description: Command run in the pod.
+        type: string
+        default: uname -a
+    dependencies:
+      - check: command -v kubectl >/dev/null 2>&1 && [ "$(kubectl auth can-i create pods/exec -n "#{namespace}" 2>/dev/null)"
+          = yes ] && ! kubectl get pod simtest-t1609-busybox -n "#{namespace}" >/dev/null 2>&1
+        shell: sh
+        description: kubectl may create pods and exec in the namespace and the test pod does not exist
+    execute:
+      shell: sh
+      command: |
+        kubectl create -n "#{namespace}" -f - <<EOF || exit 1
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: simtest-t1609-busybox
+          labels:
+            simtest: T1609
+        spec:
+          containers:
+          - name: busybox
+            image: busybox:1.36
+            command: ["/bin/sh", "-c", "while true; do sleep 30; done"]
+          restartPolicy: Never
+        EOF
+        kubectl wait -n "#{namespace}" --for=condition=Ready pod/simtest-t1609-busybox --timeout=180s || exit 1
+        kubectl exec -n "#{namespace}" simtest-t1609-busybox -- #{command} || exit 1
+      timeout_seconds: 600
+    success_criteria: kubectl exec runs the command in the pod and prints its output.
+    cleanup:
+      shell: sh
+      command: kubectl delete pod simtest-t1609-busybox -n "#{namespace}" --ignore-not-found --wait=true
+      verify: '! kubectl get pod simtest-t1609-busybox -n "#{namespace}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: kubectl exec / pods/exec in Kubernetes audit logs and docker exec on hosts, especially by identities
+        that do not normally administer workloads or into pods that rarely get interactive sessions.
+      false_positives: Operators exec into pods to debug; unusual identities, namespaces and commands are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1609/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1609/T1609.yaml
+
+  - id: 8710531e-73f3-43af-8d37-05c9746e95fe
+    name: Command run in a running container with docker exec
+    description: Builds a small image, starts a container from it and reads a file inside it with docker exec.
+    source:
+      type: art
+      art_guid: 900e2c49-221b-42ec-ae3c-4717e41e6219
+      art_name: Docker Exec Into Container
+      changes: The image and container carry names unique to SimTest and the base image is pinned to ubuntu:24.04
+        (ART uses ubuntu:latest and the generic names t1609 and t1609_container, and removes any image with that name);
+        the container runs detached without a terminal; cleanup removes only the test's container and image.
+    platforms:
+      - containers
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && ! docker container inspect simtest-t1609
+          >/dev/null 2>&1 && ! docker image inspect simtest-t1609:latest >/dev/null 2>&1
+        shell: sh
+        description: Docker is running and no container or image with the test's name exists
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1609"
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        printf '%s\n' 'FROM ubuntu:24.04' 'RUN echo 1 > /tmp/output.txt' > "$d/Dockerfile"
+        docker build -q -t simtest-t1609:latest "$d" || exit 1
+        rm -rf "$d"
+        docker run -d --name simtest-t1609 simtest-t1609:latest sleep 600 >/dev/null || exit 1
+        out=$(docker exec -i simtest-t1609 cat /tmp/output.txt) || exit 1
+        echo "docker exec read: $out"
+        [ "$out" = 1 ] || exit 1
+      timeout_seconds: 600
+    success_criteria: docker exec reads 1 from the file in the container.
+    cleanup:
+      shell: sh
+      command: docker rm -f simtest-t1609 >/dev/null 2>&1; docker rmi -f simtest-t1609:latest >/dev/null 2>&1; rm
+        -rf "${TMPDIR:-/tmp}/simtest-T1609"; true
+      verify: '! docker container inspect simtest-t1609 >/dev/null 2>&1 && ! docker image inspect simtest-t1609:latest
+        >/dev/null 2>&1'
+    analyst_notes:
+      triage: kubectl exec / pods/exec in Kubernetes audit logs and docker exec on hosts, especially by identities
+        that do not normally administer workloads or into pods that rarely get interactive sessions.
+      false_positives: Operators exec into pods to debug; unusual identities, namespaces and commands are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1609/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1609/T1609.yaml

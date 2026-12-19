@@ -1,0 +1,78 @@
+attack_technique: T1055.011
+display_name: 'Process Injection: Extra Window Memory Injection'
+tactics:
+  - privilege-escalation
+  - stealth
+description: Adversaries store code pointers in a window's extra window memory (EWM) in another process and trigger
+  them with window messages, so the code runs inside that process without a remote thread.
+defenses:
+  - EDR monitoring of SetWindowLongPtr on other processes' windows and cross-process writes into explorer.exe.
+tests:
+  - id: cf3dfaff-a6f2-4c70-ad45-f9e83fafcd05
+    name: Code run in explorer.exe through the tray window's extra window memory
+    description: Runs ART's EWM injector, which writes position-independent code into explorer.exe, points the Shell_TrayWnd
+      window's extra memory at it and triggers it with a window message; the code starts notepad.exe from inside explorer.
+    source:
+      type: art
+      art_guid: 93ca40d2-336c-446d-bcef-87f14d438018
+      art_name: Process Injection via Extra Window Memory (EWM) x64 executable
+      changes: The injector and its payload come from the hash-pinned manifest (x64 only) and are copied side by side
+        into the test's own folder, where the injector expects the payload; success checks a new notepad.exe appeared;
+        cleanup stops only the notepad processes the test caused (ART kills every notepad).
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1055-011-x64
+      - tool: art-t1055-011-payload-x64
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1055.011"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Copy-Item "#{tool:art-t1055-011-x64}" "$d\T1055.011_x64.exe" -Force
+        Copy-Item "#{tool:art-t1055-011-payload-x64}" "$d\payload.exe_x64.bin" -Force
+        Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1055.011-notepad.txt"
+        $out = & "$d\T1055.011_x64.exe" 2>&1 | Out-String
+        $out
+        $n = 0
+        for ($i = 0; $i -lt 15; $i++) { $n = @(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1055.011-notepad.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "no notepad started from explorer"; exit 1 }
+        Write-Output "notepad.exe started by code injected into explorer.exe"
+        exit 0
+    success_criteria: A new notepad.exe starts, launched from explorer.exe.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1055.011-notepad.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1055.011" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1055.011") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1055.011-notepad.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1055.011-notepad.txt")
+        if (@(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1055.011-notepad.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Cross-process memory writes and remote threads into notepad, regedit or explorer (Sysmon 8 CreateRemoteThread,
+        10 ProcessAccess with VM_WRITE), executable private memory in those processes, and unexpected child processes
+        or message boxes from them. Here the target is explorer.exe and notepad is its child.
+      false_positives: Some accessibility, debugging and security tools inject into other processes; unsigned programs
+        doing it are not normal.
+    references:
+      - https://attack.mitre.org/techniques/T1055/011/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1055.011/T1055.011.yaml

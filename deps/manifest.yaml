@@ -4332,3 +4332,115 @@ tools:
     archive: none
     entrypoint: DumpWCM.ps1
     av_sensitive: true
+
+  art-t1010-cs:
+    description: "Atomic Red Team's T1010.cs, a C# program that prints the main window title of every process."
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1010-cs/art-a0e3f9b/T1010.cs
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1010/src/T1010.cs
+    sha256: dd26ca5914fa8969d912fcb83e74be3795cdfabdb3e10180364c22519037d5b6
+    archive: none
+    entrypoint: T1010.cs
+    av_sensitive: false
+
+  art-t1027-007-ninja:
+    description: "Atomic Red Team's ninja_syscall1.exe, which resolves NtCreateFile by hash from ntdll on disk and calls it through a copied syscall stub to create C:\\Users\\Default\\AppData\\Local\\Temp\\hello.log."
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1027-007-ninja/art-a0e3f9b/ninja_syscall1.exe
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1027.007/bin/ninja_syscall1.exe
+    sha256: e2a5567fb02e0f4f6fd92d3554fed64e19dcb8890cae7ae93177138db7e3fe10
+    archive: none
+    entrypoint: ninja_syscall1.exe
+    av_sensitive: true
+
+  art-t1055-002-redinjection:
+    description: "Atomic Red Team's RedInjection.exe, which starts notepad.exe suspended, writes a PE into it and runs it with CreateRemoteThread; the PE shows an 'Atomic Red Team' message box."
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1055-002-redinjection/art-a0e3f9b/RedInjection.exe
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1055.002/bin/RedInjection.exe
+    sha256: 633330a52cbffe1953c357123fcc928a97b106a6a67155c9af09837631ef3954
+    archive: none
+    entrypoint: RedInjection.exe
+    av_sensitive: true
+
+  art-t1055-003-injectcontext:
+    description: "Atomic Red Team's InjectContext.exe, which hijacks a thread of the running notepad.exe (SetThreadContext) to run msfvenom message-box shellcode ('Atomic Red Team')."
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1055-003-injectcontext/art-a0e3f9b/InjectContext.exe
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1055.003/bin/InjectContext.exe
+    sha256: 9659dd5f854f5237f51c6bc00dd6146a0730da974fc1ae937b31b76f69b13f4f
+    archive: none
+    entrypoint: InjectContext.exe
+    av_sensitive: true
+
+  art-t1055-011-x64:
+    description: "Atomic Red Team's T1055.011_x64.exe, which injects payload.exe_x64.bin into explorer.exe through the tray window's extra window memory and triggers it with a window message."
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1055-011-x64/art-a0e3f9b/T1055.011_x64.exe
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1055.011/bin/T1055.011_x64.exe
+    sha256: 51e7d5d5b9b183ac3b13b12b3617586d20fccad546666ff468031c2da45bd332
+    archive: none
+    entrypoint: T1055.011_x64.exe
+    av_sensitive: true
+
+  art-t1055-011-payload-x64:
+    description: "Atomic Red Team's payload.exe_x64.bin, position-independent code that calls WinExec to start notepad.exe."
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1055-011-payload-x64/art-a0e3f9b/payload.exe_x64.bin
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1055.011/bin/payload.exe_x64.bin
+    sha256: ec081529f58b05c58245a71ac081f81ecbf7a3636b84d198d0862f96c4819089
+    archive: none
+    entrypoint: payload.exe_x64.bin
+    av_sensitive: true
+
+  art-t1055-015-listplanting:
+    description: "Atomic Red Team's listPlanting.exe, which starts regedit.exe and runs a payload in it through its list view's sort callback (ListPlanting); the payload shows an 'Atomic Red Team' message box and starts notepad.exe."
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1055-015-listplanting/art-a0e3f9b/listPlanting.exe
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1055.015/bin/listPlanting.exe
+    sha256: 226fc384fb8559c55e35138ef4cfcdc41852028c3434b635fe5a650b020ccefa
+    archive: none
+    entrypoint: listPlanting.exe
+    av_sensitive: true
+
+  art-t1056-004-dll64:
+    description: "Atomic Red Team's T1056.004x64.dll, which hooks EncryptMessage and DecryptMessage in sspicli.dll (int3 breakpoints and a vectored exception handler) and prints the plaintext."
+    version: "art-a0e3f9b"
+    platforms: [windows]
+    license: MIT (Atomic Red Team)
+    homepage: https://github.com/redcanaryco/atomic-red-team
+    sources:
+      - mirror://art-t1056-004-dll64/art-a0e3f9b/T1056.004x64.dll
+      - https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1056.004/bin/T1056.004x64.dll
+    sha256: e728be21c6f362b6cc1f7ed392afed93e75305c775dc98de3d0563776fd4504c
+    archive: none
+    entrypoint: T1056.004x64.dll
+    av_sensitive: true

@@ -1,0 +1,58 @@
+attack_technique: T1006
+display_name: Direct Volume Access
+tactics:
+  - stealth
+description: Adversaries read volumes directly (\\.\C:, raw disk tools such as NinjaCopy) to copy locked files like
+  NTDS.dit and SAM and to avoid file-level auditing.
+defenses:
+  - Monitoring raw volume reads (Sysmon RawAccessRead) from unexpected processes.
+tests:
+  - id: 8e61a9f6-fbc7-40f9-946a-f8eb5309091d
+    name: 'Volume boot sector read through \\.\C:'
+    description: 'Opens the C: volume directly through its DOS device path and reads the first 11 bytes of the boot
+      sector, bypassing file-system access checks the way raw-copy tools do.'
+    source:
+      type: art
+      art_guid: 88f6327e-51ec-4bbf-b2e8-3fea534eab8b
+      art_name: Read volume boot sector via DOS device path (PowerShell)
+      changes: Unchanged apart from a success check that the bytes include the file-system name (NTFS, ReFS or FAT).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      volume:
+        description: Volume to read.
+        type: string
+        default: 'C:'
+    execute:
+      shell: powershell
+      command: |
+        $buffer = New-Object byte[] 11
+        try {
+          $handle = New-Object IO.FileStream "\\.\#{volume}", "Open", "Read", "ReadWrite"
+          [void]$handle.Read($buffer, 0, $buffer.Length)
+          $handle.Close()
+        } catch { Write-Error $_; exit 1 }
+        Format-Hex -InputObject $buffer | Out-String | Write-Output
+        $oem = [Text.Encoding]::ASCII.GetString($buffer, 3, 8)
+        Write-Output "OEM ID: $oem"
+        if ($oem -notmatch "NTFS|ReFS|MSDOS|MSWIN|FAT|EXFAT") { exit 1 }
+        exit 0
+    success_criteria: The boot sector bytes are read and include the file-system name.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Handles to \\.\C: or \\.\PhysicalDrive0 opened by processes other than backup, disk and security tools
+        (Sysmon event 9 RawAccessRead).'
+      false_positives: Backup, imaging and disk-encryption software read volumes directly.
+    references:
+      - https://attack.mitre.org/techniques/T1006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1006/T1006.yaml

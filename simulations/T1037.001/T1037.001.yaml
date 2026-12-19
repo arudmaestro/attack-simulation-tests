@@ -1,0 +1,64 @@
+attack_technique: T1037.001
+display_name: 'Boot or Logon Initialization Scripts: Logon Script (Windows)'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries register a logon script (HKCU\Environment\UserInitMprLogonScript, or a script in the user's
+  AD profile) so their code runs every time the user logs on.
+defenses:
+  - Monitoring UserInitMprLogonScript and logon script paths in AD.
+  - Application control for script interpreters started by userinit.exe.
+tests:
+  - id: 04f6de99-82a1-4319-92fa-e7e9fc945cd0
+    name: Logon script set with HKCU\Environment\UserInitMprLogonScript
+    description: Writes a batch file and registers it as the user's logon script in HKCU\Environment\UserInitMprLogonScript,
+      so Userinit runs it at the next logon.
+    source:
+      type: art
+      art_guid: d6042746-07d4-4c92-9ad8-e644c114a231
+      art_name: Logon Scripts
+      changes: The batch file is written so it actually runs (ART's echo with quotes writes a line that starts with
+        a quoted string, so the script fails at logon) and logs to the test's own folder instead of the Desktop; any
+        existing UserInitMprLogonScript is saved and put back exactly (ART deletes the value); success checks the
+        value points at the script and the script works when run.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKCU\Environment
+        value: UserInitMprLogonScript
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1037.001"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Set-Content "$d\art.bat" "@echo off`r`necho Art `"Logon Script`" atomic test was successful.>> `"$d\T1037.001-log.txt`"" -Encoding Ascii
+        reg.exe add "HKCU\Environment" /v UserInitMprLogonScript /t REG_SZ /d "$d\art.bat" /f
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if ((Get-ItemProperty "HKCU:\Environment").UserInitMprLogonScript -ne "$d\art.bat") { exit 1 }
+        & cmd.exe /c "$d\art.bat"
+        if (-not (Select-String -Path "$d\T1037.001-log.txt" -Pattern "was successful" -Quiet)) { exit 1 }
+        Write-Output "UserInitMprLogonScript set to $d\art.bat; the script runs at the next logon"
+        exit 0
+    success_criteria: UserInitMprLogonScript points at the batch file, and the batch file writes its log line when
+      run.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1037.001" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1037.001")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Writes to HKCU\Environment\UserInitMprLogonScript (Sysmon 13), and scripts started by userinit.exe at
+        logon.
+      false_positives: Very rare outside legacy environments; logon scripts normally come from Group Policy or the
+        user's AD profile.
+    references:
+      - https://attack.mitre.org/techniques/T1037/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1037.001/T1037.001.yaml

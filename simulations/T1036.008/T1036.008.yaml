@@ -1,0 +1,54 @@
+attack_technique: T1036.008
+display_name: 'Masquerading: Masquerade File Type'
+tactics:
+  - stealth
+description: Adversaries give files an extension or header that does not match their real type (a script named .png,
+  an executable named .pdf) so users and filters treat them as harmless.
+defenses:
+  - Content-based file type detection in mail and web gateways.
+  - Alerting on interpreters executing files with media extensions.
+tests:
+  - id: d08b2c5a-1051-456f-8d29-ff6add709a53
+    name: Shell script named image.png run with sh
+    description: Writes a shell script to a file called image.png and runs it with sh, the way payloads hide behind
+      image extensions.
+    source:
+      type: art
+      art_guid: 1214f818-673b-4494-9fbd-99af0e185866
+      art_name: Linux File Type Masquerading via Extension Change
+      changes: Runs in the test's own folder instead of /tmp; also runs on macOS, which ATT&CK lists for this technique;
+        success checks the script ran; cleanup deletes the folder.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1036.008"
+        mkdir -p "$d" || exit 1
+        echo '#!/bin/sh' > "$d/image.png"
+        echo 'echo "Running script masked as PNG"' >> "$d/image.png"
+        command -v file >/dev/null 2>&1 && file "$d/image.png"
+        out=$(sh "$d/image.png") || exit 1
+        echo "$out"
+        [ "$out" = "Running script masked as PNG" ] || exit 1
+    success_criteria: The 'image' runs and prints its message.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1036.008"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1036.008" ]'
+    analyst_notes:
+      triage: Interpreters (sh, bash, python) run with files whose extension does not match their content (images,
+        documents), and file-type mismatches seen by EDR or file scanners.
+      false_positives: Rare; build systems sometimes use odd extensions, but images run as scripts are not normal.
+    references:
+      - https://attack.mitre.org/techniques/T1036/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.008/T1036.008.yaml
