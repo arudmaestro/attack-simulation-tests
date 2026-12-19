@@ -130,3 +130,22 @@ exclusions:
     reason: >-
       FreeBSD copy of the sh memory dump using /proc/<pid>/map. FreeBSD is not an ATT&CK platform; the Linux sh and
       Python ports cover reading another process's memory through /proc.
+  a790d50e-7ebf-48de-8daa-d9367e0911d4:
+    technique: T1110.004
+    art_name: SSH Credential Stuffing From FreeBSD
+    reason: >-
+      FreeBSD copy of the SSH credential stuffing test that only installs sshpass with pkg. FreeBSD is not an ATT&CK
+      platform; the Linux and macOS ports run the same loop.
+  760fe8d2-79d9-494f-905e-a239a3df86f6:
+    technique: T1543.002
+    art_name: Create SysV Service
+    reason: >-
+      Despite its Linux label this is a FreeBSD rc.d script (rc.subr, load_rc_config, sysrc, /usr/local/etc/rc.d) that
+      cannot run on Linux. FreeBSD is not an ATT&CK platform; the systemd unit and SysV init.d ports cover Linux.
+  e5cb5564-cc7b-4050-86e8-f2d9eec1941f:
+    technique: T1547.006
+    art_name: Snake Malware Kernel Driver Comadmin
+    reason: >-
+      Windows test filed under T1547.006, which ATT&CK v20 lists for Linux and macOS only. Writing Snake's encrypted
+      driver blob to System32\Com\comadmin.dat is staging for a Windows driver service rather than a kernel module or
+      extension load, so it cannot be filed here.

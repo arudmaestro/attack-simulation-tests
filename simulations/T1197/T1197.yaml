@@ -1,0 +1,267 @@
+attack_technique: T1197
+display_name: BITS Jobs
+tactics:
+  - execution
+  - persistence
+  - stealth
+description: 'Adversaries use the Background Intelligent Transfer Service to download payloads with a trusted Windows
+  component and to persist: a BITS job can run a command when it finishes, and jobs survive reboots until they complete
+  or expire.'
+defenses:
+  - Alerting on bitsadmin.exe and BITS jobs with notify command lines or unusual destinations (BITS-Client operational
+    log).
+  - Egress filtering so BITS can reach only approved update sources.
+  - Listing BITS jobs during investigations (bitsadmin /list /allusers).
+tests:
+  - id: 0fce87f0-e299-4293-93a2-c1b1ac0b1fb6
+    name: File downloaded with bitsadmin /transfer
+    description: Downloads a file from GitHub with bitsadmin /transfer and saves it with a .ps1 name, as droppers
+      do.
+    source:
+      type: art
+      art_guid: 3c73d728-75fb-4180-a12f-6712864d7421
+      art_name: Bitsadmin Download (cmd)
+      changes: The URL is pinned to ART's commit (ART downloads from master); success checks the file arrived; cleanup
+        is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      remote_file:
+        description: File to download.
+        type: url
+        default: https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1197/T1197.yaml
+      local_file:
+        description: Where to save it.
+        type: path
+        default: '%TEMP%\simtest-bitsadmin1_flag.ps1'
+    execute:
+      shell: cmd
+      command: |
+        bitsadmin.exe /transfer SimTestDownload /download /priority Foreground #{remote_file} "#{local_file}"
+        if not exist "#{local_file}" exit /b 1
+        exit /b 0
+    success_criteria: The downloaded file exists.
+    cleanup:
+      shell: cmd
+      command: |
+        del /q "#{local_file}" >nul 2>&1
+      verify: |
+        if exist "#{local_file}" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: bitsadmin.exe /transfer, /create, /addfile or /SetNotifyCmdLine, Start-BitsTransfer, and BITS-Client
+        operational events 3, 59, 60 naming an unusual URL or a script/executable destination.
+      false_positives: Software updaters and management tools use BITS; they rarely use bitsadmin.exe or save downloads
+        as scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1197/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1197/T1197.yaml
+
+  - id: bf9c99de-eccf-4db0-99a3-6c0c2815812c
+    name: File downloaded with Start-BitsTransfer
+    description: Downloads a file from GitHub with the BITS PowerShell cmdlet Start-BitsTransfer and saves it with
+      a .ps1 name.
+    source:
+      type: art
+      art_guid: f63b8bc4-07e5-4112-acba-56f646f3f0bc
+      art_name: Bitsadmin Download (PowerShell)
+      changes: The URL is pinned to ART's commit; success checks the file arrived; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      remote_file:
+        description: File to download.
+        type: url
+        default: https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1197/T1197.yaml
+      local_file:
+        description: Where to save it.
+        type: path
+        default: $env:TEMP\simtest-bitsadmin2_flag.ps1
+    execute:
+      shell: powershell
+      command: |
+        try { Start-BitsTransfer -Priority Foreground -Source "#{remote_file}" -Destination "#{local_file}" -ErrorAction Stop } catch { Write-Error $_; exit 1 }
+        if (-not (Test-Path "#{local_file}")) { exit 1 }
+        exit 0
+    success_criteria: The downloaded file exists.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "#{local_file}" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{local_file}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: bitsadmin.exe /transfer, /create, /addfile or /SetNotifyCmdLine, Start-BitsTransfer, and BITS-Client
+        operational events 3, 59, 60 naming an unusual URL or a script/executable destination.
+      false_positives: Software updaters and management tools use BITS; they rarely use bitsadmin.exe or save downloads
+        as scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1197/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1197/T1197.yaml
+
+  - id: 990a2edc-3cdb-4dcc-9935-aa71a1fe9852
+    name: BITS job that runs a program when its download completes
+    description: 'Creates a BITS job with bitsadmin, adds a download, sets a notify command line (notepad.exe) that
+      BITS runs when the job finishes, resumes it and completes it: the persistence and execution trick malware uses.'
+    source:
+      type: art
+      art_guid: 62a06ec5-5754-47d2-bcfc-123d8314c6ae
+      art_name: Persist, Download, & Execute
+      changes: The URL is pinned to ART's commit; cleanup cancels the job if it is still queued, deletes the download
+        and stops only Notepad windows the job started; success checks the download arrived.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      command_path:
+        description: Program BITS runs when the job completes.
+        type: path
+        default: C:\Windows\system32\notepad.exe
+      bits_job_name:
+        description: Job name.
+        type: string
+        default: SimTestBITS
+      local_file:
+        description: Where to save the download.
+        type: path
+        default: $env:TEMP\simtest-bitsadmin3_flag.ps1
+      remote_file:
+        description: File to download.
+        type: url
+        default: https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1197/T1197.yaml
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name notepad -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1197-notepad.txt"
+        $j = "#{bits_job_name}"
+        bitsadmin.exe /create $j
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        bitsadmin.exe /addfile $j "#{remote_file}" "#{local_file}"
+        bitsadmin.exe /setnotifycmdline $j "#{command_path}" NULL
+        bitsadmin.exe /resume $j
+        $done = $false
+        for ($i = 0; $i -lt 30 -and -not $done; $i++) { Start-Sleep -Seconds 1; $s = (bitsadmin.exe /getstate $j | Out-String); if ($s -match "TRANSFERRED") { $done = $true } }
+        bitsadmin.exe /complete $j
+        if (-not (Test-Path "#{local_file}")) { Write-Error "the BITS job did not deliver the file"; exit 1 }
+        $n = 0
+        for ($i = 0; $i -lt 10; $i++) { $n = @(Get-Process -Name notepad -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1197-notepad.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        Write-Output "download delivered; notify command started $n new Notepad process(es)"
+        exit 0
+      timeout_seconds: 180
+    success_criteria: 'The job delivers the file. Whether the notify command started Notepad is reported: BITS runs
+      it in the job owner''s session.'
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1197-notepad.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name notepad -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        bitsadmin.exe /cancel "#{bits_job_name}" 2>&1 | Out-Null
+        Remove-Item "#{local_file}" -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "#{local_file}") { exit 1 }
+        if ((bitsadmin.exe /list | Out-String) -match [regex]::Escape("#{bits_job_name}")) { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1197-notepad.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1197-notepad.txt")
+        if (@(Get-Process -Name notepad -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1197-notepad.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: bitsadmin.exe /transfer, /create, /addfile or /SetNotifyCmdLine, Start-BitsTransfer, and BITS-Client
+        operational events 3, 59, 60 naming an unusual URL or a script/executable destination. A job's notify command
+        line launching a program is the persistence part.
+      false_positives: Software updaters and management tools use BITS; they rarely use bitsadmin.exe or save downloads
+        as scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1197/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1197/T1197.yaml
+
+  - id: 6c85a8c1-ede6-4442-909a-595500ef6baa
+    name: File downloaded with desktopimgdownldr.exe
+    description: Uses the Windows lock-screen image downloader desktopimgdownldr.exe, with SYSTEMROOT pointed at C:\Windows\Temp,
+      to download a file over BITS into C:\Windows\Temp\Personalization\LockScreenImage.
+    source:
+      type: art
+      art_guid: afb5e09e-e385-4dee-9a94-6ee60979d114
+      art_name: Bits download using desktopimgdownldr.exe (cmd)
+      changes: The URL is pinned to ART's commit; when run elevated, desktopimgdownldr also changes the lock screen
+        policy values under PersonalizationCSP, so the runner saves and restores them (ART leaves them); cleanup removes
+        the whole Personalization folder the test created (ART removes only *.md files); skipped if that folder already
+        exists; success checks the file arrived.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      remote_file:
+        description: File to download.
+        type: url
+        default: https://raw.githubusercontent.com/redcanaryco/atomic-red-team/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6/atomics/T1197/T1197.yaml
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\desktopimgdownldr.exe") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: desktopimgdownldr.exe is present
+      - check: if (Test-Path "C:\Windows\Temp\Personalization") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: C:\Windows\Temp\Personalization does not exist yet, so cleanup can remove it
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\PersonalizationCSP
+        value: LockScreenImagePath
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\PersonalizationCSP
+        value: LockScreenImageUrl
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\PersonalizationCSP
+        value: LockScreenImageStatus
+    execute:
+      shell: cmd
+      command: |
+        rem Elevated runs also set PersonalizationCSP: LockScreenImagePath, LockScreenImageUrl, LockScreenImageStatus
+        set "SYSTEMROOT=C:\Windows\Temp" && cmd /c desktopimgdownldr.exe /lockscreenurl:#{remote_file} /eventName:desktopimgdownldr
+        for /l %%i in (1,1,20) do (
+          dir /s /b "C:\Windows\Temp\Personalization\LockScreenImage\*" >nul 2>&1 && exit /b 0
+          ping -n 2 127.0.0.1 >nul
+        )
+        exit /b 1
+    success_criteria: A file arrives under C:\Windows\Temp\Personalization\LockScreenImage.
+    cleanup:
+      shell: cmd
+      command: |
+        rmdir /s /q "C:\Windows\Temp\Personalization" >nul 2>&1
+      verify: |
+        if exist "C:\Windows\Temp\Personalization" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: desktopimgdownldr.exe with /lockscreenurl, especially with a changed SYSTEMROOT or run by a script;
+        BITS jobs it creates; writes under Temp\Personalization.
+      false_positives: None expected outside lock-screen policy deployment, which does not run desktopimgdownldr by
+        hand.
+    references:
+      - https://attack.mitre.org/techniques/T1197/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1197/T1197.yaml

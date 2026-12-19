@@ -204,8 +204,8 @@ tests:
       art_guid: 0045ea16-ed3c-4d4c-a9ee-15e44d1560d1
       art_name: Create ADS PowerShell
       changes: ART also writes test.txt and a stream on whatever directory the test runs in; here everything happens
-        in the test's own folder, removed in cleanup; success checks the streams exist; cleanup is verified. The
-        directory's stream is read with more <, because Get-Item -Stream does not open streams on directories.
+        in the test's own folder, removed in cleanup, which is verified. Success checks both file streams; the folder's
+        stream is reported (found with dir /r), because only PowerShell 7 can write it.
     platforms:
       - windows
     privilege: user
@@ -234,14 +234,20 @@ tests:
         "test" > "#{file_name}"
         Set-Content -Path test.txt -Stream #{ads_filename} -Value "test"
         Set-Content -Path "#{file_name}" -Stream #{ads_filename} -Value "test2"
-        Set-Content -Path . -Stream #{ads_filename} -Value "test3"
+        $dirNote = "written"
+        try { Set-Content -Path . -Stream #{ads_filename} -Value "test3" -ErrorAction Stop } catch { $dirNote = "not written ($($_.Exception.Message))" }
         Pop-Location
-        $f = Get-Content -Path "$d\#{file_name}" -Stream #{ads_filename} -ErrorAction SilentlyContinue
-        $dirStream = cmd /c "more < `"$d:#{ads_filename}`"" 2>$null
-        Write-Output "file stream: $f; directory stream: $dirStream"
-        if ($f -ne "test2" -or "$dirStream".Trim() -ne "test3") { exit 1 }
+        $a = Get-Content -Path "$d\test.txt" -Stream #{ads_filename} -ErrorAction SilentlyContinue
+        $b = Get-Content -Path "$d\#{file_name}" -Stream #{ads_filename} -ErrorAction SilentlyContinue
+        if ($dirNote -eq "written") {
+            $listed = cmd /c "dir /r `"$env:TEMP`"" | Select-String -SimpleMatch "simtest-T1564.004-ps:#{ads_filename}:`$DATA"
+            if (-not $listed) { $dirNote = "Set-Content reported no error but dir /r shows no stream on the folder" }
+        }
+        Write-Output "test.txt stream: $a; #{file_name} stream: $b; directory stream: $dirNote"
+        if ($a -ne "test" -or $b -ne "test2") { exit 1 }
         exit 0
-    success_criteria: The streams are written.
+    success_criteria: 'Both file streams hold the values written. The stream on the folder itself is reported but
+      not required: Windows PowerShell 5.1 cannot write streams on directories, PowerShell 7 can.'
     cleanup:
       shell: powershell
       command: |

@@ -1,0 +1,205 @@
+attack_technique: T1176
+display_name: Software Extensions
+tactics:
+  - persistence
+description: 'Adversaries install browser and other software extensions to keep access and read what the user sees:
+  extensions can read and change every page, steal cookies and form data, and proxy traffic, and they survive reboots
+  and password changes.'
+defenses:
+  - Browser policies that allow only approved extension IDs and block developer mode and --load-extension.
+  - Inventory of installed extensions across endpoints.
+  - Alerting on browsers started with --load-extension by anything but a developer tool.
+tests:
+  - id: f0aaa2d8-525b-47e5-9555-482b970829cb
+    name: Unpacked extension loaded in Chrome developer mode (guided)
+    description: Guides you through loading a minimal unpacked extension in Chrome or Chromium with developer mode,
+      as a user tricked into it would. The content script hashes each page title and requests https://example.com/<hash>.
+    source:
+      type: art
+      art_guid: 3ecd790d-2617-4abf-9a8c-4e8d47da9ee1
+      art_name: Chrome/Chromium (Developer Mode)
+      changes: 'Guided: the extension files come from the hash-pinned manifest and the manifest is rewritten as version
+        3 so current Chrome loads it (Chrome removed version 2 support); cleanup steps remove the extension and the
+        folder.'
+    platforms:
+      - windows
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - tool: art-t1176-inline
+      - tool: art-t1176-manifest
+    execute:
+      shell: manual
+      command: |-
+        1. Create a folder named simtest-T1176-ext in your home folder. Copy the hash-checked #{tool:art-t1176-inline} into it as inline.js, and create manifest.json there with this content (ART's manifest.json, #{tool:art-t1176-manifest}, uses manifest version 2, which current Chrome refuses; the content script is the same):
+           {"name": "SimTest T1176", "description": "Minimal content-script extension (SimTest)", "version": "1.0", "manifest_version": 3,
+            "content_scripts": [{"matches": ["<all_urls>"], "js": ["inline.js"]}]}
+        2. In Chrome, open chrome://extensions and turn on Developer mode.
+        3. Click Load unpacked and choose the simtest-T1176-ext folder.
+        4. Open any web page and confirm a request to https://example.com/ appears in the extension's service worker or page network log.
+        Press Enter when done, b if policy blocked the load, or s to skip.
+    success_criteria: Chrome lists SimTest T1176 as an installed unpacked extension and it makes its request.
+    cleanup:
+      shell: manual
+      command: echo In chrome://extensions remove SimTest T1176, turn Developer mode back off if it was off, and delete
+        the simtest-T1176-ext folder.
+    analyst_notes:
+      triage: Extensions loaded unpacked (developer mode) on managed endpoints; new extension IDs in Chrome's Preferences;
+        Chrome policy logs.
+      false_positives: Developers testing their own extensions.
+    references:
+      - https://attack.mitre.org/techniques/T1176/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1176/T1176.yaml
+
+  - id: 17dbcdee-adf8-4cb1-9aa4-3776821025fb
+    name: Temporary add-on loaded in Firefox about:debugging (guided)
+    description: Guides you through loading ART's minimal extension as a temporary add-on in Firefox.
+    source:
+      type: art
+      art_guid: cb790029-17e6-4c43-b96f-002ce5f10938
+      art_name: Firefox
+      changes: 'Guided: the extension files come from the hash-pinned manifest; Firefox still accepts manifest version
+        2, so ART''s manifest is used as is.'
+    platforms:
+      - windows
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - tool: art-t1176-inline
+      - tool: art-t1176-manifest
+    execute:
+      shell: manual
+      command: |-
+        1. Create a folder named simtest-T1176-ext in your home folder and copy the hash-checked #{tool:art-t1176-manifest} (as manifest.json) and #{tool:art-t1176-inline} (as inline.js) into it.
+        2. In Firefox, open about:debugging, choose This Firefox, then Load Temporary Add-on.
+        3. Pick manifest.json in the simtest-T1176-ext folder.
+        4. Open any web page and confirm the add-on requests https://example.com/<hash>.
+        Press Enter when done, b if policy blocked the load, or s to skip.
+    success_criteria: Firefox lists the temporary add-on and it makes its request.
+    cleanup:
+      shell: manual
+      command: echo Temporary add-ons go away when Firefox restarts; delete the simtest-T1176-ext folder.
+    analyst_notes:
+      triage: Temporary add-ons loaded through about:debugging on managed endpoints; Firefox enterprise policy logs.
+      false_positives: Add-on developers.
+    references:
+      - https://attack.mitre.org/techniques/T1176/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1176/T1176.yaml
+
+  - id: 1d53587e-9126-4d3a-9514-c516515f6299
+    name: VPN add-on installed from the Edge store (guided)
+    description: Guides you through installing a free VPN extension from the Microsoft Edge add-on store, the kind
+      of extension that can proxy all browsing.
+    source:
+      type: art
+      art_guid: 3d456e2b-a7db-4af8-b5b3-720e7c4d9da5
+      art_name: Edge Chromium Addon - VPN
+      changes: Guided, as in ART; cleanup steps remove the add-on.
+    platforms:
+      - windows
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    execute:
+      shell: manual
+      command: |-
+        1. In Microsoft Edge, open https://microsoftedge.microsoft.com/addons/detail/fjnehcbecaggobjholekjijaaekbnlgj
+        2. Click Get, then Add extension.
+        Press Enter when done, b if policy blocked the install, or s to skip.
+    success_criteria: Edge lists the VPN extension as installed.
+    cleanup:
+      shell: manual
+      command: echo In edge://extensions remove the VPN extension.
+    analyst_notes:
+      triage: New extensions on managed browsers, especially VPN or proxy extensions that request access to all sites;
+        Edge policy and extension inventory.
+      false_positives: Users installing store extensions where policy allows it.
+    references:
+      - https://attack.mitre.org/techniques/T1176/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1176/T1176.yaml
+
+  - id: d5928923-6673-493b-af5c-380f4b3294b2
+    name: Extension side-loaded into Chromium with --load-extension
+    description: Starts a portable Chromium with --load-extension pointing at an unpacked extension (uBlock Origin
+      Lite, as a stand-in), the way malware side-loads extensions without the store or developer mode.
+    source:
+      type: art
+      art_guid: 7a714703-9f6b-461c-b06d-e6aeac650f27
+      art_name: Google Chrome Load Unpacked Extension With Command Line
+      changes: Chromium and the extension come from the hash-pinned manifest (ART downloads both at run time); Chromium
+        uses a throw-away profile in the test's folder instead of leaving one in %LOCALAPPDATA%\Chromium; cleanup
+        stops only the Chromium started from that folder (ART stops every chrome process); success checks the profile
+        records the side-loaded extension; no elevation needed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: chromium-snapshot-1153778
+      - tool: ubolite-2024.11.25.1376
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1176-chromium"
+        New-Item -ItemType Directory -Force -Path "$d\profile" | Out-Null
+        $ext = Split-Path -Parent "#{tool:ubolite-2024.11.25.1376}"
+        $p = Start-Process -FilePath "#{tool:chromium-snapshot-1153778}" -ArgumentList "--user-data-dir=`"$d\profile`"", "--load-extension=`"$ext`"", "--no-first-run", "--no-default-browser-check", "about:blank" -PassThru
+        $p.Id | Set-Content "$d\pid.txt"
+        $found = $false
+        for ($i = 0; $i -lt 30 -and -not $found; $i++) {
+          Start-Sleep -Seconds 1
+          $prefs = Get-ChildItem "$d\profile\Default" -Filter "*Preferences" -ErrorAction SilentlyContinue | Get-Content -Raw -ErrorAction SilentlyContinue
+          if ($prefs -and ($prefs -join "") -match [regex]::Escape(($ext -replace "\\", "\\"))) { $found = $true }
+        }
+        if (-not $found) { Write-Error "the profile does not record the side-loaded extension"; exit 1 }
+        Write-Output "Chromium loaded the extension from $ext"
+        exit 0
+      timeout_seconds: 300
+    success_criteria: Chromium's profile records the extension loaded from the command line within 30 seconds.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1176-chromium"
+        Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" | Where-Object { $_.CommandLine -like "*$d*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 2
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        $d = "$env:TEMP\simtest-T1176-chromium"
+        if (Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" | Where-Object { $_.CommandLine -like "*$d*" }) { exit 1 }
+        if (Test-Path $d) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: chrome.exe or msedge.exe started with --load-extension, especially by a script or from a temp folder;
+        new unpacked extensions in a profile's Secure Preferences.
+      false_positives: Extension developers and some automated browser testing frameworks.
+    references:
+      - https://attack.mitre.org/techniques/T1176/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1176/T1176.yaml

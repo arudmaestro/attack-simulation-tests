@@ -9,17 +9,17 @@ defenses:
 tests:
   - id: 3b5cc359-a991-485c-9ebb-259619b48030
     name: Script downloaded and run from python -c
-    description: Runs a one-line Python program with python -c that downloads linpeas with requests and runs it with
-      os.system.
+    description: Runs a one-line Python program with python -c that downloads linpeas with requests and runs it
+      with os.system.
     source:
       type: art
       art_guid: 3a95cdb2-c6ea-4761-b24e-02b71889b8bb
       art_name: Execute shell script via python's command mode arguement
-      changes: Downloads linpeas from the PEASS-ng release ART uses, as ART does, but the downloader refuses to run
-        it unless its SHA-256 matches the pinned value; everything happens in a private temporary folder instead of
-        the current folder; ART's linpeas -o list has spaces after the commas, which linpeas does not accept, so they
-        are removed; linpeas output can include secrets it finds, so it is not stored in reports; success checks linpeas
-        ran; cleanup removes the folder and is verified.
+      changes: Downloads linpeas from the PEASS-ng release ART uses, as ART does, but the downloader refuses to
+        run it unless its SHA-256 matches the pinned value; everything happens in a private temporary folder instead
+        of the current folder; ART's linpeas -o list has spaces after the commas, which linpeas does not accept,
+        so they are removed; linpeas output can include secrets it finds, so it is not stored in reports; success
+        checks linpeas ran; cleanup removes the folder and is verified.
     platforms:
       - linux
     privilege: user
@@ -79,7 +79,6 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1059/006/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.006/T1059.006.yaml
-
   - id: 463770d4-d114-43d0-ba6f-fc5187624dfb
     name: Script downloaded and run from a .py file
     description: Writes the same downloader into a .py file and runs it with Python.
@@ -87,11 +86,11 @@ tests:
       type: art
       art_guid: 6c4d1dcb-33c7-4c36-a8df-c6cfd0408be8
       art_name: Execute Python via scripts
-      changes: Downloads linpeas from the PEASS-ng release ART uses, as ART does, but the downloader refuses to run
-        it unless its SHA-256 matches the pinned value; everything happens in a private temporary folder instead of
-        the current folder; ART's linpeas -o list has spaces after the commas, which linpeas does not accept, so they
-        are removed; linpeas output can include secrets it finds, so it is not stored in reports; success checks linpeas
-        ran; cleanup removes the folder and is verified.
+      changes: Downloads linpeas from the PEASS-ng release ART uses, as ART does, but the downloader refuses to
+        run it unless its SHA-256 matches the pinned value; everything happens in a private temporary folder instead
+        of the current folder; ART's linpeas -o list has spaces after the commas, which linpeas does not accept,
+        so they are removed; linpeas output can include secrets it finds, so it is not stored in reports; success
+        checks linpeas ran; cleanup removes the folder and is verified.
     platforms:
       - linux
     privilege: user
@@ -167,7 +166,6 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1059/006/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.006/T1059.006.yaml
-
   - id: 3ed6ce80-c16c-4f50-a7a1-c6da4c1b488c
     name: Script downloaded and run from a compiled .pyc file
     description: Writes the downloader into a .py file, compiles it to .pyc with py_compile and runs the .pyc, so
@@ -176,11 +174,11 @@ tests:
       type: art
       art_guid: 0b44d79b-570a-4b27-a31f-3bf2156e5eaa
       art_name: Execute Python via Python executables
-      changes: Downloads linpeas from the PEASS-ng release ART uses, as ART does, but the downloader refuses to run
-        it unless its SHA-256 matches the pinned value; everything happens in a private temporary folder instead of
-        the current folder; ART's linpeas -o list has spaces after the commas, which linpeas does not accept, so they
-        are removed; linpeas output can include secrets it finds, so it is not stored in reports; success checks linpeas
-        ran; cleanup removes the folder and is verified.
+      changes: Downloads linpeas from the PEASS-ng release ART uses, as ART does, but the downloader refuses to
+        run it unless its SHA-256 matches the pinned value; everything happens in a private temporary folder instead
+        of the current folder; ART's linpeas -o list has spaces after the commas, which linpeas does not accept,
+        so they are removed; linpeas output can include secrets it finds, so it is not stored in reports; success
+        checks linpeas ran; cleanup removes the folder and is verified.
     platforms:
       - linux
     privilege: user
@@ -261,17 +259,17 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1059/006/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059.006/T1059.006.yaml
-
   - id: f84cb130-c2ea-4451-bc57-01587b25183d
     name: sh and bash spawned on a pseudo-terminal with pty.spawn
-    description: Spawns /bin/sh and then /bin/bash on a pseudo-terminal with Python's pty.spawn, the common way to
-      turn a basic reverse shell into an interactive one.
+    description: Spawns /bin/sh and then /bin/bash on a pseudo-terminal with Python's pty.spawn, the common way
+      to turn a basic reverse shell into an interactive one.
     source:
       type: art
       art_guid: 161d694c-b543-4434-85c3-c3a433e33792
       art_name: Python pty module and spawn function used to spawn sh or bash
       changes: The shells read their commands from the test (an exit) instead of waiting at an interactive prompt;
-        success checks both spawned shells ran.
+        success checks both spawned shells ran. The check ignores the terminal's echo of each command and allows
+        a prompt before the output.
     platforms:
       - linux
     privilege: user
@@ -290,9 +288,12 @@ tests:
       shell: sh
       command: |
         PY=$(command -v python3 || command -v python) || exit 1
-        echo "echo SimTest-pty-sh; exit" | $PY -c "import pty; pty.spawn('/bin/sh')" | tee "${TMPDIR:-/tmp}/simtest-T1059.006-pty.txt"
-        echo "echo SimTest-pty-bash; exit" | $PY -c "import pty; pty.spawn('/bin/bash')" | tee -a "${TMPDIR:-/tmp}/simtest-T1059.006-pty.txt"
-        [ "$(grep -c "^SimTest-pty" "${TMPDIR:-/tmp}/simtest-T1059.006-pty.txt")" -ge 2 ] || exit 1
+        OUT="${TMPDIR:-/tmp}/simtest-T1059.006-pty.txt"
+        echo "echo SimTest-pty-sh; exit" | $PY -c "import pty; pty.spawn('/bin/sh')" | tee "$OUT"
+        echo "echo SimTest-pty-bash; exit" | $PY -c "import pty; pty.spawn('/bin/bash')" | tee -a "$OUT"
+        # The terminal echoes each command and a prompt can precede the output, so look for the printed word, not the echoed command
+        grep -v "echo SimTest" "$OUT" | grep -q "SimTest-pty-sh" || exit 1
+        grep -v "echo SimTest" "$OUT" | grep -q "SimTest-pty-bash" || exit 1
     success_criteria: Both shells run on a pseudo-terminal.
     cleanup:
       shell: sh

@@ -1,0 +1,268 @@
+attack_technique: T1619
+display_name: Cloud Storage Object Discovery
+tactics:
+  - discovery
+description: Adversaries list buckets, containers and objects in cloud storage, with stolen credentials or anonymously,
+  to find data worth stealing and misconfigured public storage.
+defenses:
+  - Least-privilege storage roles and disabling shared-key access where possible.
+  - Blocking anonymous access at the account level.
+  - Alerting on listing bursts and ListKeys calls from unusual identities or addresses.
+tests:
+  - id: f324cf9c-d2cd-48b0-9fb9-ffd7057472c3
+    name: S3 buckets and objects listed with the AWS CLI
+    description: Lists every S3 bucket the configured identity can see and the first objects in each, with the AWS
+      CLI.
+    source:
+      type: art
+      art_guid: 3c7094f8-71ec-4917-aeb8-a633d7ec4ef5
+      art_name: AWS S3 Enumeration
+      changes: Iterates over bucket names correctly (ART quotes the list, so it asks for one bucket named after all
+        of them); lists at most max_objects objects per bucket; skipped when no AWS identity is configured; success
+        checks the bucket list was returned.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      max_objects:
+        description: Most objects to list per bucket.
+        type: string
+        default: '50'
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1
+        shell: sh
+        description: The AWS CLI is installed and an identity is configured (aws sts get-caller-identity works)
+    execute:
+      shell: sh
+      command: |
+        aws sts get-caller-identity --query Arn --output text || exit 1
+        buckets=$(aws s3api list-buckets --query "Buckets[].Name" --output text) || exit 1
+        n=0
+        for b in $buckets; do
+          n=$((n + 1)); echo "== $b"
+          aws s3api list-objects-v2 --bucket "$b" --max-items #{max_objects} --query "Contents[].Key" --output text || echo "(listing refused for $b)"
+        done
+        echo "$n buckets listed"
+    success_criteria: aws s3api list-buckets succeeds.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Bursts of storage listing calls from one identity: S3 ListBuckets and ListObjectsV2 in CloudTrail,
+        Azure ListKeys and container/blob list operations in the activity and storage logs; anonymous GETs with restype=container
+        from unknown addresses.'
+      false_positives: Backup, inventory and security posture tools list storage regularly; they run as known service
+        principals on a schedule.
+    references:
+      - https://attack.mitre.org/techniques/T1619/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1619/T1619.yaml
+
+  - id: 76bad3e4-8502-410f-9599-fd80c1a93e75
+    name: Azure storage accounts, shares, containers, blobs, tables and queues listed with shared keys
+    description: Lists every storage account in the signed-in subscription with the Azure CLI and, where shared-key
+      access is allowed, fetches the account's connection string (its key) to list file shares, containers, blobs,
+      tables and queues, then saves the inventory to a CSV.
+    source:
+      type: art
+      art_guid: 070322a4-2c60-4c50-8ffb-c450a34fe7bf
+      art_name: Azure - Enumerate Storage Account Objects via Shared Key authorization using Azure CLI
+      changes: Uses the existing az login session instead of opening an interactive login, and checks for the Azure
+        CLI (ART checks for the Az PowerShell module, which this test does not use); lists at most max_items blobs
+        per container; fixes ART's queue loop that prints table names; connection strings are never printed; success
+        checks the account list was returned; cleanup is verified.
+    platforms:
+      - azure
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      output_file:
+        description: Inventory CSV.
+        type: path
+        default: $env:TEMP\simtest-T1619_storage_account_objects.csv
+      max_items:
+        description: Most blobs to list per container.
+        type: string
+        default: '50'
+    dependencies:
+      - check: az account show --output none 2>$null; if ($LASTEXITCODE -eq 0) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The Azure CLI is installed and signed in (az account show works)
+    execute:
+      shell: powershell
+      command: |
+        $ErrorActionPreference = "Continue"
+        $accounts = az storage account list --query "[].{name:name, resourceGroup:resourceGroup}" --output json | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $rows = @()
+        function Add-Row($a, $share, $container, $blob, $table, $queue) { $script:rows += [pscustomobject]@{ ResourceGroup = $a.resourceGroup; StorageAccountName = $a.name; FileShareName = $share; ContainerName = $container; BlobName = $blob; TableName = $table; QueueName = $queue } }
+        foreach ($a in $accounts) {
+          Write-Output "Found storage account $($a.name)"
+          Add-Row $a "" "" "" "" ""
+          $shared = az storage account show --name $a.name --resource-group $a.resourceGroup --query "allowSharedKeyAccess"
+          if ($shared -eq "false") { Write-Output "  shared key access is disabled"; continue }
+          $cs = az storage account show-connection-string --name $a.name --resource-group $a.resourceGroup --query connectionString --output tsv
+          foreach ($s in (az storage share list --connection-string $cs --query "[].name" --output json | ConvertFrom-Json)) { Write-Output "  file share: $s"; Add-Row $a $s "" "" "" "" }
+          foreach ($c in (az storage container list --connection-string $cs --query "[].name" --output json | ConvertFrom-Json)) {
+            Write-Output "  container: $c"; Add-Row $a "" $c "" "" ""
+            foreach ($b in (az storage blob list --connection-string $cs --container-name $c --num-results #{max_items} --query "[].name" --output json | ConvertFrom-Json)) { Add-Row $a "" $c $b "" "" }
+          }
+          foreach ($t in (az storage table list --connection-string $cs --query "[].name" --output json | ConvertFrom-Json)) { Write-Output "  table: $t"; Add-Row $a "" "" "" $t "" }
+          foreach ($q in (az storage queue list --connection-string $cs --query "[].name" --output json | ConvertFrom-Json)) { Write-Output "  queue: $q"; Add-Row $a "" "" "" "" $q }
+        }
+        $rows | Export-Csv -Path "#{output_file}" -NoTypeInformation
+        Write-Output "$(@($accounts).Count) storage accounts, $($rows.Count) objects listed"
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: az storage account list succeeds; the inventory CSV is written.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item -Path "#{output_file}" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{output_file}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Bursts of storage listing calls from one identity: S3 ListBuckets and ListObjectsV2 in CloudTrail,
+        Azure ListKeys and container/blob list operations in the activity and storage logs; anonymous GETs with restype=container
+        from unknown addresses.'
+      false_positives: Backup, inventory and security posture tools list storage regularly; they run as known service
+        principals on a schedule.
+    references:
+      - https://attack.mitre.org/techniques/T1619/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1619/T1619.yaml
+
+  - id: 8a617910-14a9-4dc5-bec6-7fac667c99a8
+    name: Anonymous read attempted on an Azure storage URL
+    description: Requests an Azure blob storage URL without credentials and records the answer, to see whether the
+      account, container or blob allows anonymous access.
+    source:
+      type: art
+      art_guid: 146af1f1-b74e-4aa7-9895-505eb559b4b0
+      art_name: Azure - Scan for Anonymous Access to Azure Storage (Powershell)
+      changes: Reads the error body the same way in Windows PowerShell and PowerShell 7 (ART's catch only works in
+        Windows PowerShell); set base_name to an account of yours; success checks the answer was recorded; cleanup
+        is verified.
+    platforms:
+      - azure
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      base_name:
+        description: Storage account name (use one of yours).
+        type: string
+        default: T1619Test2
+      output_file:
+        description: Result file.
+        type: path
+        default: $env:TEMP\simtest-T1619Test2.txt
+      container_name:
+        description: Container (empty for the account).
+        type: string
+        default: ''
+      blob_name:
+        description: Blob (empty for the container).
+        type: string
+        default: ''
+    execute:
+      shell: powershell
+      command: |
+        $url = "https://#{base_name}.blob.core.windows.net/#{container_name}/#{blob_name}"
+        try { $r = Invoke-WebRequest -Uri $url -Method Get -UseBasicParsing -ErrorAction Stop; $body = "HTTP $([int]$r.StatusCode): anonymous access allowed" }
+        catch { if ($_.ErrorDetails.Message) { $body = $_.ErrorDetails.Message } elseif ($_.Exception.Response) { $body = "HTTP $([int]$_.Exception.Response.StatusCode)" } else { $body = "The storage account could not be anonymously accessed (no answer: $($_.Exception.Message))" } }
+        "Response received for $url : $body" | Out-File -FilePath "#{output_file}" -Append
+        Get-Content "#{output_file}" -Tail 1
+        if (-not (Test-Path "#{output_file}")) { exit 1 }
+        exit 0
+    success_criteria: The answer for the URL is recorded.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item -Path "#{output_file}" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{output_file}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Bursts of storage listing calls from one identity: S3 ListBuckets and ListObjectsV2 in CloudTrail,
+        Azure ListKeys and container/blob list operations in the activity and storage logs; anonymous GETs with restype=container
+        from unknown addresses.'
+      false_positives: Backup, inventory and security posture tools list storage regularly; they run as known service
+        principals on a schedule.
+    references:
+      - https://attack.mitre.org/techniques/T1619/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1619/T1619.yaml
+
+  - id: 95efc827-d52b-48cc-ba3b-c1a9caab0ea4
+    name: Azure storage accounts and public containers guessed with MicroBurst
+    description: Uses NetSPI MicroBurst's Invoke-EnumerateAzureBlobs to guess storage account names from a base word
+      over DNS, then guesses container names and lists files in any that allow anonymous access.
+    source:
+      type: art
+      art_guid: 3dab4bcc-667f-4459-aea7-4162dd2d6590
+      art_name: Azure - Enumerate Azure Blobs with MicroBurst
+      changes: 'The script and word list come from the hash-pinned manifest (ART downloads them at run time); base
+        has no default (ART''s default, secure, probes other organisations'' storage accounts): set it to your organisation''s
+        naming prefix; runs on Windows (the script uses Resolve-DnsName); success checks the enumeration completed;
+        cleanup is verified.'
+    platforms:
+      - azure
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      base:
+        description: 'Base name to build guesses from: your organisation''s storage-account prefix. Required.'
+        type: string
+        default: ''
+      output_file:
+        description: Result file.
+        type: path
+        default: $env:TEMP\simtest-T1619Test1.txt
+    dependencies:
+      - tool: microburst-enumerate-blobs
+      - tool: microburst-permutations
+      - check: if ("#{base}" -and (Get-Command Resolve-DnsName -ErrorAction SilentlyContinue)) { exit 0 } else { exit
+          1 }
+        shell: powershell
+        description: base is set and Resolve-DnsName is available (Windows)
+    execute:
+      shell: powershell
+      command: |
+        Import-Module "#{tool:microburst-enumerate-blobs}" -Force
+        try { Invoke-EnumerateAzureBlobs -Base "#{base}" -Permutations "#{tool:microburst-permutations}" -Folders "#{tool:microburst-permutations}" -OutputFile "#{output_file}" } catch { Write-Error $_; exit 1 }
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: Invoke-EnumerateAzureBlobs completes; any storage accounts and public containers found are listed.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item -Path "#{output_file}" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{output_file}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Bursts of storage listing calls from one identity: S3 ListBuckets and ListObjectsV2 in CloudTrail,
+        Azure ListKeys and container/blob list operations in the activity and storage logs; anonymous GETs with restype=container
+        from unknown addresses. Many DNS lookups for <word>.blob.core.windows.net from one host.'
+      false_positives: Backup, inventory and security posture tools list storage regularly; they run as known service
+        principals on a schedule.
+    references:
+      - https://attack.mitre.org/techniques/T1619/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1619/T1619.yaml

@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 145 |
+| Curated | 161 |
 | In progress | 0 |
 | Drafted | 0 |
-| Not started | 208 |
+| Not started | 192 |
 | No ART coverage | 353 |
-| ART tests ported or excluded | 1547 / 1950 |
+| ART tests ported or excluded | 1611 / 1950 |
 | Original tests (beyond ART) | 1 |
-| Tests lab validated | 0 / 1527 |
+| Tests lab validated | 0 / 1588 |
 
 ## By tactic
 
@@ -24,18 +24,18 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | reconnaissance | 46 | 0 | 2 |
 | resource-development | 51 | 0 | 0 |
 | initial-access | 22 | 1 | 15 |
-| execution | 66 | 15 | 48 |
-| persistence | 113 | 19 | 113 |
-| privilege-escalation | 96 | 20 | 104 |
-| stealth | 151 | 38 | 90 |
-| defense-impairment | 57 | 14 | 30 |
-| credential-access | 68 | 17 | 57 |
-| discovery | 49 | 27 | 25 |
+| execution | 66 | 16 | 44 |
+| persistence | 113 | 25 | 89 |
+| privilege-escalation | 96 | 24 | 88 |
+| stealth | 151 | 40 | 82 |
+| defense-impairment | 57 | 15 | 26 |
+| credential-access | 68 | 20 | 45 |
+| discovery | 49 | 29 | 17 |
 | lateral-movement | 23 | 2 | 20 |
-| collection | 41 | 5 | 28 |
+| collection | 41 | 6 | 24 |
 | command-and-control | 45 | 7 | 20 |
-| exfiltration | 20 | 3 | 13 |
-| impact | 33 | 6 | 6 |
+| exfiltration | 20 | 4 | 9 |
+| impact | 33 | 7 | 2 |
 
 ## Techniques
 
@@ -235,7 +235,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1110.001](simulations/T1110.001/T1110.001.md) | Brute Force: Password Guessing | Curated | 8 | 7 | 1 | 0 | 0 | 0/7 |
 | T1110.002 | Brute Force: Password Cracking | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1110.003](simulations/T1110.003/T1110.003.md) | Brute Force: Password Spraying | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
-| T1110.004 | Brute Force: Credential Stuffing | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1110.004](simulations/T1110.004/T1110.004.md) | Brute Force: Credential Stuffing | Curated | 4 | 3 | 1 | 0 | 0 | 0/3 |
 | T1111 | Multi-Factor Authentication Interception | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1112](simulations/T1112/T1112.md) | Modify Registry | Curated | 92 | 92 | 0 | 0 | 0 | 0/92 |
 | [T1113](simulations/T1113/T1113.md) | Screen Capture | Curated | 10 | 8 | 2 | 0 | 0 | 0/8 |
@@ -245,7 +245,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1114.003 | Email Collection: Email Forwarding Rule | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1115](simulations/T1115/T1115.md) | Clipboard Data | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1119](simulations/T1119/T1119.md) | Automated Collection | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
-| T1120 | Peripheral Device Discovery | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1120](simulations/T1120/T1120.md) | Peripheral Device Discovery | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1123 | Audio Capture | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | [T1124](simulations/T1124/T1124.md) | System Time Discovery | Curated | 6 | 6 | 0 | 0 | 0 | 0/6 |
 | T1125 | Video Capture | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -277,7 +277,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1137.005](simulations/T1137.005/T1137.005.md) | Office Application Startup: Outlook Rules | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1137.006](simulations/T1137.006/T1137.006.md) | Office Application Startup: Add-ins | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1140](simulations/T1140/T1140.md) | Deobfuscate/Decode Files or Information | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
-| T1176 | Software Extensions | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1176](simulations/T1176/T1176.md) | Software Extensions | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1176.001 | Software Extensions: Browser Extensions | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1176.002 | Software Extensions: IDE Extensions | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1185 | Browser Session Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -288,7 +288,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1195.001 | Supply Chain Compromise: Compromise Software Dependencies and Development Tools | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1195.002 | Supply Chain Compromise: Compromise Software Supply Chain | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1195.003 | Supply Chain Compromise: Compromise Hardware Supply Chain | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1197 | BITS Jobs | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1197](simulations/T1197/T1197.md) | BITS Jobs | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1199 | Trusted Relationship | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1200 | Hardware Additions | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1201](simulations/T1201/T1201.md) | Password Policy Discovery | Curated | 12 | 12 | 0 | 0 | 0 | 0/12 |
@@ -337,7 +337,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1219.001 | Remote Access Tools: IDE Tunneling | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1219.002 | Remote Access Tools: Remote Desktop Software | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1219.003 | Remote Access Tools: Remote Access Hardware | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1220 | XSL Script Processing | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1220](simulations/T1220/T1220.md) | XSL Script Processing | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1221 | Template Injection | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1222 | File and Directory Permissions Modification | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | [T1222.001](simulations/T1222.001/T1222.001.md) | File and Directory Permissions Modification: Windows Permissions | Curated | 6 | 6 | 0 | 0 | 0 | 0/6 |
@@ -355,7 +355,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1489](simulations/T1489/T1489.md) | Service Stop | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
 | [T1490](simulations/T1490/T1490.md) | Inhibit System Recovery | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
 | T1491 | Defacement | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1491.001 | Defacement: Internal Defacement | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1491.001](simulations/T1491.001/T1491.001.md) | Defacement: Internal Defacement | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1491.002 | Defacement: External Defacement | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1495 | Firmware Corruption | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1496 | Resource Hijacking | Not started | 2 | 0 | 0 | 0 | 0 | - |
@@ -404,14 +404,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1542.005 | Pre-OS Boot: TFTP Boot | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1543 | Create or Modify System Process | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1543.001 | Create or Modify System Process: Launch Agent | Not started | 3 | 0 | 0 | 0 | 0 | - |
-| T1543.002 | Create or Modify System Process: Systemd Service | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1543.002](simulations/T1543.002/T1543.002.md) | Create or Modify System Process: Systemd Service | Curated | 4 | 3 | 1 | 0 | 0 | 0/3 |
 | [T1543.003](simulations/T1543.003/T1543.003.md) | Create or Modify System Process: Windows Service | Curated | 6 | 6 | 0 | 0 | 0 | 0/6 |
 | T1543.004 | Create or Modify System Process: Launch Daemon | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1543.005 | Create or Modify System Process: Container Service | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1546](simulations/T1546/T1546.md) | Event Triggered Execution | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
 | T1546.001 | Event Triggered Execution: Change Default File Association | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1546.002 | Event Triggered Execution: Screensaver | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1546.003 | Event Triggered Execution: Windows Management Instrumentation Event Subscription | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1546.003](simulations/T1546.003/T1546.003.md) | Event Triggered Execution: Windows Management Instrumentation Event Subscription | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | [T1546.004](simulations/T1546.004/T1546.004.md) | Event Triggered Execution: Unix Shell Configuration Modification | Curated | 7 | 7 | 0 | 0 | 0 | 0/7 |
 | [T1546.005](simulations/T1546.005/T1546.005.md) | Event Triggered Execution: Trap | Curated | 5 | 3 | 2 | 0 | 0 | 0/3 |
 | T1546.006 | Event Triggered Execution: LC_LOAD_DYLIB Addition | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -423,7 +423,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1546.012 | Event Triggered Execution: Image File Execution Options Injection | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1546.013 | Event Triggered Execution: PowerShell Profile | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1546.014 | Event Triggered Execution: Emond | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1546.015 | Event Triggered Execution: Component Object Model Hijacking | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1546.015](simulations/T1546.015/T1546.015.md) | Event Triggered Execution: Component Object Model Hijacking | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1546.016 | Event Triggered Execution: Installer Packages | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1546.017 | Event Triggered Execution: Udev Rules | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1546.018](simulations/T1546.018/T1546.018.md) | Event Triggered Execution: Python Startup Hooks | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
@@ -433,7 +433,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1547.003 | Boot or Logon Autostart Execution: Time Providers | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | [T1547.004](simulations/T1547.004/T1547.004.md) | Boot or Logon Autostart Execution: Winlogon Helper DLL | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1547.005 | Boot or Logon Autostart Execution: Security Support Provider | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1547.006 | Boot or Logon Autostart Execution: Kernel Modules and Extensions | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1547.006](simulations/T1547.006/T1547.006.md) | Boot or Logon Autostart Execution: Kernel Modules and Extensions | Curated | 4 | 3 | 1 | 0 | 0 | 0/3 |
 | T1547.007 | Boot or Logon Autostart Execution: Re-opened Applications | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1547.008 | Boot or Logon Autostart Execution: LSASS Driver | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1547.009 | Boot or Logon Autostart Execution: Shortcut Modification | Not started | 2 | 0 | 0 | 0 | 0 | - |
@@ -457,7 +457,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1552 | Unsecured Credentials | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | [T1552.001](simulations/T1552.001/T1552.001.md) | Unsecured Credentials: Credentials In Files | Curated | 32 | 32 | 0 | 0 | 0 | 0/32 |
 | T1552.002 | Unsecured Credentials: Credentials in Registry | Not started | 2 | 0 | 0 | 0 | 0 | - |
-| T1552.003 | Unsecured Credentials: Shell History | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1552.003](simulations/T1552.003/T1552.003.md) | Unsecured Credentials: Shell History | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | [T1552.004](simulations/T1552.004/T1552.004.md) | Unsecured Credentials: Private Keys | Curated | 17 | 17 | 0 | 0 | 0 | 0/17 |
 | T1552.005 | Unsecured Credentials: Cloud Instance Metadata API | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1552.006 | Unsecured Credentials: Group Policy Preferences | Not started | 2 | 0 | 0 | 0 | 0 | - |
@@ -468,11 +468,11 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1553.002 | Subvert Trust Controls: Code Signing | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1553.003 | Subvert Trust Controls: SIP and Trust Provider Hijacking | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1553.004](simulations/T1553.004/T1553.004.md) | Subvert Trust Controls: Install Root Certificate | Curated | 7 | 6 | 1 | 0 | 0 | 0/6 |
-| T1553.005 | Subvert Trust Controls: Mark-of-the-Web Bypass | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1553.005](simulations/T1553.005/T1553.005.md) | Subvert Trust Controls: Mark-of-the-Web Bypass | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1553.006 | Subvert Trust Controls: Code Signing Policy Modification | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | T1554 | Compromise Host Software Binary | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1555](simulations/T1555/T1555.md) | Credentials from Password Stores | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
-| T1555.001 | Credentials from Password Stores: Keychain | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1555.001](simulations/T1555.001/T1555.001.md) | Credentials from Password Stores: Keychain | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1555.002 | Credentials from Password Stores: Securityd Memory | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1555.003](simulations/T1555.003/T1555.003.md) | Credentials from Password Stores: Credentials from Web Browsers | Curated | 18 | 18 | 0 | 0 | 0 | 0/18 |
 | T1555.004 | Credentials from Password Stores: Windows Credential Manager | Not started | 2 | 0 | 0 | 0 | 0 | - |
@@ -505,7 +505,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1559.003 | Inter-Process Communication: XPC Services | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1560 | Archive Collected Data | Not started | 1 | 0 | 0 | 0 | 0 | - |
 | [T1560.001](simulations/T1560.001/T1560.001.md) | Archive Collected Data: Archive via Utility | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
-| T1560.002 | Archive Collected Data: Archive via Library | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1560.002](simulations/T1560.002/T1560.002.md) | Archive Collected Data: Archive via Library | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1560.003 | Archive Collected Data: Archive via Custom Method | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1561 | Disk Wipe | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1561.001 | Disk Wipe: Disk Content Wipe | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -541,7 +541,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1567.001 | Exfiltration Over Web Service: Exfiltration to Code Repository | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1567.002 | Exfiltration Over Web Service: Exfiltration to Cloud Storage | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | T1567.003 | Exfiltration Over Web Service: Exfiltration to Text Storage Sites | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1567.004 | Exfiltration Over Web Service: Exfiltration Over Webhook | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1567.004](simulations/T1567.004/T1567.004.md) | Exfiltration Over Web Service: Exfiltration Over Webhook | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1568 | Dynamic Resolution | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1568.001 | Dynamic Resolution: Fast Flux DNS | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1568.002 | Dynamic Resolution: Domain Generation Algorithms | Not started | 1 | 0 | 0 | 0 | 0 | - |
@@ -689,7 +689,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1614 | System Location Discovery | Not started | 2 | 0 | 0 | 0 | 0 | - |
 | [T1614.001](simulations/T1614.001/T1614.001.md) | System Location Discovery: System Language Discovery | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | [T1615](simulations/T1615/T1615.md) | Group Policy Discovery | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
-| T1619 | Cloud Storage Object Discovery | Not started | 4 | 0 | 0 | 0 | 0 | - |
+| [T1619](simulations/T1619/T1619.md) | Cloud Storage Object Discovery | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1620 | Reflective Code Loading | Not started | 3 | 0 | 0 | 0 | 0 | - |
 | T1621 | Multi-Factor Authentication Request Generation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1622 | Debugger Evasion | Not started | 1 | 0 | 0 | 0 | 0 | - |

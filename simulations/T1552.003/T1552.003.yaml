@@ -1,0 +1,239 @@
+attack_technique: T1552.003
+display_name: 'Unsecured Credentials: Shell History'
+tactics:
+  - credential-access
+description: Adversaries search shell and client history files for passwords typed on the command line (mysql -p,
+  sshpass, curl -u, export TOKEN=...).
+defenses:
+  - Keeping secrets off command lines (prompts, credential helpers, environment files with restricted permissions).
+  - HISTIGNORE or HISTCONTROL settings for commands that take secrets, and rotating secrets found in history.
+tests:
+  - id: de8ead5b-93f1-447c-ac60-dad1e27dd159
+    name: Bash history searched for passwords
+    description: Searches the user's .bash_history for lines with pass, -p or ssh.
+    source:
+      type: art
+      art_guid: 3cfde62b-7c33-4b26-a61e-755d6131c8ce
+      art_name: Search Through Bash History
+      changes: The matches go to a file only the user can read and are kept out of reports (ART writes them to a world-readable
+        file in /tmp); skipped when the history file does not exist; success checks the search ran (finding nothing
+        is still a run).
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      bash_history_grep_args:
+        description: grep patterns.
+        type: string
+        default: -e '-p ' -e 'pass' -e 'ssh'
+      bash_history_filename:
+        description: History file.
+        type: path
+        default: $HOME/.bash_history
+    dependencies:
+      - check: '[ -r "#{bash_history_filename}" ]'
+        shell: sh
+        description: The history file exists and is readable
+    sensitive_output: true
+    execute:
+      shell: sh
+      command: |
+        H="#{bash_history_filename}"
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1552.003" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1552.003"
+        grep #{bash_history_grep_args} "$H" > "${TMPDIR:-/tmp}/simtest-T1552.003"/loot.txt
+        rc=$?
+        [ "$rc" -le 1 ] || exit 1
+        echo "searched $H: $(wc -l < "${TMPDIR:-/tmp}/simtest-T1552.003"/loot.txt | tr -d ' ') matching lines saved to a private file"
+    success_criteria: grep read the history file.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1552.003"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1552.003" ]'
+    analyst_notes:
+      triage: Reads of other shells' history files (.bash_history, .zsh_history, .history, .mysql_history) by grep,
+        cat or scripts, especially searching for pass, -p or ssh.
+      false_positives: Users searching their own history; the signal is a search for secrets, or one user reading
+        another's history.
+    references:
+      - https://attack.mitre.org/techniques/T1552/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.003/T1552.003.yaml
+
+  - id: cb74d497-85e8-4d95-9f42-0e70b5eb8553
+    name: sh history searched for passwords
+    description: Searches the user's .history (sh, ksh) for lines with pass, -p or ssh.
+    source:
+      type: art
+      art_guid: d87d3b94-05b4-40f2-a80f-99864ffa6803
+      art_name: Search Through sh History
+      changes: The matches go to a file only the user can read and are kept out of reports (ART writes them to a world-readable
+        file in /tmp); skipped when the history file does not exist; success checks the search ran (finding nothing
+        is still a run). ART writes the matches to ~/loot.txt and never removes them.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      sh_history_grep_args:
+        description: grep patterns.
+        type: string
+        default: -e '-p ' -e 'pass' -e 'ssh'
+      sh_history_filename:
+        description: History file.
+        type: path
+        default: $HOME/.history
+    dependencies:
+      - check: '[ -r "#{sh_history_filename}" ]'
+        shell: sh
+        description: The history file exists and is readable
+    sensitive_output: true
+    execute:
+      shell: sh
+      command: |
+        H="#{sh_history_filename}"
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1552.003" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1552.003"
+        grep #{sh_history_grep_args} "$H" > "${TMPDIR:-/tmp}/simtest-T1552.003"/loot.txt
+        rc=$?
+        [ "$rc" -le 1 ] || exit 1
+        echo "searched $H: $(wc -l < "${TMPDIR:-/tmp}/simtest-T1552.003"/loot.txt | tr -d ' ') matching lines saved to a private file"
+    success_criteria: grep read the history file.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1552.003"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1552.003" ]'
+    analyst_notes:
+      triage: Reads of other shells' history files (.bash_history, .zsh_history, .history, .mysql_history) by grep,
+        cat or scripts, especially searching for pass, -p or ssh.
+      false_positives: Users searching their own history; the signal is a search for secrets, or one user reading
+        another's history.
+    references:
+      - https://attack.mitre.org/techniques/T1552/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.003/T1552.003.yaml
+
+  - id: d05f75e1-c5c4-4e14-873a-10a829c4c35e
+    name: zsh history searched for passwords
+    description: Searches the user's .zsh_history for lines with pass, -p or ssh.
+    source:
+      type: art
+      art_guid: 8f2765a8-e795-438b-a102-5e25a7adcce1
+      art_name: Search Through Zsh History
+      changes: The matches go to a file only the user can read and are kept out of reports (ART writes them to a world-readable
+        file in /tmp); skipped when the history file does not exist; success checks the search ran (finding nothing
+        is still a run).
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      zsh_history_grep_args:
+        description: grep patterns.
+        type: string
+        default: -e '-p ' -e 'pass' -e 'ssh'
+      zsh_history_filename:
+        description: History file.
+        type: path
+        default: $HOME/.zsh_history
+    dependencies:
+      - check: '[ -r "#{zsh_history_filename}" ]'
+        shell: sh
+        description: The history file exists and is readable
+    sensitive_output: true
+    execute:
+      shell: sh
+      command: |
+        H="#{zsh_history_filename}"
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1552.003" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1552.003"
+        grep #{zsh_history_grep_args} "$H" > "${TMPDIR:-/tmp}/simtest-T1552.003"/loot.txt
+        rc=$?
+        [ "$rc" -le 1 ] || exit 1
+        echo "searched $H: $(wc -l < "${TMPDIR:-/tmp}/simtest-T1552.003"/loot.txt | tr -d ' ') matching lines saved to a private file"
+    success_criteria: grep read the history file.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1552.003"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1552.003" ]'
+    analyst_notes:
+      triage: Reads of other shells' history files (.bash_history, .zsh_history, .history, .mysql_history) by grep,
+        cat or scripts, especially searching for pass, -p or ssh.
+      false_positives: Users searching their own history; the signal is a search for secrets, or one user reading
+        another's history.
+    references:
+      - https://attack.mitre.org/techniques/T1552/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.003/T1552.003.yaml
+
+  - id: 6c310a62-6559-437e-9650-01c199949865
+    name: MySQL client history searched for passwords
+    description: Searches the user's .mysql_history for lines with pass.
+    source:
+      type: art
+      art_guid: ce64e135-f186-4c4a-85da-75f6ef71e46f
+      art_name: Search Through SQL History
+      changes: The matches go to a file only the user can read and are kept out of reports (ART writes them to a world-readable
+        file in /tmp); skipped when the history file does not exist; success checks the search ran (finding nothing
+        is still a run).
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      sql_history_grep_args:
+        description: grep patterns.
+        type: string
+        default: -e 'pass'
+      sql_history_filename:
+        description: History file.
+        type: path
+        default: $HOME/.mysql_history
+    dependencies:
+      - check: '[ -r "#{sql_history_filename}" ]'
+        shell: sh
+        description: The history file exists and is readable
+    sensitive_output: true
+    execute:
+      shell: sh
+      command: |
+        H="#{sql_history_filename}"
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1552.003" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1552.003"
+        grep #{sql_history_grep_args} "$H" > "${TMPDIR:-/tmp}/simtest-T1552.003"/loot.txt
+        rc=$?
+        [ "$rc" -le 1 ] || exit 1
+        echo "searched $H: $(wc -l < "${TMPDIR:-/tmp}/simtest-T1552.003"/loot.txt | tr -d ' ') matching lines saved to a private file"
+    success_criteria: grep read the history file.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1552.003"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1552.003" ]'
+    analyst_notes:
+      triage: Reads of other shells' history files (.bash_history, .zsh_history, .history, .mysql_history) by grep,
+        cat or scripts, especially searching for pass, -p or ssh.
+      false_positives: Users searching their own history; the signal is a search for secrets, or one user reading
+        another's history.
+    references:
+      - https://attack.mitre.org/techniques/T1552/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.003/T1552.003.yaml

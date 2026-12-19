@@ -1,0 +1,216 @@
+attack_technique: T1560.002
+display_name: 'Archive Collected Data: Archive via Library'
+tactics:
+  - collection
+description: Adversaries compress and archive collected data with programming-language libraries (Python's gzip,
+  bz2, zipfile, tarfile; .NET's System.IO.Compression) instead of command-line tools, which avoids process-based
+  detections for tar or zip.
+defenses:
+  - Script and interpreter logging (auditd execve, EDR command lines) that captures python -c one-liners.
+  - Watching for archives of sensitive paths appearing in temp folders before outbound transfers.
+tests:
+  - id: 516b6bc6-6fac-439f-a54e-ed6ea3ae0d75
+    name: File compressed with Python's gzip module
+    description: Compresses a file with Python's gzip library from a python -c one-liner.
+    source:
+      type: art
+      art_guid: 391f5298-b12d-4636-8482-35d9c17d53a8
+      art_name: Compressing data using GZip in Python (FreeBSD/Linux)
+      changes: The archive goes to a private folder instead of /tmp; also runs on macOS; success opens the archive
+        and compares it with the input; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      path_to_input_file:
+        description: File to archive.
+        type: path
+        default: /etc/passwd
+    dependencies:
+      - check: python3 -c 'import sys' >/dev/null 2>&1 || python -c 'import sys' >/dev/null 2>&1
+        shell: sh
+        description: Python works
+    execute:
+      shell: sh
+      command: |
+        PY=$(command -v python3 || command -v python) || exit 1
+        D="${TMPDIR:-/tmp}/simtest-T1560.002"
+        mkdir -p "$D" && chmod 700 "$D"
+        $PY -c "import gzip;input_file=open('#{path_to_input_file}', 'rb');content=input_file.read();input_file.close();output_file=gzip.GzipFile('$D/passwd.gz','wb',compresslevel=6);output_file.write(content);output_file.close();" || exit 1
+        $PY -c "import gzip,sys; sys.exit(0 if gzip.open('$D/passwd.gz','rb').read()==open('#{path_to_input_file}','rb').read() else 1)" || exit 1
+    success_criteria: The gzip archive decompresses to the input file.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1560.002"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1560.002" ]'
+    analyst_notes:
+      triage: Python, Perl or other interpreters writing gzip, bz2, zip or tar archives of sensitive files (/etc/passwd,
+        home folders) to temp folders, especially followed by network activity.
+      false_positives: Backup scripts and packaging tools use these libraries constantly; look at what is archived
+        and where it goes next.
+    references:
+      - https://attack.mitre.org/techniques/T1560/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.002/T1560.002.yaml
+
+  - id: e746ea06-b016-4c21-a830-73b81bdc9bc8
+    name: File compressed with Python's bz2 module
+    description: Compresses a file with Python's bz2 library from a python -c one-liner.
+    source:
+      type: art
+      art_guid: c75612b2-9de0-4d7c-879c-10d7b077072d
+      art_name: Compressing data using bz2 in Python (FreeBSD/Linux)
+      changes: The archive goes to a private folder instead of /tmp; also runs on macOS; success opens the archive
+        and compares it with the input; cleanup is verified. ART writes str() of the compressed bytes in text mode,
+        which is not a valid bz2 file; this writes the bytes.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      path_to_input_file:
+        description: File to archive.
+        type: path
+        default: /etc/passwd
+    dependencies:
+      - check: python3 -c 'import sys' >/dev/null 2>&1 || python -c 'import sys' >/dev/null 2>&1
+        shell: sh
+        description: Python works
+    execute:
+      shell: sh
+      command: |
+        PY=$(command -v python3 || command -v python) || exit 1
+        D="${TMPDIR:-/tmp}/simtest-T1560.002"
+        mkdir -p "$D" && chmod 700 "$D"
+        $PY -c "import bz2;input_file=open('#{path_to_input_file}','rb');content=input_file.read();input_file.close();bz2content=bz2.compress(content,compresslevel=9);output_file=open('$D/passwd.bz2','wb');output_file.write(bz2content);output_file.close();" || exit 1
+        $PY -c "import bz2,sys; sys.exit(0 if bz2.decompress(open('$D/passwd.bz2','rb').read())==open('#{path_to_input_file}','rb').read() else 1)" || exit 1
+    success_criteria: The bz2 archive decompresses to the input file.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1560.002"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1560.002" ]'
+    analyst_notes:
+      triage: Python, Perl or other interpreters writing gzip, bz2, zip or tar archives of sensitive files (/etc/passwd,
+        home folders) to temp folders, especially followed by network activity.
+      false_positives: Backup scripts and packaging tools use these libraries constantly; look at what is archived
+        and where it goes next.
+    references:
+      - https://attack.mitre.org/techniques/T1560/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.002/T1560.002.yaml
+
+  - id: d61cb1a2-6e89-4f85-bb3f-e8e86505e98c
+    name: File archived with Python's zipfile module
+    description: Adds a file to a zip archive with Python's zipfile library from a python -c one-liner.
+    source:
+      type: art
+      art_guid: 001a042b-859f-44d9-bf81-fd1c4e2200b0
+      art_name: Compressing data using zipfile in Python (FreeBSD/Linux)
+      changes: The archive goes to a private folder instead of /tmp; also runs on macOS; success opens the archive
+        and compares it with the input; cleanup is verified.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      path_to_input_file:
+        description: File to archive.
+        type: path
+        default: /etc/passwd
+    dependencies:
+      - check: python3 -c 'import sys' >/dev/null 2>&1 || python -c 'import sys' >/dev/null 2>&1
+        shell: sh
+        description: Python works
+    execute:
+      shell: sh
+      command: |
+        PY=$(command -v python3 || command -v python) || exit 1
+        D="${TMPDIR:-/tmp}/simtest-T1560.002"
+        mkdir -p "$D" && chmod 700 "$D"
+        $PY -c "from zipfile import ZipFile; ZipFile('$D/passwd.zip', mode='w').write('#{path_to_input_file}')" || exit 1
+        $PY -c "import sys; from zipfile import ZipFile; z=ZipFile('$D/passwd.zip'); sys.exit(0 if z.read(z.namelist()[0])==open('#{path_to_input_file}','rb').read() else 1)" || exit 1
+    success_criteria: The zip archive holds the input file unchanged.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1560.002"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1560.002" ]'
+    analyst_notes:
+      triage: Python, Perl or other interpreters writing gzip, bz2, zip or tar archives of sensitive files (/etc/passwd,
+        home folders) to temp folders, especially followed by network activity.
+      false_positives: Backup scripts and packaging tools use these libraries constantly; look at what is archived
+        and where it goes next.
+    references:
+      - https://attack.mitre.org/techniques/T1560/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.002/T1560.002.yaml
+
+  - id: 6f0dacd1-2ef1-462e-8e0a-ea08db8bd1ba
+    name: File archived with Python's tarfile module
+    description: Adds a file to a gzip-compressed tar archive with Python's tarfile library from a python -c one-liner.
+    source:
+      type: art
+      art_guid: e86f1b4b-fcc1-4a2a-ae10-b49da01458db
+      art_name: Compressing data using tarfile in Python (FreeBSD/Linux)
+      changes: The archive goes to a private folder instead of /tmp; also runs on macOS; success opens the archive
+        and compares it with the input; cleanup is verified. ART names the file .tar.gz but writes an uncompressed
+        tar; this compresses it.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      path_to_input_file:
+        description: File to archive.
+        type: path
+        default: /etc/passwd
+    dependencies:
+      - check: python3 -c 'import sys' >/dev/null 2>&1 || python -c 'import sys' >/dev/null 2>&1
+        shell: sh
+        description: Python works
+    execute:
+      shell: sh
+      command: |
+        PY=$(command -v python3 || command -v python) || exit 1
+        D="${TMPDIR:-/tmp}/simtest-T1560.002"
+        mkdir -p "$D" && chmod 700 "$D"
+        $PY -c "import tarfile; output_file = tarfile.open('$D/passwd.tar.gz','w:gz'); output_file.add('#{path_to_input_file}'); output_file.close()" || exit 1
+        $PY -c "import sys,tarfile; t=tarfile.open('$D/passwd.tar.gz'); m=t.getmembers()[0]; sys.exit(0 if t.extractfile(m).read()==open('#{path_to_input_file}','rb').read() else 1)" || exit 1
+    success_criteria: The tar archive holds the input file unchanged.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1560.002"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1560.002" ]'
+    analyst_notes:
+      triage: Python, Perl or other interpreters writing gzip, bz2, zip or tar archives of sensitive files (/etc/passwd,
+        home folders) to temp folders, especially followed by network activity.
+      false_positives: Backup scripts and packaging tools use these libraries constantly; look at what is archived
+        and where it goes next.
+    references:
+      - https://attack.mitre.org/techniques/T1560/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560.002/T1560.002.yaml

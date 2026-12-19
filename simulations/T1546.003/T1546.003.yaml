@@ -1,0 +1,268 @@
+attack_technique: T1546.003
+display_name: 'Event Triggered Execution: Windows Management Instrumentation Event Subscription'
+tactics:
+  - persistence
+  - privilege-escalation
+description: 'Adversaries register permanent WMI event subscriptions (a filter, a consumer and a binding) so that
+  WMI runs their command or script as SYSTEM whenever an event happens: a time of day, a time after boot, a process
+  starting.'
+defenses:
+  - Auditing root\subscription regularly and alerting on new filters, consumers and bindings (Sysmon 19-21).
+  - Restricting remote WMI and administrator rights.
+  - Alerting on scrcons.exe and on WmiPrvSE.exe starting shells or PowerShell.
+tests:
+  - id: 2fcb82bb-89db-4886-916d-494c093a160a
+    name: WMI subscription with a CommandLineEventConsumer (Notepad at boot)
+    description: 'Registers a permanent WMI event subscription: a filter that fires 4 to 5 minutes after boot, a
+      CommandLineEventConsumer that runs Notepad, and the binding between them.'
+    source:
+      type: art
+      art_guid: 3c64f177-28e2-49eb-a799-d767b24dd1e0
+      art_name: Persistence via WMI Event Subscription - CommandLineEventConsumer
+      changes: Uses SimTest names; skipped if objects with those names exist; cleanup removes the binding, consumer
+        and filter and verifies they are gone; success checks all three objects exist (the consumer only fires after
+        a reboot, so nothing runs during the test).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'SimTest-WMIPersistence-CommandLineEventConsumer'"
+          -ErrorAction SilentlyContinue) -or (Get-CimInstance -Namespace root/subscription -ClassName CommandLineEventConsumer
+          -Filter "Name = 'SimTest-WMIPersistence-CommandLineEventConsumer'" -ErrorAction SilentlyContinue)) { exit
+          1 } else { exit 0 }
+        shell: powershell
+        description: No WMI filter or consumer with the test's names exists yet (the test never replaces one)
+    execute:
+      shell: powershell
+      command: |
+        $filter = New-CimInstance -Namespace root/subscription -ClassName __EventFilter -Property @{Name = "SimTest-WMIPersistence-CommandLineEventConsumer"; EventNameSpace = "root\cimv2"; QueryLanguage = "WQL"; Query = "SELECT * FROM __InstanceModificationEvent WITHIN 60 WHERE TargetInstance ISA 'Win32_PerfFormattedData_PerfOS_System' AND TargetInstance.SystemUpTime >= 240 AND TargetInstance.SystemUpTime < 325"}
+        $consumer = New-CimInstance -Namespace root/subscription -ClassName CommandLineEventConsumer -Property @{Name = "SimTest-WMIPersistence-CommandLineEventConsumer"; CommandLineTemplate = "$($env:SystemRoot)\System32\notepad.exe"}
+        New-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -Property @{Filter = [ref]$filter; Consumer = [ref]$consumer} | Out-Null
+        $b = @(Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding | Where-Object { $_.Filter.Name -eq "SimTest-WMIPersistence-CommandLineEventConsumer" })
+        if ($b.Count -lt 1) { Write-Error "no binding for SimTest-WMIPersistence-CommandLineEventConsumer"; exit 1 }
+        exit 0
+    success_criteria: The filter, the consumer and their binding exist in root\subscription.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue | Where-Object { $_.Filter.Name -eq "SimTest-WMIPersistence-CommandLineEventConsumer" -or $_.Consumer.Name -eq "SimTest-WMIPersistence-CommandLineEventConsumer" } | Remove-CimInstance -ErrorAction SilentlyContinue
+        Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'SimTest-WMIPersistence-CommandLineEventConsumer'" -ErrorAction SilentlyContinue | Remove-CimInstance
+        Get-CimInstance -Namespace root/subscription -ClassName CommandLineEventConsumer -Filter "Name = 'SimTest-WMIPersistence-CommandLineEventConsumer'" -ErrorAction SilentlyContinue | Remove-CimInstance
+      verify: |
+        if ((Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'SimTest-WMIPersistence-CommandLineEventConsumer'" -ErrorAction SilentlyContinue) -or (Get-CimInstance -Namespace root/subscription -ClassName CommandLineEventConsumer -Filter "Name = 'SimTest-WMIPersistence-CommandLineEventConsumer'" -ErrorAction SilentlyContinue)) { exit 1 }
+        if (Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue | Where-Object { $_.Filter.Name -eq "SimTest-WMIPersistence-CommandLineEventConsumer" }) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: New __EventFilter, CommandLineEventConsumer or ActiveScriptEventConsumer objects and bindings in root\subscription
+        (Sysmon events 19, 20, 21; WMI-Activity 5861); mofcomp.exe compiling files from user folders; scrcons.exe
+        or WmiPrvSE.exe starting shells.
+      false_positives: Some management agents use permanent subscriptions (SCCM, monitoring); they are known by
+        name and consumer command line.
+    references:
+      - https://attack.mitre.org/techniques/T1546/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.003/T1546.003.yaml
+  - id: 263ffac4-0e8f-468c-b8b2-69c4b7796dc6
+    name: WMI subscription with an ActiveScriptEventConsumer (VBScript at boot)
+    description: Registers a permanent WMI event subscription whose ActiveScriptEventConsumer runs VBScript (starting
+      Notepad) 4 to 5 minutes after boot.
+    source:
+      type: art
+      art_guid: fecd0dfd-fb55-45fa-a10b-6250272d0832
+      art_name: Persistence via WMI Event Subscription - ActiveScriptEventConsumer
+      changes: Uses SimTest names; skipped if objects with those names exist; cleanup removes all three objects
+        and verifies; success checks they exist.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'SimTest-WMIPersistence-ActiveScriptEventConsumer'"
+          -ErrorAction SilentlyContinue) -or (Get-CimInstance -Namespace root/subscription -ClassName ActiveScriptEventConsumer
+          -Filter "Name = 'SimTest-WMIPersistence-ActiveScriptEventConsumer'" -ErrorAction SilentlyContinue)) {
+          exit 1 } else { exit 0 }
+        shell: powershell
+        description: No WMI filter or consumer with the test's names exists yet (the test never replaces one)
+    execute:
+      shell: powershell
+      command: |
+        $filter = Set-WmiInstance -Class __EventFilter -Namespace "root\subscription" -Arguments @{Name = "SimTest-WMIPersistence-ActiveScriptEventConsumer"; EventNameSpace = "root\cimv2"; QueryLanguage = "WQL"; Query = "SELECT * FROM __InstanceModificationEvent WITHIN 60 WHERE TargetInstance ISA 'Win32_PerfFormattedData_PerfOS_System' AND TargetInstance.SystemUpTime >= 240 AND TargetInstance.SystemUpTime < 325"}
+        $consumer = Set-WmiInstance -Namespace "root\subscription" -Class ActiveScriptEventConsumer -Arguments @{Name = "SimTest-WMIPersistence-ActiveScriptEventConsumer"; ScriptingEngine = "VBScript"; ScriptText = "Set objws = CreateObject(""Wscript.Shell"")`r`nobjws.Run ""notepad.exe"", 0, True"}
+        Set-WmiInstance -Namespace "root\subscription" -Class __FilterToConsumerBinding -Arguments @{Filter = $filter; Consumer = $consumer} | Out-Null
+        $b = @(Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding | Where-Object { $_.Filter.Name -eq "SimTest-WMIPersistence-ActiveScriptEventConsumer" })
+        if ($b.Count -lt 1) { Write-Error "no binding for SimTest-WMIPersistence-ActiveScriptEventConsumer"; exit 1 }
+        exit 0
+    success_criteria: The filter, the ActiveScriptEventConsumer and their binding exist.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue | Where-Object { $_.Filter.Name -eq "SimTest-WMIPersistence-ActiveScriptEventConsumer" -or $_.Consumer.Name -eq "SimTest-WMIPersistence-ActiveScriptEventConsumer" } | Remove-CimInstance -ErrorAction SilentlyContinue
+        Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'SimTest-WMIPersistence-ActiveScriptEventConsumer'" -ErrorAction SilentlyContinue | Remove-CimInstance
+        Get-CimInstance -Namespace root/subscription -ClassName ActiveScriptEventConsumer -Filter "Name = 'SimTest-WMIPersistence-ActiveScriptEventConsumer'" -ErrorAction SilentlyContinue | Remove-CimInstance
+      verify: |
+        if ((Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'SimTest-WMIPersistence-ActiveScriptEventConsumer'" -ErrorAction SilentlyContinue) -or (Get-CimInstance -Namespace root/subscription -ClassName ActiveScriptEventConsumer -Filter "Name = 'SimTest-WMIPersistence-ActiveScriptEventConsumer'" -ErrorAction SilentlyContinue)) { exit 1 }
+        if (Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue | Where-Object { $_.Filter.Name -eq "SimTest-WMIPersistence-ActiveScriptEventConsumer" }) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: New __EventFilter, CommandLineEventConsumer or ActiveScriptEventConsumer objects and bindings in root\subscription
+        (Sysmon events 19, 20, 21; WMI-Activity 5861); mofcomp.exe compiling files from user folders; scrcons.exe
+        or WmiPrvSE.exe starting shells. ActiveScriptEventConsumer is almost never legitimate.
+      false_positives: Some management agents use permanent subscriptions (SCCM, monitoring); they are known by
+        name and consumer command line.
+    references:
+      - https://attack.mitre.org/techniques/T1546/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.003/T1546.003.yaml
+  - id: b42ef771-bc63-46ae-a34d-516d93d3b0a3
+    name: WMI subscription registered by compiling a MOF file with mofcomp.exe
+    description: 'Compiles ART''s MOF file with mofcomp.exe. The MOF registers a filter on Notepad starting and
+      a consumer that runs cmd.exe, and its #PRAGMA AUTORECOVER line adds the file to the list WMI recompiles when
+      its repository is rebuilt.'
+    source:
+      type: art
+      art_guid: 29786d7e-8916-4de6-9c55-be7b093b2706
+      art_name: Windows MOFComp.exe Load MOF File
+      changes: The MOF comes from the hash-pinned manifest; needs administrator rights (ART does not say so); the
+        runner saves and restores the Autorecover MOFs list, which ART's cleanup leaves pointing at the MOF; skipped
+        if the MOF's objects already exist; success checks the subscription exists.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1546-003-mof
+      - check: if ((Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'AtomicRedTeam_filter'"
+          -ErrorAction SilentlyContinue) -or (Get-CimInstance -Namespace root/subscription -ClassName CommandLineEventConsumer
+          -Filter "Name = 'AtomicRedTeam_consumer'" -ErrorAction SilentlyContinue)) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No WMI filter or consumer with the test's names exists yet (the test never replaces one)
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Wbem\CIMOM
+        value: Autorecover MOFs
+    execute:
+      shell: powershell
+      command: |
+        # #PRAGMA AUTORECOVER adds the file to HKLM\SOFTWARE\Microsoft\Wbem\CIMOM "Autorecover MOFs"; the runner restores that list
+        & "$env:SystemRoot\System32\wbem\mofcomp.exe" "#{tool:art-t1546-003-mof}"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $b = @(Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding | Where-Object { $_.Filter.Name -eq "AtomicRedTeam_filter" })
+        if ($b.Count -lt 1) { Write-Error "no binding for AtomicRedTeam_filter"; exit 1 }
+        exit 0
+    success_criteria: 'mofcomp succeeds and the MOF''s filter, consumer and binding exist. Do not start Notepad
+      while the test is active: the consumer would start a hidden cmd.exe as SYSTEM.'
+    cleanup:
+      shell: powershell
+      command: |
+        Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue | Where-Object { $_.Filter.Name -eq "AtomicRedTeam_filter" -or $_.Consumer.Name -eq "AtomicRedTeam_filter" } | Remove-CimInstance -ErrorAction SilentlyContinue
+        Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue | Where-Object { $_.Filter.Name -eq "AtomicRedTeam_consumer" -or $_.Consumer.Name -eq "AtomicRedTeam_consumer" } | Remove-CimInstance -ErrorAction SilentlyContinue
+        Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'AtomicRedTeam_filter'" -ErrorAction SilentlyContinue | Remove-CimInstance
+        Get-CimInstance -Namespace root/subscription -ClassName CommandLineEventConsumer -Filter "Name = 'AtomicRedTeam_consumer'" -ErrorAction SilentlyContinue | Remove-CimInstance
+      verify: |
+        if ((Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'AtomicRedTeam_filter'" -ErrorAction SilentlyContinue) -or (Get-CimInstance -Namespace root/subscription -ClassName CommandLineEventConsumer -Filter "Name = 'AtomicRedTeam_consumer'" -ErrorAction SilentlyContinue)) { exit 1 }
+        if (Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue | Where-Object { $_.Filter.Name -eq "AtomicRedTeam_filter" }) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: New __EventFilter, CommandLineEventConsumer or ActiveScriptEventConsumer objects and bindings in root\subscription
+        (Sysmon events 19, 20, 21; WMI-Activity 5861); mofcomp.exe compiling files from user folders; scrcons.exe
+        or WmiPrvSE.exe starting shells. Changes to the Autorecover MOFs list.
+      false_positives: Some management agents use permanent subscriptions (SCCM, monitoring); they are known by
+        name and consumer command line. Software installers compile MOFs from their own install folders.
+    references:
+      - https://attack.mitre.org/techniques/T1546/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.003/T1546.003.yaml
+  - id: 85bfef9d-3701-4a51-b341-96bba6be3097
+    name: 'Turla-style WMI subscription: two filters, one consumer, encoded PowerShell'
+    description: 'Recreates Turla''s WMI persistence: one CommandLineEventConsumer running base64-encoded PowerShell
+      (Get-Date here) bound to two filters, one firing daily at 15:30:40 and one firing 5 to 6 minutes after boot,
+      using Turla''s object names.'
+    source:
+      type: art
+      art_guid: 67cee1c5-8c9b-460b-a4c3-76a6c69bcd15
+      art_name: Turla WMI Persistence - Dual Filter with Base64 Payload
+      changes: Skipped if objects with Turla's names already exist (ART deletes them first, which would destroy
+        evidence of a real infection); cleanup removes only the test's bindings and objects and verifies; success
+        checks both bindings exist.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      benign_payload:
+        description: PowerShell the consumer runs (encoded).
+        type: string
+        default: Get-Date
+    dependencies:
+      - check: if ((Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'Log Adapter
+          Filter'" -ErrorAction SilentlyContinue) -or (Get-CimInstance -Namespace root/subscription -ClassName __EventFilter
+          -Filter "Name = 'AD Bridge Filter'" -ErrorAction SilentlyContinue) -or (Get-CimInstance -Namespace root/subscription
+          -ClassName CommandLineEventConsumer -Filter "Name = 'Syslog Consumer'" -ErrorAction SilentlyContinue))
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No WMI filter or consumer with the test's names exists yet (the test never replaces one)
+    execute:
+      shell: powershell
+      command: |
+        $encodedPayload = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("#{benign_payload}"))
+        $cmdLine = "$($env:SystemRoot)\System32\WindowsPowerShell\v1.0\powershell.exe -enc $encodedPayload"
+        $consumer = Set-WmiInstance -Namespace root\subscription -Class CommandLineEventConsumer -Arguments @{Name = 'Syslog Consumer'; CommandLineTemplate = $cmdLine; RunInteractively = $false}
+        $timeQuery = "SELECT * FROM __InstanceModificationEvent WHERE TargetInstance ISA 'Win32_LocalTime' AND TargetInstance.Hour=15 AND TargetInstance.Minute=30 AND TargetInstance.Second=40"
+        $timeFilter = Set-WmiInstance -Class __EventFilter -Namespace root\subscription -Arguments @{Name = 'Log Adapter Filter'; EventNameSpace = 'root\CimV2'; QueryLanguage = 'WQL'; Query = $timeQuery}
+        Set-WmiInstance -Namespace root\subscription -Class __FilterToConsumerBinding -Arguments @{Filter = $timeFilter; Consumer = $consumer} | Out-Null
+        $uptimeQuery = "SELECT * FROM __InstanceModificationEvent WITHIN 60 WHERE TargetInstance ISA 'Win32_PerfFormattedData_PerfOS_System' AND TargetInstance.SystemUpTime >= 300 AND TargetInstance.SystemUpTime < 400"
+        $uptimeFilter = Set-WmiInstance -Class __EventFilter -Namespace root\subscription -Arguments @{Name = 'AD Bridge Filter'; EventNameSpace = 'root\CimV2'; QueryLanguage = 'WQL'; Query = $uptimeQuery}
+        Set-WmiInstance -Namespace root\subscription -Class __FilterToConsumerBinding -Arguments @{Filter = $uptimeFilter; Consumer = $consumer} | Out-Null
+        $b = @(Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding | Where-Object { $_.Filter.Name -eq "Log Adapter Filter" })
+        if ($b.Count -lt 1) { Write-Error "no binding for Log Adapter Filter"; exit 1 }
+        $b = @(Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding | Where-Object { $_.Filter.Name -eq "AD Bridge Filter" })
+        if ($b.Count -lt 1) { Write-Error "no binding for AD Bridge Filter"; exit 1 }
+        exit 0
+    success_criteria: Both filters are bound to the Syslog Consumer.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue | Where-Object { $_.Filter.Name -eq "Log Adapter Filter" -or $_.Consumer.Name -eq "Log Adapter Filter" } | Remove-CimInstance -ErrorAction SilentlyContinue
+        Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue | Where-Object { $_.Filter.Name -eq "AD Bridge Filter" -or $_.Consumer.Name -eq "AD Bridge Filter" } | Remove-CimInstance -ErrorAction SilentlyContinue
+        Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue | Where-Object { $_.Filter.Name -eq "Syslog Consumer" -or $_.Consumer.Name -eq "Syslog Consumer" } | Remove-CimInstance -ErrorAction SilentlyContinue
+        Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'Log Adapter Filter'" -ErrorAction SilentlyContinue | Remove-CimInstance
+        Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'AD Bridge Filter'" -ErrorAction SilentlyContinue | Remove-CimInstance
+        Get-CimInstance -Namespace root/subscription -ClassName CommandLineEventConsumer -Filter "Name = 'Syslog Consumer'" -ErrorAction SilentlyContinue | Remove-CimInstance
+      verify: |
+        if ((Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'Log Adapter Filter'" -ErrorAction SilentlyContinue) -or (Get-CimInstance -Namespace root/subscription -ClassName __EventFilter -Filter "Name = 'AD Bridge Filter'" -ErrorAction SilentlyContinue) -or (Get-CimInstance -Namespace root/subscription -ClassName CommandLineEventConsumer -Filter "Name = 'Syslog Consumer'" -ErrorAction SilentlyContinue)) { exit 1 }
+        if (Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue | Where-Object { $_.Filter.Name -eq "Log Adapter Filter" }) { exit 1 }
+        if (Get-CimInstance -Namespace root/subscription -ClassName __FilterToConsumerBinding -ErrorAction SilentlyContinue | Where-Object { $_.Filter.Name -eq "AD Bridge Filter" }) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: 'New __EventFilter, CommandLineEventConsumer or ActiveScriptEventConsumer objects and bindings in
+        root\subscription (Sysmon events 19, 20, 21; WMI-Activity 5861); mofcomp.exe compiling files from user folders;
+        scrcons.exe or WmiPrvSE.exe starting shells. Turla''s names: Syslog Consumer, Log Adapter Filter, AD Bridge
+        Filter; consumers running powershell -enc.'
+      false_positives: Some management agents use permanent subscriptions (SCCM, monitoring); they are known by
+        name and consumer command line.
+    references:
+      - https://attack.mitre.org/techniques/T1546/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.003/T1546.003.yaml
+    threat_actors:
+      - G0010

@@ -1,0 +1,206 @@
+attack_technique: T1555.001
+display_name: 'Credentials from Password Stores: Keychain'
+tactics:
+  - credential-access
+description: Adversaries read the macOS keychain, which holds passwords, tokens, keys and certificates, by dumping
+  it with the security tool (prompting the user to approve) or by copying the keychain database to crack offline.
+defenses:
+  - A strong login password different from other passwords (it protects the keychain).
+  - Alerting on security dump-keychain and copies of login.keychain-db.
+  - Training users to refuse unexpected keychain access prompts.
+tests:
+  - id: 517c3869-4739-43aa-8ae3-1489ca7fc59f
+    name: Login keychain dumped with security dump-keychain
+    description: Dumps the user's login keychain with security dump-keychain. With decrypt=yes it adds -d, which asks
+      the user (one prompt per item) to reveal each secret, as infostealers trick users into doing.
+    source:
+      type: art
+      art_guid: 88e1fa00-bf63-4e5b-a3e1-e2ea51c8cca6
+      art_name: Keychain Dump
+      changes: Runs as the user (ART runs it with sudo, which reads root's keychain instead); the -d decryption is
+        an input because it needs a person to approve each prompt; the dump goes to a file only the user can read
+        and is kept out of reports; success checks items were listed.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      decrypt:
+        description: yes to add -d and reveal secrets (the user must approve a prompt per item).
+        type: string
+        default: 'no'
+    dependencies:
+      - check: '[ -e "$HOME/Library/Keychains/login.keychain-db" ]'
+        shell: sh
+        description: The user has a login keychain
+    sensitive_output: true
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1555.001" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1555.001"
+        if [ "#{decrypt}" = "yes" ]; then security dump-keychain -d login.keychain > "${TMPDIR:-/tmp}/simtest-T1555.001"/dump.txt; else security dump-keychain login.keychain > "${TMPDIR:-/tmp}/simtest-T1555.001"/dump.txt; fi || exit 1
+        n=$(grep -c "^keychain:" "${TMPDIR:-/tmp}/simtest-T1555.001"/dump.txt)
+        echo "$n keychain items listed (kept in a private file)"
+        [ "$n" -gt 0 ] || exit 1
+    success_criteria: security lists at least one keychain item.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1555.001"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1555.001" ]'
+    analyst_notes:
+      triage: security dump-keychain (especially -d), find-certificate -a -p, find-generic-password -w, and reads
+        or copies of ~/Library/Keychains/login.keychain-db by anything but securityd; unified log entries from securityd
+        for keychain access prompts.
+      false_positives: Developers and MDM scripts use the security tool for certificates; dumping or copying the whole
+        login keychain is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1555/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.001/T1555.001.yaml
+
+  - id: 4a9212a5-89df-4907-90db-64d8264a7e33
+    name: Certificates exported from the keychains with find-certificate
+    description: Exports every certificate in the user's keychain search list as PEM with security find-certificate
+      -a -p.
+    source:
+      type: art
+      art_guid: 1864fdec-ff86-4452-8c30-f12507582a93
+      art_name: Export Certificate Item(s)
+      changes: The export goes to a private folder instead of /tmp; success checks certificates were exported; cleanup
+        is verified.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1555.001" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1555.001"
+        security find-certificate -a -p > "${TMPDIR:-/tmp}/simtest-T1555.001"/certs.pem || exit 1
+        n=$(grep -c "BEGIN CERTIFICATE" "${TMPDIR:-/tmp}/simtest-T1555.001"/certs.pem)
+        echo "$n certificates exported"
+        [ "$n" -gt 0 ] || exit 1
+    success_criteria: At least one certificate is exported.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1555.001"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1555.001" ]'
+    analyst_notes:
+      triage: security dump-keychain (especially -d), find-certificate -a -p, find-generic-password -w, and reads
+        or copies of ~/Library/Keychains/login.keychain-db by anything but securityd; unified log entries from securityd
+        for keychain access prompts.
+      false_positives: Developers and MDM scripts use the security tool for certificates; dumping or copying the whole
+        login keychain is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1555/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.001/T1555.001.yaml
+
+  - id: 258467ba-ea52-4a57-b823-530b1da212f2
+    name: Certificate imported into a keychain with security import
+    description: Creates a self-signed test certificate and imports it with security import -k, the way adversaries
+      add certificates for interception or code signing.
+    source:
+      type: art
+      art_guid: e544bbcb-c4e0-4bd0-b614-b92131635f59
+      art_name: Import Certificate Item(s) into Keychain
+      changes: ART's command passes -k without a keychain (it fails) and depends on the export test's file; here the
+        test makes its own certificate and imports it into a temporary keychain it creates, so the user's keychains
+        are not changed; success checks the certificate is in that keychain; cleanup deletes the keychain and verifies.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v openssl >/dev/null 2>&1
+        shell: sh
+        description: openssl is installed
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1555.001" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1555.001"
+        openssl req -x509 -newkey rsa:2048 -nodes -keyout "${TMPDIR:-/tmp}/simtest-T1555.001"/key.pem -out "${TMPDIR:-/tmp}/simtest-T1555.001"/cert.pem -days 1 -subj "/CN=SimTest T1555.001" >/dev/null 2>&1 || exit 1
+        PW=$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 24)
+        KC="${TMPDIR:-/tmp}/simtest-T1555.001"/simtest.keychain-db
+        security create-keychain -p "$PW" "$KC" || exit 1
+        security import "${TMPDIR:-/tmp}/simtest-T1555.001"/cert.pem -k "$KC" || exit 1
+        security find-certificate -c "SimTest T1555.001" "$KC" >/dev/null || exit 1
+    success_criteria: The certificate is found in the temporary keychain.
+    cleanup:
+      shell: sh
+      command: |-
+        security delete-keychain "${TMPDIR:-/tmp}/simtest-T1555.001"/simtest.keychain-db 2>/dev/null
+        rm -rf "${TMPDIR:-/tmp}/simtest-T1555.001"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1555.001" ] && ! security list-keychains | grep -q simtest-T1555.001'
+    analyst_notes:
+      triage: security dump-keychain (especially -d), find-certificate -a -p, find-generic-password -w, and reads
+        or copies of ~/Library/Keychains/login.keychain-db by anything but securityd; unified log entries from securityd
+        for keychain access prompts. security import adding certificates, add-trusted-cert.
+      false_positives: Developers and MDM scripts use the security tool for certificates; dumping or copying the whole
+        login keychain is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1555/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.001/T1555.001.yaml
+
+  - id: 1e4c12e2-57ce-4968-91f3-ffbfaf95c70d
+    name: Login keychain database copied with cat
+    description: Copies the user's login keychain database (login.keychain-db) with cat, so it can be taken away and
+      cracked offline.
+    source:
+      type: art
+      art_guid: 5c32102a-c508-49d3-978f-288f8a9f6617
+      art_name: Copy Keychain using cat utility
+      changes: The copy goes to a folder only the user can read instead of world-readable /tmp and is deleted in cleanup;
+        success checks the copy is complete.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ -r "$HOME/Library/Keychains/login.keychain-db" ]'
+        shell: sh
+        description: The user's login keychain is readable
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "${TMPDIR:-/tmp}/simtest-T1555.001" && chmod 700 "${TMPDIR:-/tmp}/simtest-T1555.001"
+        cat "$HOME/Library/Keychains/login.keychain-db" > "${TMPDIR:-/tmp}/simtest-T1555.001"/keychain || exit 1
+        a=$(wc -c < "$HOME/Library/Keychains/login.keychain-db"); b=$(wc -c < "${TMPDIR:-/tmp}/simtest-T1555.001"/keychain)
+        echo "copied $b of $a bytes"
+        [ "$a" -eq "$b" ] || exit 1
+    success_criteria: The copy has the same size as the keychain.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1555.001"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1555.001" ]'
+    analyst_notes:
+      triage: security dump-keychain (especially -d), find-certificate -a -p, find-generic-password -w, and reads
+        or copies of ~/Library/Keychains/login.keychain-db by anything but securityd; unified log entries from securityd
+        for keychain access prompts.
+      false_positives: Developers and MDM scripts use the security tool for certificates; dumping or copying the whole
+        login keychain is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1555/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.001/T1555.001.yaml

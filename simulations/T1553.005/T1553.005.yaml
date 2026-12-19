@@ -1,0 +1,263 @@
+attack_technique: T1553.005
+display_name: 'Subvert Trust Controls: Mark-of-the-Web Bypass'
+tactics:
+  - defense-impairment
+description: 'Adversaries strip or avoid the Mark of the Web (the Zone.Identifier stream that makes Windows treat
+  a file as downloaded) so SmartScreen, Office Protected View and macro blocking do not apply: by removing the stream,
+  or by delivering files inside ISO, IMG or VHD containers.'
+defenses:
+  - Current Windows updates, which propagate the mark into ISO contents.
+  - Blocking or alerting on ISO, IMG and VHD files arriving by mail or web.
+  - Disabling automatic mounting of disk images for standard users where it is not needed.
+tests:
+  - id: 52491373-ac53-47d8-a806-495709abb2cb
+    name: Downloaded ISO image mounted
+    description: Mounts an ISO image that carries the Mark of the Web and reports whether the file inside it does.
+    source:
+      type: art
+      art_guid: 002cca30-4778-4891-878a-aaffcfa502fa
+      art_name: Mount ISO image
+      changes: The ISO comes from the hash-pinned manifest and a copy is given a Mark of the Web first, as if downloaded,
+        so the test also reports whether this host propagates the mark into the image; Mount-DiskImage needs administrator
+        rights; cleanup dismounts and deletes the copy. Success checks the image got a drive letter.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1553-005-iso
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1553.005"
+        New-Item -ItemType Directory -Force -Path $d | Out-Null
+        $iso = Join-Path $d "T1553.005.iso"
+        Copy-Item "#{tool:art-t1553-005-iso}" $iso -Force
+        # Mark the copy as downloaded from the internet, as a phishing ISO would be
+        Set-Content -Path $iso -Stream Zone.Identifier -Value "[ZoneTransfer]", "ZoneId=3"
+        Mount-DiskImage -ImagePath $iso -StorageType ISO -Access ReadOnly | Out-Null
+        $letter = $null
+        for ($i = 0; $i -lt 10 -and -not $letter; $i++) { Start-Sleep -Seconds 1; $letter = (Get-DiskImage -ImagePath $iso | Get-Volume -ErrorAction SilentlyContinue).DriveLetter }
+        if (-not $letter) { Write-Error "the ISO did not get a drive letter"; exit 1 }
+        $inner = Get-ChildItem "$($letter):\" -File | Select-Object -First 1 -ExpandProperty FullName
+        $motw = Get-Content -Path $inner -Stream Zone.Identifier -ErrorAction SilentlyContinue
+        if ($motw) { Write-Output "$inner carries the Mark of the Web (Windows propagates it into ISOs since the November 2022 updates)" } else { Write-Output "$inner has no Mark of the Web: the bypass works on this host" }
+        exit 0
+    success_criteria: The ISO mounts with a drive letter; the Mark of the Web result is reported.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-ChildItem "$env:TEMP\simtest-T1553.005" -Filter *.iso -ErrorAction SilentlyContinue | ForEach-Object { Dismount-DiskImage -ImagePath $_.FullName -ErrorAction SilentlyContinue | Out-Null }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-T1553.005" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1553.005") { exit 1 }
+        if (Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.FileSystemLabel -in "TestIso", "AllTheThings" -and $_.DriveType -eq "CD-ROM" }) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: ISO, IMG or VHD files mounted from Downloads or mail attachment folders (Microsoft-Windows-VHDMP operational
+        events), followed by programs or shortcuts started from the new drive letter.
+      false_positives: Users mounting software ISOs from vendors; the signal is a mounted image followed by a shortcut,
+        script or small executable running.
+    references:
+      - https://attack.mitre.org/techniques/T1553/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.005/T1553.005.yaml
+  - id: dd24937c-60b5-4d01-a41c-880b25c1f3a5
+    name: Program run from a mounted ISO
+    description: Mounts ART's FeelTheBurn ISO (marked as downloaded) and runs hello.exe from it, a .NET console
+      program that prints Hello, world!.
+    source:
+      type: art
+      art_guid: 42f22b00-0242-4afc-a61b-0da05041f9cc
+      art_name: Mount an ISO image and run executable from the ISO
+      changes: The ISO comes from the hash-pinned manifest and a copy is given a Mark of the Web first, as if downloaded,
+        so the test also reports whether this host propagates the mark into the image; Mount-DiskImage needs administrator
+        rights; cleanup dismounts and deletes the copy. The program runs in the test's console so its output is
+        captured (ART opens it with Invoke-Item); success checks it ran and exited 0.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1553-005-feeltheburn-iso
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1553.005"
+        New-Item -ItemType Directory -Force -Path $d | Out-Null
+        $iso = Join-Path $d "FeelTheBurn.iso"
+        Copy-Item "#{tool:art-t1553-005-feeltheburn-iso}" $iso -Force
+        # Mark the copy as downloaded from the internet, as a phishing ISO would be
+        Set-Content -Path $iso -Stream Zone.Identifier -Value "[ZoneTransfer]", "ZoneId=3"
+        Mount-DiskImage -ImagePath $iso -StorageType ISO -Access ReadOnly | Out-Null
+        $letter = $null
+        for ($i = 0; $i -lt 10 -and -not $letter; $i++) { Start-Sleep -Seconds 1; $letter = (Get-DiskImage -ImagePath $iso | Get-Volume -ErrorAction SilentlyContinue).DriveLetter }
+        if (-not $letter) { Write-Error "the ISO did not get a drive letter"; exit 1 }
+        $inner = "$($letter):\hello.exe"
+        $motw = Get-Content -Path $inner -Stream Zone.Identifier -ErrorAction SilentlyContinue
+        if ($motw) { Write-Output "$inner carries the Mark of the Web (Windows propagates it into ISOs since the November 2022 updates)" } else { Write-Output "$inner has no Mark of the Web: the bypass works on this host" }
+        $p = Start-Process -FilePath $inner -NoNewWindow -Wait -PassThru
+        if ($p.ExitCode -ne 0) { exit 1 }
+        exit 0
+    success_criteria: hello.exe runs from the ISO and exits 0.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-ChildItem "$env:TEMP\simtest-T1553.005" -Filter *.iso -ErrorAction SilentlyContinue | ForEach-Object { Dismount-DiskImage -ImagePath $_.FullName -ErrorAction SilentlyContinue | Out-Null }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-T1553.005" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1553.005") { exit 1 }
+        if (Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.FileSystemLabel -in "TestIso", "AllTheThings" -and $_.DriveType -eq "CD-ROM" }) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: ISO, IMG or VHD files mounted from Downloads or mail attachment folders (Microsoft-Windows-VHDMP operational
+        events), followed by programs or shortcuts started from the new drive letter.
+      false_positives: Users mounting software ISOs from vendors; the signal is a mounted image followed by a shortcut,
+        script or small executable running.
+    references:
+      - https://attack.mitre.org/techniques/T1553/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.005/T1553.005.yaml
+  - id: 60a10033-3ec2-4b3e-87f1-cc6e616d4162
+    name: Mark of the Web removed with Unblock-File
+    description: Creates a file marked as downloaded from the internet (Zone.Identifier with ZoneId=3) and removes
+      the mark with Unblock-File.
+    source:
+      type: art
+      art_guid: 64b12afc-18b8-4d3f-9eab-7f6cae7c73f9
+      art_name: Remove the Zone.Identifier alternate data stream
+      changes: The marked file is created locally (ART downloads README.md from GitHub first); cleanup deletes it
+        (ART puts the mark back on the downloaded file and leaves it); success checks the mark is gone.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      file_path:
+        description: File to create, mark and unblock.
+        type: path
+        default: $env:TEMP\simtest-T1553.005-ReadMe.md
+    execute:
+      shell: powershell
+      command: |
+        $f = "#{file_path}"
+        Set-Content -Path $f -Value "SimTest T1553.005 test file"
+        Set-Content -Path $f -Stream Zone.Identifier -Value "[ZoneTransfer]", "ZoneId=3"
+        if (-not (Get-Content -Path $f -Stream Zone.Identifier -ErrorAction SilentlyContinue)) { Write-Error "could not mark the file"; exit 1 }
+        Unblock-File -Path $f
+        if (Get-Content -Path $f -Stream Zone.Identifier -ErrorAction SilentlyContinue) { exit 1 }
+        exit 0
+    success_criteria: The file's Zone.Identifier stream is gone after Unblock-File.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "#{file_path}" -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{file_path}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Unblock-File, Remove-Item -Stream Zone.Identifier or streams deleted by scripts on files that just
+        arrived from a browser or mail client.
+      false_positives: Administrators unblocking scripts they downloaded; common enough that context matters.
+    references:
+      - https://attack.mitre.org/techniques/T1553/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.005/T1553.005.yaml
+  - id: eb035cad-792f-460f-9558-9517aa261afb
+    name: Shortcut run from a mounted ISO starts rundll32 with a DLL from the image
+    description: Mounts ART's AllTheThings ISO (marked as downloaded) and opens document.lnk through the ShellBrowserWindow
+      COM object, as Explorer would; the shortcut runs cmd /c start rundll32 AllTheThingsx64.dll,#2 from the image.
+    source:
+      type: art
+      art_guid: c2587b8d-743d-4985-aa50-c83394eaeb68
+      art_name: Execute LNK file from ISO
+      changes: The ISO comes from the hash-pinned manifest and a copy is given a Mark of the Web first, as if downloaded,
+        so the test also reports whether this host propagates the mark into the image; Mount-DiskImage needs administrator
+        rights; cleanup dismounts and deletes the copy. Runs only in an interactive desktop session (the COM object
+        needs Explorer); success checks rundll32 started with the DLL; cleanup stops only that rundll32 and any
+        calculator it started.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1553-005-allthethings-iso
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1553.005-calc.txt"
+        $d = "$env:TEMP\simtest-T1553.005"
+        New-Item -ItemType Directory -Force -Path $d | Out-Null
+        $iso = Join-Path $d "AllTheThings.iso"
+        Copy-Item "#{tool:art-t1553-005-allthethings-iso}" $iso -Force
+        # Mark the copy as downloaded from the internet, as a phishing ISO would be
+        Set-Content -Path $iso -Stream Zone.Identifier -Value "[ZoneTransfer]", "ZoneId=3"
+        Mount-DiskImage -ImagePath $iso -StorageType ISO -Access ReadOnly | Out-Null
+        $letter = $null
+        for ($i = 0; $i -lt 10 -and -not $letter; $i++) { Start-Sleep -Seconds 1; $letter = (Get-DiskImage -ImagePath $iso | Get-Volume -ErrorAction SilentlyContinue).DriveLetter }
+        if (-not $letter) { Write-Error "the ISO did not get a drive letter"; exit 1 }
+        $inner = "$($letter):\document.lnk"
+        $motw = Get-Content -Path $inner -Stream Zone.Identifier -ErrorAction SilentlyContinue
+        if ($motw) { Write-Output "$inner carries the Mark of the Web (Windows propagates it into ISOs since the November 2022 updates)" } else { Write-Output "$inner has no Mark of the Web: the bypass works on this host" }
+        $instance = [activator]::CreateInstance([type]::GetTypeFromCLSID("{c08afd90-f2a1-11d1-8455-00a0c91f3880}"))
+        $instance.Document.Application.ShellExecute("$($letter):\document.lnk", "", "$($letter):\", $null, 0)
+        $seen = $false
+        for ($i = 0; $i -lt 15 -and -not $seen; $i++) { Start-Sleep -Seconds 1; $seen = [bool](Get-CimInstance Win32_Process -Filter "Name = 'rundll32.exe'" | Where-Object { $_.CommandLine -like "*AllTheThings*" }) }
+        if (-not $seen) { Write-Error "rundll32 did not start with the DLL from the ISO"; exit 1 }
+        exit 0
+    success_criteria: rundll32.exe starts with AllTheThingsx64.dll from the image within 15 seconds.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1553.005-calc.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1553.005-calc.txt") { @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        Get-CimInstance Win32_Process -Filter "Name = 'rundll32.exe'" | Where-Object { $_.CommandLine -like "*AllTheThings*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Get-ChildItem "$env:TEMP\simtest-T1553.005" -Filter *.iso -ErrorAction SilentlyContinue | ForEach-Object { Dismount-DiskImage -ImagePath $_.FullName -ErrorAction SilentlyContinue | Out-Null }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-T1553.005" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Get-CimInstance Win32_Process -Filter "Name = 'rundll32.exe'" | Where-Object { $_.CommandLine -like "*AllTheThings*" }) { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1553.005") { exit 1 }
+        if (Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.FileSystemLabel -in "TestIso", "AllTheThings" -and $_.DriveType -eq "CD-ROM" }) { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1553.005-calc.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1553.005-calc.txt")
+          if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1553.005-calc.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: ISO, IMG or VHD files mounted from Downloads or mail attachment folders (Microsoft-Windows-VHDMP operational
+        events), followed by programs or shortcuts started from the new drive letter. .lnk files on mounted images
+        starting cmd.exe or rundll32.exe (Qakbot, IcedID and others used this chain).
+      false_positives: Users mounting software ISOs from vendors; the signal is a mounted image followed by a shortcut,
+        script or small executable running.
+    references:
+      - https://attack.mitre.org/techniques/T1553/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.005/T1553.005.yaml

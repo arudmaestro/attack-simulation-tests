@@ -1,0 +1,309 @@
+attack_technique: T1491.001
+display_name: 'Defacement: Internal Defacement'
+tactics:
+  - impact
+description: Adversaries change what users see inside the organisation (desktop wallpaper, logon messages, console
+  banners, ransom notes) to intimidate, announce a compromise or demand payment, usually right after encryption
+  or destruction.
+defenses:
+  - Restricting who can change logon notices and wallpapers through Group Policy.
+  - Alerting on these settings changing outside policy processing, which often marks the end stage of ransomware.
+tests:
+  - id: f1045e8a-4007-425e-a738-16b08a395843
+    name: Desktop wallpaper replaced with a defacement image
+    description: Draws a defacement image and sets it as the user's desktop wallpaper through SystemParametersInfo,
+      as ransomware and hacktivists do.
+    source:
+      type: art
+      art_guid: 30558d53-9d76-41c4-9267-a7bd5184bed3
+      art_name: Replace Desktop Wallpaper
+      changes: The image is drawn locally instead of downloaded from redcanary.com; the runner saves the WallPaper
+        value and puts it back, then cleanup re-applies the original wallpaper (ART keeps the original path in a temp
+        file and loses it if that file goes); runs only in an interactive desktop session; success checks the wallpaper
+        setting points at the new image.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    registry:
+      - key: HKCU\Control Panel\Desktop
+        value: WallPaper
+    execute:
+      shell: powershell
+      command: |
+        Add-Type -AssemblyName System.Drawing
+        $bmp = New-Object System.Drawing.Bitmap 1280, 720
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.Clear([System.Drawing.Color]::DarkRed)
+        $f = New-Object System.Drawing.Font "Arial", 48
+        $g.DrawString("SimTest T1491.001`nDefacement test - no files were changed", $f, [System.Drawing.Brushes]::White, 40, 280)
+        $bmp.Save("$env:TEMP\simtest-T1491.001-wallpaper.png", [System.Drawing.Imaging.ImageFormat]::Png)
+        $g.Dispose(); $bmp.Dispose()
+        Add-Type -TypeDefinition @"
+        using System.Runtime.InteropServices;
+        namespace SimTest {
+          public class Wallpaper {
+            [DllImport("user32.dll", CharSet = CharSet.Auto)] static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
+            public static int Set(string path) { return SystemParametersInfo(20, 0, path, 3); }
+          }
+        }
+        "@
+        [SimTest.Wallpaper]::Set("$env:TEMP\simtest-T1491.001-wallpaper.png") | Out-Null
+        $now = (Get-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name WallPaper).WallPaper
+        if ($now -ne "$env:TEMP\simtest-T1491.001-wallpaper.png" -and $now -ne (Resolve-Path "$env:TEMP\simtest-T1491.001-wallpaper.png").Path) { Write-Error "WallPaper is $now"; exit 1 }
+        exit 0
+    success_criteria: The WallPaper setting points at the new image.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1491.001-wallpaper.png" -Force -ErrorAction SilentlyContinue
+      after_restore: |
+        Add-Type -TypeDefinition @"
+        using System.Runtime.InteropServices;
+        namespace SimTest {
+          public class Wallpaper {
+            [DllImport("user32.dll", CharSet = CharSet.Auto)] static extern int SystemParametersInfo(int uAction, int uParam, string lpvParam, int fuWinIni);
+            public static int Set(string path) { return SystemParametersInfo(20, 0, path, 3); }
+          }
+        }
+        "@
+        $orig = (Get-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name WallPaper -ErrorAction SilentlyContinue).WallPaper
+        [SimTest.Wallpaper]::Set([string]$orig) | Out-Null
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1491.001-wallpaper.png") { exit 1 }
+        $now = (Get-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name WallPaper -ErrorAction SilentlyContinue).WallPaper
+        if ($now -like "*simtest-T1491.001*") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: SystemParametersInfo(SPI_SETDESKWALLPAPER) from scripts or unsigned processes, WallPaper registry writes
+        pointing at temp folders, and the same change on many hosts at once (ransomware does this after encryption).
+      false_positives: Users and theme or branding tools change wallpapers; corporate branding comes from policy,
+        not scripts in temp folders.
+    references:
+      - https://attack.mitre.org/techniques/T1491/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1491.001/T1491.001.yaml
+
+  - id: 80852a83-4e53-4384-9d0c-98fa7106050d
+    name: Ransom message set as the logon legal notice
+    description: Sets the logon legal notice caption and text (shown to everyone before they sign in) to a ransom
+      message, as the PYSA ransomware did.
+    source:
+      type: art
+      art_guid: ffcbfaab-c9ff-470b-928c-f086b326089b
+      art_name: Configure LegalNoticeCaption and LegalNoticeText registry keys to display ransom message
+      changes: The runner saves both values and restores them exactly (ART keeps the originals in variables that are
+        gone by the time its cleanup runs, so its cleanup writes empty values); success checks both values read back.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      legal_notice_caption:
+        description: Caption.
+        type: string
+        default: PYSA
+      legal_notice_text:
+        description: Text.
+        type: string
+        default: Hi Company, every byte on any types of your devices was encrypted. Don't try to use backups because
+          it were encrypted too. To get all your data contact us:xxxx@onionmail.org
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System
+        value: LegalNoticeCaption
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System
+        value: LegalNoticeText
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+        Set-ItemProperty $k -Name LegalNoticeCaption -Value "#{legal_notice_caption}" -Type String -Force
+        Set-ItemProperty $k -Name LegalNoticeText -Value "#{legal_notice_text}" -Type String -Force
+        $v = Get-ItemProperty $k
+        if ($v.LegalNoticeCaption -ne "#{legal_notice_caption}" -or $v.LegalNoticeText -ne "#{legal_notice_text}") { exit 1 }
+        exit 0
+    success_criteria: Both values hold the ransom message.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Writes to LegalNoticeCaption or LegalNoticeText outside Group Policy processing, especially with ransom
+        wording or e-mail addresses.
+      false_positives: Group Policy sets legal notices; those writes come from the Group Policy client, not from user
+        processes.
+    references:
+      - https://attack.mitre.org/techniques/T1491/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1491.001/T1491.001.yaml
+
+  - id: f4fe290e-ea88-4a71-aeb6-54521a2c04ca
+    name: ESXi console welcome message changed to a ransom notice
+    description: Connects to an ESXi host over SSH with plink and changes the welcome message on its direct console
+      to RANSOMWARE-NOTIFICATION.
+    source:
+      type: art
+      art_guid: 30905f21-34f3-4504-8b4c-f7a5e314b810
+      art_name: ESXi - Change Welcome Message on Direct Console User Interface (DCUI)
+      changes: The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART keeps
+        the password in an input and does not check the host key); plink comes from the hash-pinned manifest; the
+        original message is saved first and put back in cleanup (ART leaves the ransom message); success checks the
+        host reports the new message.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host and hostkey are set and SIMTEST_ESXI_PASSWORD holds the ESXi password
+    execute:
+      shell: powershell
+      command: |
+        function Invoke-SimTestEsxi([string]$c) {
+          & "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw $env:SIMTEST_ESXI_PASSWORD "#{vm_host}" $c
+        }
+        $orig = (Invoke-SimTestEsxi "esxcli system welcomemsg get") -join "`n"
+        if ($LASTEXITCODE -ne 0) { Write-Error "could not read the welcome message"; exit 1 }
+        [IO.File]::WriteAllText("$env:TEMP\simtest-T1491.001-esxi-welcome.txt", $orig)
+        Invoke-SimTestEsxi "esxcli system welcomemsg set -m 'RANSOMWARE-NOTIFICATION'"
+        $now = (Invoke-SimTestEsxi "esxcli system welcomemsg get") -join "`n"
+        if ($now -notmatch "RANSOMWARE-NOTIFICATION") { exit 1 }
+        exit 0
+    success_criteria: The host reports RANSOMWARE-NOTIFICATION as its welcome message.
+    cleanup:
+      shell: powershell
+      command: |
+        function Invoke-SimTestEsxi([string]$c) {
+          & "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw $env:SIMTEST_ESXI_PASSWORD "#{vm_host}" $c
+        }
+        if (Test-Path "$env:TEMP\simtest-T1491.001-esxi-welcome.txt") {
+          $orig = [IO.File]::ReadAllText("$env:TEMP\simtest-T1491.001-esxi-welcome.txt").Trim()
+          Invoke-SimTestEsxi ("esxcli system welcomemsg set -m '" + ($orig -replace "'", "'\''") + "'")
+          $now = ((Invoke-SimTestEsxi "esxcli system welcomemsg get") -join "`n").Trim()
+          if ($now -eq $orig) { Remove-Item "$env:TEMP\simtest-T1491.001-esxi-welcome.txt" -Force }
+        }
+      verify: |
+        function Invoke-SimTestEsxi([string]$c) {
+          & "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw $env:SIMTEST_ESXI_PASSWORD "#{vm_host}" $c
+        }
+        if (Test-Path "$env:TEMP\simtest-T1491.001-esxi-welcome.txt") { exit 1 }
+        if (((Invoke-SimTestEsxi "esxcli system welcomemsg get") -join "`n") -match "RANSOMWARE-NOTIFICATION") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: esxcli system welcomemsg set in ESXi shell logs (/var/log/shell.log) or hostd logs, especially over
+        SSH from a Windows host.
+      false_positives: None expected; welcome messages are set once at build time.
+    references:
+      - https://attack.mitre.org/techniques/T1491/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1491.001/T1491.001.yaml
+
+  - id: ba0daeb6-7440-4fd7-a04b-b959cda71511
+    name: Ransom note written to a file and opened in Notepad
+    description: Writes a clearly marked test ransom note to the temp folder and opens it in Notepad, the way ransomware
+      shows its note.
+    source:
+      type: art
+      art_guid: 0eeb68ce-e64c-4420-8d53-ad5bdc6f86d5
+      art_name: Windows - Display a simulated ransom note via Notepad (non-destructive)
+      changes: Cleanup closes only Notepad processes the test started and deletes the note (ART stops every Notepad,
+        losing unsaved work in other windows); success checks the note was written and Notepad started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      note_filename:
+        description: Note file name (in the temp folder).
+        type: string
+        default: SimTest-T1491-ransom-note.txt
+      note_title:
+        description: Note title.
+        type: string
+        default: '!!! READ_ME_NOW !!!'
+      note_body:
+        description: Note text.
+        type: string
+        default: Your files are SAFE. This is a SimTest note for detection validation. No data has been encrypted.
+    dependencies:
+      - check: if (Get-Command notepad.exe -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Notepad is present
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name notepad -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1491.001-notepad.txt"
+        $notePath = Join-Path $env:TEMP "#{note_filename}"
+        $header = "#{note_title}" + "`r`n" + ("=" * "#{note_title}".Length) + "`r`n`r`n"
+        [System.IO.File]::WriteAllText($notePath, $header + "#{note_body}", [System.Text.Encoding]::UTF8)
+        $p = Start-Process notepad.exe -ArgumentList "`"$notePath`"" -PassThru
+        if (-not (Test-Path $notePath) -or -not $p) { exit 1 }
+        Write-Output "note written to $notePath and opened in Notepad"
+        exit 0
+    success_criteria: The note file exists and Notepad started with it.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1491.001-notepad.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name notepad -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $env:TEMP "#{note_filename}") -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path (Join-Path $env:TEMP "#{note_filename}")) { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1491.001-notepad.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1491.001-notepad.txt")
+        if (@(Get-Process -Name notepad -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1491.001-notepad.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Notepad opening a text file named like a ransom note (README, DECRYPT, RESTORE) from a temp or desktop
+        folder, right after mass file changes.
+      false_positives: Users opening their own text files; the signal is the name and what happened just before.
+    references:
+      - https://attack.mitre.org/techniques/T1491/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1491.001/T1491.001.yaml

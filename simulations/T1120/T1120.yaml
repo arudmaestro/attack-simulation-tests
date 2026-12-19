@@ -1,0 +1,183 @@
+attack_technique: T1120
+display_name: Peripheral Device Discovery
+tactics:
+  - discovery
+description: Adversaries list attached devices (drives, printers, USB, cameras, smart card readers) to learn what
+  the host is used for, where data may be stored, and which devices they can use or must avoid.
+defenses:
+  - Alerting on discovery bursts from unusual parents rather than on single commands.
+  - Restricting WMI and PowerShell for standard users where practical.
+tests:
+  - id: 2583e82a-baa1-4a8f-bccb-54b4441d1abc
+    name: Plug and Play devices listed with Win32_PnPEntity
+    description: Lists every Plug and Play device through WMI (Win32_PnPEntity) and saves a sorted, de-duplicated
+      inventory to a file, as ART does.
+    source:
+      type: art
+      art_guid: 2cb4dbf2-2dca-4597-8678-4d39d207a3a5
+      art_name: Win32_PnPEntity Hardware Inventory
+      changes: Success checks the inventory has devices in it; cleanup is verified.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Get-WmiObject Win32_PnPEntity | Format-Table Name, Description, Manufacturer > "$env:TEMP\simtest-T1120-pnp.txt"
+        $Space, $Heading, $Break, $Data = Get-Content "$env:TEMP\simtest-T1120-pnp.txt"
+        @($Heading; $Break; $Data | Sort-Object -Unique) | Where-Object { $_.Trim() -ne "" } | Set-Content "$env:TEMP\simtest-T1120-pnp.txt"
+        $n = @(Get-Content "$env:TEMP\simtest-T1120-pnp.txt").Count - 2
+        Write-Output "$n devices listed"
+        if ($n -lt 1) { exit 1 }
+        exit 0
+    success_criteria: The inventory file lists at least one device.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1120-pnp.txt" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1120-pnp.txt")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: WMI queries for Win32_PnPEntity from scripts or unusual parents, especially next to other discovery
+        (USB, printers, cameras).
+      false_positives: Inventory agents, device management and support tools query Win32_PnPEntity routinely.
+    references:
+      - https://attack.mitre.org/techniques/T1120/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1120/T1120.yaml
+
+  - id: 179cd684-db5e-4e2c-97d9-ad7eeb980cfc
+    name: Printers enumerated with WinPwn printercheck
+    description: Loads WinPwn and runs printercheck, which lists printers and print-related weaknesses.
+    source:
+      type: art
+      art_guid: cb6e76ca-861e-4a7f-be08-564caa3e6f75
+      art_name: WinPwn - printercheck
+      changes: WinPwn.ps1 comes from the hash-pinned manifest (ART downloads it at run time); runs in its own folder,
+        removed in cleanup; skipped when GitHub is unreachable; success checks the function loaded and completed.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      work_folder:
+        description: Working folder for WinPwn's result files.
+        type: path
+        default: $env:TEMP\simtest-winpwn-printercheck
+    dependencies:
+      - tool: winpwn
+      - check: try { Invoke-WebRequest -Uri "https://raw.githubusercontent.com" -Method Head -UseBasicParsing -TimeoutSec
+          15 | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: GitHub (raw.githubusercontent.com) is reachable for WinPwn's own downloads
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType Directory -Force -Path "#{work_folder}" | Out-Null
+        Set-Location "#{work_folder}"
+        $S3cur3Th1sSh1t_repo = 'https://raw.githubusercontent.com/S3cur3Th1sSh1t'
+        Invoke-Expression (Get-Content -Raw -Path "#{tool:winpwn}")
+        if (-not (Get-Command printercheck -ErrorAction SilentlyContinue)) { Write-Error "WinPwn did not load (blocked?)"; exit 1 }
+        try { printercheck -noninteractive -consoleoutput } catch { Write-Error $_; exit 1 }
+      timeout_seconds: 900
+    success_criteria: WinPwn loads and printercheck completes without a terminating error.
+    cleanup:
+      shell: powershell
+      command: |
+        Set-Location $env:TEMP
+        Remove-Item -Path "#{work_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "#{work_folder}") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: WinPwn loaded in PowerShell (script block logging shows its function names), followed by printer and
+        spooler queries.
+      false_positives: None expected; WinPwn is an offensive toolkit.
+    references:
+      - https://attack.mitre.org/techniques/T1120/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1120/T1120.yaml
+
+  - id: 9c7f6025-5481-47d3-8bc2-dbeda9a1180c
+    name: Drives listed with fsutil fsinfo drives
+    description: Lists the drive letters on the host with fsutil fsinfo drives.
+    source:
+      type: art
+      art_guid: 424e18fd-48b8-4201-8d3a-bf591523a686
+      art_name: Peripheral Device Discovery via fsutil
+      changes: Success checks fsutil answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        fsutil fsinfo drives || exit /b 1
+    success_criteria: fsutil lists the drives.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: fsutil fsinfo from scripts or unusual parents, alongside other discovery commands.
+      false_positives: Administrators and support scripts use fsutil.
+    references:
+      - https://attack.mitre.org/techniques/T1120/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1120/T1120.yaml
+
+  - id: 7da67060-88a9-40d6-89d8-d8855e290fb0
+    name: Printers listed with Get-Printer
+    description: Lists the printers known to the host with Get-Printer.
+    source:
+      type: art
+      art_guid: 5c876daf-db1e-41cf-988d-139a7443ccd4
+      art_name: Get Printer Device List via PowerShell Command
+      changes: Skipped when the Print Spooler is not running (Get-Printer cannot answer then); success checks Get-Printer
+        answered.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Get-Command Get-Printer -ErrorAction SilentlyContinue) -and (Get-Service Spooler).Status -eq 'Running')
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Get-Printer exists and the Print Spooler is running
+    execute:
+      shell: powershell
+      command: |
+        try { $p = @(Get-Printer -ErrorAction Stop) } catch { Write-Error $_; exit 1 }
+        $p | Format-Table Name, DriverName, PortName -AutoSize
+        Write-Output "$($p.Count) printers"
+        exit 0
+    success_criteria: Get-Printer answers (the list can be empty).
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Get-Printer or Win32_Printer queries from scripts during discovery; printers reveal file servers and
+        network layout.
+      false_positives: Very common in administration and user scripts.
+    references:
+      - https://attack.mitre.org/techniques/T1120/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1120/T1120.yaml

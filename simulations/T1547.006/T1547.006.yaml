@@ -1,0 +1,201 @@
+attack_technique: T1547.006
+display_name: 'Boot or Logon Autostart Execution: Kernel Modules and Extensions'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries load kernel modules (Linux) or kernel extensions (macOS) to run code in the kernel, hide
+  activity and persist across reboots; rootkits are delivered this way.
+defenses:
+  - Secure Boot with module signature enforcement and kernel lockdown on Linux; System Integrity Protection and
+    kext approval on macOS.
+  - Alerting on module loads outside package management and on new tainted or unsigned modules.
+tests:
+  - id: 9fa29cf8-1d06-4f6e-8317-87ac1ebe71eb
+    name: Kernel module built and loaded with insmod
+    description: Builds ART's hello-world kernel module against the running kernel's headers and loads it with insmod,
+      as rootkits and persistence modules are loaded.
+    source:
+      type: art
+      art_guid: 687dcb93-9656-4853-9c36-9977315e9d23
+      art_name: Linux - Load Kernel Module via insmod
+      changes: The source comes from the hash-pinned manifest and is built in a root-only folder; reports a refused
+        load caused by module signing or lockdown as prevented; skipped if the module is already loaded; success checks
+        lsmod lists it; cleanup unloads it and removes the build.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1547-006-src
+      - tool: art-t1547-006-makefile
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -d "/lib/modules/$(uname -r)/build" ] && command -v make >/dev/null 2>&1 && command -v gcc >/dev/null
+          2>&1'
+        shell: sh
+        description: Kernel headers for the running kernel, make and gcc are installed
+      - check: if lsmod | grep -q "^T1547006 "; then exit 1; else exit 0; fi
+        shell: sh
+        description: The test module is not loaded already
+    execute:
+      shell: bash
+      command: |
+        rm -rf /tmp/simtest-T1547.006 && mkdir -m 700 /tmp/simtest-T1547.006
+        cp "#{tool:art-t1547-006-src}" /tmp/simtest-T1547.006/T1547006.c
+        cp "#{tool:art-t1547-006-makefile}" /tmp/simtest-T1547.006/Makefile
+        make -C "/lib/modules/$(uname -r)/build" M=/tmp/simtest-T1547.006 modules > /tmp/simtest-T1547.006/build.log 2>&1 || { tail -20 /tmp/simtest-T1547.006/build.log; exit 1; }
+        out=$(insmod /tmp/simtest-T1547.006/T1547006.ko 2>&1); rc=$?
+        if [ $rc -ne 0 ]; then
+          echo "$out"
+          case "$out" in *"Key was rejected"*|*"Required key not available"*|*"Operation not permitted"*) echo "insmod has been blocked by kernel module signing or lockdown";; esac
+          exit 1
+        fi
+        lsmod | grep -q "^T1547006 " || exit 1
+        dmesg 2>/dev/null | grep "T1547.006" | tail -1
+    success_criteria: lsmod lists T1547006.
+    cleanup:
+      shell: bash
+      command: |
+        lsmod | grep -q "^T1547006 " && rmmod T1547006
+        rm -rf /tmp/simtest-T1547.006
+      verify: '! lsmod | grep -q "^T1547006 " && [ ! -e /tmp/simtest-T1547.006 ]'
+    analyst_notes:
+      triage: insmod, modprobe, kextload or kmutil load by an interactive shell or script; modules built in /tmp;
+        kernel log lines for new out-of-tree or unsigned modules (taint flags); new kexts in kextstat or kmutil showloaded.
+      false_positives: Driver installs by package managers (DKMS) and vendor installers; those come from package tooling,
+        not shells in /tmp.
+    references:
+      - https://attack.mitre.org/techniques/T1547/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.006/T1547.006.yaml
+
+  - id: dbb27fd2-17a1-4a84-9d12-b2f805045dbf
+    name: Kernel extension loaded with kextload and with kmutil
+    description: Loads a third-party kernel extension (SoftRAID, as ART does) with kextload, unloads it, then loads
+      and unloads it again with kmutil.
+    source:
+      type: art
+      art_guid: f4391089-d3a5-4dd1-ab22-0419527f2672
+      art_name: MacOS - Load Kernel Module via kextload and kmutil
+      changes: Runs only where SoftRAID.kext is installed but not loaded, so it never unloads a driver in use; reports
+        a load refused by macOS policy as prevented; success checks at least one method loaded it; cleanup makes sure
+        it is unloaded.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      module_path:
+        description: Kernel extension to load.
+        type: path
+        default: /Library/Extensions/SoftRAID.kext
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -d "/Library/Extensions/SoftRAID.kext" ]'
+        shell: sh
+        description: /Library/Extensions/SoftRAID.kext is installed (the kext ART loads)
+      - check: if kmutil showloaded 2>/dev/null | grep -q SoftRAID || kextstat 2>/dev/null | grep -q SoftRAID; then
+          exit 1; else exit 0; fi
+        shell: sh
+        description: SoftRAID is not loaded already (so the test never unloads a driver that is in use)
+    execute:
+      shell: bash
+      command: |
+        loaded=0
+        out=$(kextload "#{module_path}" 2>&1); echo "$out"
+        if kmutil showloaded 2>/dev/null | grep -q SoftRAID || kextstat 2>/dev/null | grep -q SoftRAID; then echo "loaded with kextload"; loaded=$((loaded + 1)); kextunload "#{module_path}"; fi
+        out2=$(kmutil load -p "#{module_path}" 2>&1); echo "$out2"
+        if kmutil showloaded 2>/dev/null | grep -q SoftRAID || kextstat 2>/dev/null | grep -q SoftRAID; then echo "loaded with kmutil"; loaded=$((loaded + 1)); kmutil unload -p "#{module_path}"; fi
+        if [ "$loaded" -eq 0 ]; then out="$out $out2"; case "$out" in *"system policy"*|*"not approved"*|*"Not allowed"*|*"not permitted"*|*"Operation not permitted"*|*"rejected"*) echo "kext load has been blocked by macOS system policy";; esac
+         exit 1; fi
+    success_criteria: SoftRAID appears in the loaded kernel extensions after kextload or kmutil load.
+    cleanup:
+      shell: bash
+      command: |
+        kmutil unload -p "#{module_path}" 2>/dev/null; kextunload "#{module_path}" 2>/dev/null; true
+      verify: if kmutil showloaded 2>/dev/null | grep -q SoftRAID || kextstat 2>/dev/null | grep -q SoftRAID; then
+        exit 1; fi
+    analyst_notes:
+      triage: insmod, modprobe, kextload or kmutil load by an interactive shell or script; modules built in /tmp;
+        kernel log lines for new out-of-tree or unsigned modules (taint flags); new kexts in kextstat or kmutil showloaded.
+      false_positives: Driver installs by package managers (DKMS) and vendor installers; those come from package tooling,
+        not shells in /tmp.
+    references:
+      - https://attack.mitre.org/techniques/T1547/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.006/T1547.006.yaml
+
+  - id: 66518a75-f042-4e06-a9ea-d6e454e023fd
+    name: Kernel extension loaded through the KextManager API
+    description: Compiles ART's small C program that calls KextManagerLoadKextWithURL for SoftRAID.kext and runs it,
+      loading the extension through the IOKit API instead of a command-line tool.
+    source:
+      type: art
+      art_guid: f0007753-beb3-41ea-9948-760785e4c1e5
+      art_name: MacOS - Load Kernel Module via KextManagerLoadKextWithURL()
+      changes: The source comes from the hash-pinned manifest and is built in a private folder; same safeguards as
+        the kextload test; cleanup unloads the extension and deletes the program.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1547-006-kextload-c
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -d "/Library/Extensions/SoftRAID.kext" ]'
+        shell: sh
+        description: /Library/Extensions/SoftRAID.kext is installed (the kext ART loads)
+      - check: if kmutil showloaded 2>/dev/null | grep -q SoftRAID || kextstat 2>/dev/null | grep -q SoftRAID; then
+          exit 1; else exit 0; fi
+        shell: sh
+        description: SoftRAID is not loaded already (so the test never unloads a driver that is in use)
+      - check: xcode-select -p >/dev/null 2>&1 && command -v cc >/dev/null 2>&1
+        shell: sh
+        description: The Xcode command line tools (cc) are installed
+    execute:
+      shell: bash
+      command: |
+        D=/tmp/simtest-T1547.006-kextapi
+        rm -rf "$D" && mkdir -m 700 "$D"
+        cc -o "$D/loader" "#{tool:art-t1547-006-kextload-c}" -framework IOKit -framework Foundation || exit 1
+        out=$("$D/loader" 2>&1); echo "$out"
+        if kmutil showloaded 2>/dev/null | grep -q SoftRAID || kextstat 2>/dev/null | grep -q SoftRAID; then echo "loaded through KextManagerLoadKextWithURL"; else case "$out" in *"system policy"*|*"not approved"*|*"Not allowed"*|*"not permitted"*|*"Operation not permitted"*|*"rejected"*) echo "kext load has been blocked by macOS system policy";; esac
+         exit 1; fi
+    success_criteria: SoftRAID appears in the loaded kernel extensions after the program runs.
+    cleanup:
+      shell: bash
+      command: |
+        kextunload /Library/Extensions/SoftRAID.kext 2>/dev/null; rm -rf /tmp/simtest-T1547.006-kextapi; true
+      verify: |-
+        if kmutil showloaded 2>/dev/null | grep -q SoftRAID || kextstat 2>/dev/null | grep -q SoftRAID; then exit 1; fi
+        [ ! -e /tmp/simtest-T1547.006-kextapi ]
+    analyst_notes:
+      triage: insmod, modprobe, kextload or kmutil load by an interactive shell or script; modules built in /tmp;
+        kernel log lines for new out-of-tree or unsigned modules (taint flags); new kexts in kextstat or kmutil showloaded.
+        Unsigned helper binaries calling the KextManager API.
+      false_positives: Driver installs by package managers (DKMS) and vendor installers; those come from package tooling,
+        not shells in /tmp.
+    references:
+      - https://attack.mitre.org/techniques/T1547/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.006/T1547.006.yaml

@@ -1,0 +1,254 @@
+attack_technique: T1543.002
+display_name: 'Create or Modify System Process: Systemd Service'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries create or change systemd services (system or per-user) and SysV init scripts so their code
+  starts at boot or logon and is restarted if it dies, often as root.
+defenses:
+  - File integrity monitoring on unit directories and /etc/init.d.
+  - Alerting on systemctl enable of units that are not from a package.
+  - Restricting who can write unit files and enable lingering.
+tests:
+  - id: 5d786c57-12b8-4fa3-ba1c-89fbc112359d
+    name: System service unit created, enabled and started
+    description: Writes a systemd unit with ExecStart, ExecStartPre, ExecStartPost, ExecReload, ExecStop and ExecStopPost
+      commands that each touch a marker file, then enables and starts it.
+    source:
+      type: art
+      art_guid: d9e4f24f-aa67-4c6e-bcbf-85622b697a7c
+      art_name: Create Systemd Service
+      changes: Uses Type=oneshot with RemainAfterExit so the unit stays active and its stop commands run at cleanup
+        (ART's Type=simple unit exits as soon as touch does, and ART forgets to write that line to the file); marker
+        files go to a root-only folder instead of /tmp, and cleanup removes them too (ART leaves them); success checks
+        the start markers were written; cleanup is verified.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      service_name:
+        description: Unit name (without .service).
+        type: string
+        default: simtest-T1543.002
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1'
+        shell: sh
+        description: systemd is the init system
+    execute:
+      shell: bash
+      command: |
+        mkdir -p /tmp/simtest-T1543.002-markers && chmod 700 /tmp/simtest-T1543.002-markers
+        cat > "/etc/systemd/system/#{service_name}.service" <<EOF
+        [Unit]
+        Description=SimTest T1543.002 systemd service
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        ExecStartPre=/bin/touch /tmp/simtest-T1543.002-markers/execstartpre
+        ExecStart=/bin/touch /tmp/simtest-T1543.002-markers/execstart
+        ExecStartPost=/bin/touch /tmp/simtest-T1543.002-markers/execstartpost
+        ExecReload=/bin/touch /tmp/simtest-T1543.002-markers/execreload
+        ExecStop=/bin/touch /tmp/simtest-T1543.002-markers/execstop
+        ExecStopPost=/bin/touch /tmp/simtest-T1543.002-markers/execstoppost
+
+        [Install]
+        WantedBy=default.target
+        EOF
+        systemctl daemon-reload
+        systemctl enable "#{service_name}.service" || exit 1
+        systemctl start "#{service_name}.service" || exit 1
+        for m in execstartpre execstart execstartpost; do [ -e "/tmp/simtest-T1543.002-markers/$m" ] || { echo "marker $m missing"; exit 1; }; done
+    success_criteria: The service starts and its ExecStartPre, ExecStart and ExecStartPost markers exist.
+    cleanup:
+      shell: bash
+      command: |
+        systemctl stop "#{service_name}.service" 2>/dev/null
+        systemctl disable "#{service_name}.service" 2>/dev/null
+        rm -f "/etc/systemd/system/#{service_name}.service"
+        systemctl daemon-reload
+        rm -rf /tmp/simtest-T1543.002-markers
+      verify: '[ ! -e "/etc/systemd/system/#{service_name}.service" ] && [ ! -e /tmp/simtest-T1543.002-markers ] &&
+        ! systemctl is-enabled "#{service_name}.service" >/dev/null 2>&1'
+    analyst_notes:
+      triage: New or changed unit files under /etc/systemd/system, /lib/systemd/system or ~/.config/systemd/user,
+        systemctl enable, init scripts in /etc/init.d, and services whose commands run interpreters (python -c, base64)
+        or files in /tmp.
+      false_positives: Package installs and configuration management create services; they come from the package manager
+        or the agent, not ad hoc shells.
+    references:
+      - https://attack.mitre.org/techniques/T1543/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1543.002/T1543.002.yaml
+
+  - id: 599ff2b1-d13e-43e8-82de-f30b01fcc274
+    name: SysV init script with a base64 Python payload registered, then modified
+    description: 'Writes an init script whose body runs base64-encoded Python (ART''s payload writes a marker to /tmp),
+      registers it with update-rc.d or chkconfig, starts it through systemd, then appends a second encoded payload
+      and restarts it: creating and then tampering with a service.'
+    source:
+      type: art
+      art_guid: c35ac4a8-19de-43af-b9f8-755da7e89c89
+      art_name: Create Systemd Service file,  Enable the service , Modify and Reload the service.
+      changes: The init script has a valid LSB header (ART's is malformed, so update-rc.d rejects it on current Debian
+        and Ubuntu); works wherever update-rc.d or chkconfig exists instead of only on hosts whose os-release says
+        ubuntu, kali or centos; cleanup unregisters the script and deletes the payloads' marker files (ART leaves
+        them); success checks both payloads ran.
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1'
+        shell: sh
+        description: systemd is the init system
+      - check: command -v python3 >/dev/null 2>&1 && { command -v update-rc.d >/dev/null 2>&1 || command -v chkconfig
+          >/dev/null 2>&1; }
+        shell: sh
+        description: python3 and update-rc.d or chkconfig are installed
+    execute:
+      shell: bash
+      command: |
+        rm -f /tmp/T1543.002.systemd.service.creation /tmp/T1543.002.systemd.service.modification
+        cat > /etc/init.d/simtest-T1543.002 <<'EOF'
+        #!/bin/bash
+        ### BEGIN INIT INFO
+        # Provides:          simtest-T1543.002
+        # Required-Start:    $remote_fs $syslog
+        # Required-Stop:     $remote_fs $syslog
+        # Default-Start:     2 3 4 5
+        # Default-Stop:      0 1 6
+        # Short-Description: SimTest T1543.002 init script
+        ### END INIT INFO
+        python3 -c "import os, base64;exec(base64.b64decode('aW1wb3J0IG9zCm9zLnBvcGVuKCdlY2hvIGF0b21pYyB0ZXN0IGZvciBDcmVhdGluZyBTeXN0ZW1kIFNlcnZpY2UgVDE1NDMuMDAyID4gL3RtcC9UMTU0My4wMDIuc3lzdGVtZC5zZXJ2aWNlLmNyZWF0aW9uJykK'))"
+        EOF
+        chmod +x /etc/init.d/simtest-T1543.002
+        if command -v update-rc.d >/dev/null 2>&1; then update-rc.d simtest-T1543.002 defaults || exit 1; else chkconfig --add simtest-T1543.002 || exit 1; fi
+        systemctl daemon-reload
+        systemctl start simtest-T1543.002 || exit 1
+        echo "python3 -c \"import os, base64;exec(base64.b64decode('aW1wb3J0IG9zCm9zLnBvcGVuKCdlY2hvIGF0b21pYyB0ZXN0IGZvciBtb2RpZnlpbmcgYSBTeXN0ZW1kIFNlcnZpY2UgVDE1NDMuMDAyID4gL3RtcC9UMTU0My4wMDIuc3lzdGVtZC5zZXJ2aWNlLm1vZGlmaWNhdGlvbicpCg=='))\"" >> /etc/init.d/simtest-T1543.002
+        systemctl daemon-reload
+        systemctl restart simtest-T1543.002 || exit 1
+        sleep 2
+        for f in /tmp/T1543.002.systemd.service.creation /tmp/T1543.002.systemd.service.modification; do [ -e "$f" ] || { echo "$f missing"; exit 1; }; done
+    success_criteria: 'Both encoded payloads ran: the creation and modification marker files exist.'
+    cleanup:
+      shell: bash
+      command: |
+        systemctl stop simtest-T1543.002 2>/dev/null
+        if command -v update-rc.d >/dev/null 2>&1; then update-rc.d -f simtest-T1543.002 remove; else chkconfig --del simtest-T1543.002; fi 2>/dev/null
+        rm -f /etc/init.d/simtest-T1543.002 /tmp/T1543.002.systemd.service.creation /tmp/T1543.002.systemd.service.modification
+        systemctl daemon-reload
+      verify: '[ ! -e /etc/init.d/simtest-T1543.002 ] && ! ls /etc/rc*.d/*simtest-T1543.002 >/dev/null 2>&1 && for
+        f in /tmp/T1543.002.systemd.service.creation /tmp/T1543.002.systemd.service.modification; do [ ! -e "$f" ]
+        || exit 1; done'
+    analyst_notes:
+      triage: New or changed unit files under /etc/systemd/system, /lib/systemd/system or ~/.config/systemd/user,
+        systemctl enable, init scripts in /etc/init.d, and services whose commands run interpreters (python -c, base64)
+        or files in /tmp.
+      false_positives: Package installs and configuration management create services; they come from the package manager
+        or the agent, not ad hoc shells.
+    references:
+      - https://attack.mitre.org/techniques/T1543/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1543.002/T1543.002.yaml
+
+  - id: 149bed2c-1fe5-4ce0-ab8d-bbcef27b509f
+    name: User service that keeps restarting a dropper (TeamPCP Trivy compromise)
+    description: 'Installs a user-level systemd service named sysmon.service whose Python script writes a shell script
+      to a temp path and runs it, with Restart=always, and enables lingering so it runs without a logon: the persistence
+      used in the TeamPCP compromise of Aqua''s Trivy.'
+    source:
+      type: art
+      art_guid: a29738b0-0e14-488c-984f-6a851fcdbcfe
+      art_name: TeamPCP Aqua Trivy Persistence
+      changes: sysmon.py comes from the hash-pinned manifest; lingering is turned off again only if it was off before
+        (ART always turns it off); refuses to overwrite an existing sysmon.service; success checks the service ran
+        the dropper.
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      pglog_path:
+        description: Path the dropper writes and runs.
+        type: path
+        default: /tmp/simtest-T1543.002-pglog
+    dependencies:
+      - tool: art-t1543-002-sysmon
+      - check: command -v python3 >/dev/null 2>&1 && [ -x /usr/bin/python3 ] && systemctl --user show-environment
+          >/dev/null 2>&1
+        shell: sh
+        description: /usr/bin/python3 exists and a systemd user manager is running for this user
+      - check: '[ ! -e "$HOME/.config/systemd/user/sysmon.service" ]'
+        shell: sh
+        description: No sysmon.service user unit exists already
+    execute:
+      shell: bash
+      command: |
+        mkdir -p "$HOME/.config/systemd/user"
+        cp "#{tool:art-t1543-002-sysmon}" "$HOME/.config/systemd/user/sysmon.py"
+        loginctl show-user "$USER" -p Linger 2>/dev/null | cut -d= -f2 > "$HOME/.config/systemd/user/.simtest-T1543.002-linger"
+        cat > "$HOME/.config/systemd/user/sysmon.service" <<EOF
+        [Unit]
+        Description=System Monitor Service
+
+        [Service]
+        Type=simple
+        ExecStart=/usr/bin/python3 $HOME/.config/systemd/user/sysmon.py "#{pglog_path}"
+        Restart=always
+
+        [Install]
+        WantedBy=default.target
+        EOF
+        systemctl --user daemon-reload
+        systemctl --user enable sysmon.service || exit 1
+        systemctl --user start sysmon.service || exit 1
+        loginctl enable-linger "$USER" || echo "enable-linger was refused (polkit); the service still runs while you are logged on"
+        for i in 1 2 3 4 5 6 7 8 9 10; do [ -e "#{pglog_path}" ] && break; sleep 1; done
+        [ -e "#{pglog_path}" ] || exit 1
+    success_criteria: 'The service ran sysmon.py, which wrote and started #{pglog_path}.'
+    cleanup:
+      shell: bash
+      command: |
+        systemctl --user stop sysmon.service 2>/dev/null
+        systemctl --user disable sysmon.service 2>/dev/null
+        rm -f "$HOME/.config/systemd/user/sysmon.service" "$HOME/.config/systemd/user/sysmon.py" "#{pglog_path}"
+        systemctl --user daemon-reload
+        if [ "$(cat "$HOME/.config/systemd/user/.simtest-T1543.002-linger" 2>/dev/null)" != "yes" ]; then loginctl disable-linger "$USER" 2>/dev/null; fi
+        rm -f "$HOME/.config/systemd/user/.simtest-T1543.002-linger"
+      verify: '[ ! -e "$HOME/.config/systemd/user/sysmon.service" ] && [ ! -e "$HOME/.config/systemd/user/sysmon.py"
+        ] && [ ! -e "#{pglog_path}" ] && [ ! -e "$HOME/.config/systemd/user/.simtest-T1543.002-linger" ] && ! systemctl
+        --user is-active sysmon.service >/dev/null 2>&1'
+    analyst_notes:
+      triage: New or changed unit files under /etc/systemd/system, /lib/systemd/system or ~/.config/systemd/user,
+        systemctl enable, init scripts in /etc/init.d, and services whose commands run interpreters (python -c, base64)
+        or files in /tmp. User services with Restart=always that run scripts, and loginctl enable-linger by a user.
+      false_positives: Package installs and configuration management create services; they come from the package manager
+        or the agent, not ad hoc shells.
+    references:
+      - https://attack.mitre.org/techniques/T1543/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1543.002/T1543.002.yaml
