@@ -1,0 +1,85 @@
+attack_technique: T1505.002
+display_name: 'Server Software Component: Transport Agent'
+tactics:
+  - persistence
+description: Adversaries install mail transport agents (Exchange, Postfix filters) that process every message, to
+  read, alter or exfiltrate mail.
+defenses:
+  - Auditing transport agents against a known list.
+  - Alerting on Install-TransportAgent.
+tests:
+  - id: bc692266-8591-4b14-b382-efcafcdd88e4
+    name: Exchange transport agent installed and enabled
+    description: Installs and enables an Exchange transport agent backed by Microsoft's Security Interop agent factory,
+      the way attackers register agents that see every message passing through the server.
+    source:
+      type: art
+      art_guid: 43e92449-ff60-46e9-83a3-1a38089df94d
+      art_name: Install MS Exchange Transport Agent Persistence
+      changes: The agent name is quoted and defaults to a SimTest name (ART passes the unquoted name Security Interop
+        Agent, which PowerShell splits into three arguments, and its cleanup would uninstall a real agent with that
+        name); runs only when no agent with the name exists; the transport service is not restarted; success checks
+        the agent is installed and enabled.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      class_factory:
+        description: Agent factory class.
+        type: string
+        default: Microsoft.Exchange.Security.Interop.SecurityInteropAgentFactory
+      dll_path:
+        description: Agent assembly.
+        type: path
+        default: C:\Program Files\Microsoft\Exchange Server\V15\Bin\Microsoft.Exchange.Security.Interop.dll
+      transport_agent_identity:
+        description: Agent name.
+        type: string
+        default: SimTest Transport Agent
+    dependencies:
+      - check: |-
+          Add-PSSnapin Microsoft.Exchange.Management.PowerShell.SnapIn -ErrorAction SilentlyContinue
+          if (-not (Get-Command Get-TransportAgent -ErrorAction SilentlyContinue)) { exit 1 }
+          if (Get-TransportAgent -Identity "#{transport_agent_identity}" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Running on an Exchange server with the Exchange snap-in, and no agent with the name exists
+    execute:
+      shell: powershell
+      command: |
+        Add-PSSnapin Microsoft.Exchange.Management.PowerShell.SnapIn -ErrorAction SilentlyContinue
+        Install-TransportAgent -Name "#{transport_agent_identity}" -TransportAgentFactory "#{class_factory}" -AssemblyPath "#{dll_path}" -ErrorAction Stop | Out-Null
+        Set-Content "$env:TEMP\simtest-T1505.002.txt" "#{transport_agent_identity}"
+        Enable-TransportAgent -Identity "#{transport_agent_identity}" -ErrorAction Stop
+        $a = Get-TransportAgent -Identity "#{transport_agent_identity}"
+        $a | Format-List Name, Enabled, Priority | Out-String | Write-Output
+        if (-not $a.Enabled) { exit 1 }
+        exit 0
+    success_criteria: The agent is listed as installed and enabled.
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1505.002.txt")) { exit 0 }
+        Add-PSSnapin Microsoft.Exchange.Management.PowerShell.SnapIn -ErrorAction SilentlyContinue
+        Disable-TransportAgent -Identity "#{transport_agent_identity}" -Confirm:$false -ErrorAction SilentlyContinue
+        Uninstall-TransportAgent -Identity "#{transport_agent_identity}" -Confirm:$false -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1505.002.txt")) { exit 0 }
+        Add-PSSnapin Microsoft.Exchange.Management.PowerShell.SnapIn -ErrorAction SilentlyContinue
+        if (Get-TransportAgent -Identity "#{transport_agent_identity}" -ErrorAction SilentlyContinue) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1505.002.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Install-TransportAgent and Enable-TransportAgent in the Exchange admin audit log, new agents in agents.config,
+        and DLLs loaded by EdgeTransport.exe from unusual paths.
+      false_positives: Exchange add-ons (anti-spam, signatures, archiving) install agents; new agents outside change
+        windows are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1505/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1505.002/T1505.002.yaml

@@ -1,0 +1,86 @@
+attack_technique: T1546.009
+display_name: 'Event Triggered Execution: AppCert DLLs'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries register DLLs under AppCertDlls so they load into every process that creates processes.
+defenses:
+  - Monitoring the AppCertDlls key.
+  - Code integrity policies that block unsigned DLL loads.
+tests:
+  - id: 140e7e83-4143-42c7-bcc3-4b6f3b1073a4
+    name: AppCert DLL registered under Session Manager\AppCertDlls
+    description: Registers ART's DLL under AppCertDlls, which makes every process that calls CreateProcess load it;
+      the DLL drops C:\Users\Public\AtomicTest.txt when notified. The test then starts a process to trigger it.
+    source:
+      type: art
+      art_guid: a5ad6104-5bab-4c43-b295-b4c44c7c6b05
+      art_name: Create registry persistence via AppCert DLL
+      changes: The DLL is copied to a folder only administrators can write (ART copies it to C:\Users\Public, where
+        any user could swap it for code that every process then loads); the runner saves the value and removes the
+        key if the test created it; the reboot option is dropped; runs only when no AtomicTest.txt exists; success
+        checks the value is set; cleanup deletes the DLL, or schedules it for deletion at restart while processes
+        still have it loaded.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1546-009-appcert
+      - check: if (Test-Path "C:\Users\Public\AtomicTest.txt") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No C:\Users\Public\AtomicTest.txt exists
+    registry:
+      - key: HKLM\System\CurrentControlSet\Control\Session Manager\AppCertDlls
+        value: AtomicTest
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\simtest-T1546.009"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        icacls $d /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" | Out-Null
+        Copy-Item "#{tool:art-t1546-009-appcert}" "$d\AtomicTest.dll" -Force
+        reg add "HKLM\System\CurrentControlSet\Control\Session Manager\AppCertDlls" /v "AtomicTest" /t REG_EXPAND_SZ /d "$d\AtomicTest.dll" /f | Out-Null
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        Start-Process cmd.exe -ArgumentList "/c exit" -Wait -WindowStyle Hidden
+        Start-Sleep -Seconds 2
+        Write-Output "AppCertDlls\AtomicTest set; AtomicTest.txt created: $(Test-Path C:\Users\Public\AtomicTest.txt)"
+        exit 0
+    success_criteria: AppCertDlls\AtomicTest points at the DLL (and AtomicTest.txt appears once a process is created).
+    cleanup:
+      shell: powershell
+      command: |
+        function Remove-OrDelay($p) {
+          if (-not (Test-Path $p)) { return }
+          Remove-Item $p -Force -ErrorAction SilentlyContinue
+          if (Test-Path $p) {
+            Add-Type -Namespace SimTest -Name Mfe -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool MoveFileEx(string a, string b, int f);' -ErrorAction SilentlyContinue
+            [void][SimTest.Mfe]::MoveFileEx($p, $null, 4)
+            Write-Output "$p is still loaded by a running process; it will be deleted at the next restart"
+          }
+        }
+        Remove-OrDelay "$env:ProgramData\simtest-T1546.009\AtomicTest.dll"
+        Remove-Item "C:\Users\Public\AtomicTest.txt" -Force -ErrorAction SilentlyContinue
+        if (-not (Test-Path "$env:ProgramData\simtest-T1546.009\AtomicTest.dll")) { Remove-Item "$env:ProgramData\simtest-T1546.009" -Recurse -Force -ErrorAction SilentlyContinue }
+      verify: |
+        function Test-GoneOrPending($p) {
+          if (-not (Test-Path $p)) { return $true }
+          $pend = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager" -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations
+          return [bool]($pend | Where-Object { $_ -like "*$(Split-Path $p -Leaf)" })
+        }
+        if (-not (Test-GoneOrPending "$env:ProgramData\simtest-T1546.009\AtomicTest.dll")) { exit 1 }
+        if (Test-Path "C:\Users\Public\AtomicTest.txt") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: Writes to Session Manager\AppCertDlls (Sysmon 13), and DLLs from it loading into many processes (Sysmon
+        7).
+      false_positives: Very rare; a few security products used AppCertDlls in the past.
+    references:
+      - https://attack.mitre.org/techniques/T1546/009/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.009/T1546.009.yaml

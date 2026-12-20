@@ -1,0 +1,69 @@
+attack_technique: T1546.001
+display_name: 'Event Triggered Execution: Change Default File Association'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries change which program opens a file type, so opening an ordinary file runs their code.
+defenses:
+  - Monitoring file association keys.
+  - Application control for the programs associations point at.
+tests:
+  - id: f3094c59-84ca-4609-b165-12fbc4004a9c
+    name: File association for .hta changed with assoc
+    description: Points the .hta extension at txtfile with assoc, the kind of change attackers make so opening a file
+      type runs their handler.
+    source:
+      type: art
+      art_guid: 10a08978-2045-4d62-8c42-1957bbbea102
+      art_name: Change Default File Association
+      changes: The original association is saved first and put back exactly (ART's cleanup assumes it was htafile);
+        success checks assoc reports the new handler.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      target_extension_handler:
+        description: Handler to assign.
+        type: string
+        default: txtfile
+      extension_to_change:
+        description: Extension to change.
+        type: string
+        default: .hta
+    execute:
+      shell: cmd
+      command: |
+        assoc #{extension_to_change} > "%TEMP%\simtest-T1546.001.txt" 2>nul || type nul > "%TEMP%\simtest-T1546.001.txt"
+        assoc #{extension_to_change}=#{target_extension_handler} || exit /b 1
+        assoc #{extension_to_change} | findstr /i /c:"=#{target_extension_handler}" >nul || exit /b 1
+    success_criteria: assoc shows .hta mapped to txtfile.
+    cleanup:
+      shell: cmd
+      command: |
+        if not exist "%TEMP%\simtest-T1546.001.txt" exit /b 0
+        set orig=
+        for /f "usebackq tokens=2 delims==" %%a in ("%TEMP%\simtest-T1546.001.txt") do set orig=%%a
+        if defined orig (assoc #{extension_to_change}=%orig%) else (assoc #{extension_to_change}=)
+      verify: |
+        if not exist "%TEMP%\simtest-T1546.001.txt" exit /b 0
+        set orig=
+        for /f "usebackq tokens=2 delims==" %%a in ("%TEMP%\simtest-T1546.001.txt") do set orig=%%a
+        set now=
+        for /f "tokens=2 delims==" %%a in ('assoc #{extension_to_change} 2^>nul') do set now=%%a
+        if not "%orig%"=="%now%" exit /b 1
+        del /q "%TEMP%\simtest-T1546.001.txt"
+        exit /b 0
+    analyst_notes:
+      triage: assoc or ftype run from scripts, and changes under HKLM\Software\Classes\<ext> or HKCU\Software\Classes
+        (Sysmon 13), especially for executable types such as .hta, .js and .bat.
+      false_positives: Software installs register associations; command-line assoc changes are rare.
+    references:
+      - https://attack.mitre.org/techniques/T1546/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.001/T1546.001.yaml

@@ -1,0 +1,76 @@
+attack_technique: T1547.012
+display_name: 'Boot or Logon Autostart Execution: Print Processors'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries install print processor DLLs so the spooler loads them as SYSTEM whenever it starts.
+defenses:
+  - Disabling the spooler where printing is not needed.
+  - Monitoring print processor registrations.
+tests:
+  - id: 5b4c1a72-8033-4efa-88e2-d762df1a806a
+    name: Print processor DLL installed and loaded by the spooler
+    description: Stops the spooler, copies ART's DLL into the print processors folder, registers it as the AtomicRedTeam
+      print processor and starts the spooler, which loads it as SYSTEM; the DLL writes C:\Users\Public\AtomicTest.txt.
+    source:
+      type: art
+      art_guid: f7d38f47-c61b-47cc-a59d-fc0368f47ed0
+      art_name: Print Processors
+      changes: Runs only when the spooler is running (ART switches a disabled spooler back on, undoing PrintNightmare
+        hardening) and none of the test's files or keys exist; the restart option is dropped; success checks the spooler
+        loaded the DLL (AtomicTest.txt appeared); cleanup stops the spooler, removes the DLL, key and marker and starts
+        it again.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1547-012-printproc
+      - check: |-
+          if ((Get-Service spooler).Status -ne "Running") { exit 1 }
+          if ((Test-Path "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Print Processors\AtomicRedTeam") -or (Test-Path "C:\Windows\System32\spool\prtprocs\x64\AtomicTest.dll") -or (Test-Path "C:\Users\Public\AtomicTest.txt")) { exit 1 }
+          exit 0
+        shell: powershell
+        description: The spooler is running and the print processor, its DLL and AtomicTest.txt do not exist
+    execute:
+      shell: powershell
+      command: |
+        Set-Content "$env:TEMP\simtest-T1547.012.txt" "running"
+        Stop-Service spooler -Force
+        Copy-Item "#{tool:art-t1547-012-printproc}" "C:\Windows\System32\spool\prtprocs\x64\AtomicTest.dll" -Force
+        New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Print Processors\AtomicRedTeam" -Force | Out-Null
+        New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Print Processors\AtomicRedTeam" -Name Driver -Value "AtomicTest.dll" -PropertyType String -Force | Out-Null
+        Start-Service spooler
+        $ok = $false
+        for ($i = 0; $i -lt 20 -and -not $ok; $i++) { Start-Sleep -Seconds 1; $ok = Test-Path "C:\Users\Public\AtomicTest.txt" }
+        if (-not $ok) { Write-Error "the spooler did not load the print processor"; exit 1 }
+        Write-Output "Spooler loaded AtomicTest.dll as a print processor"
+        exit 0
+    success_criteria: The spooler loads the DLL and C:\Users\Public\AtomicTest.txt appears.
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1547.012.txt")) { exit 0 }
+        Stop-Service spooler -Force -ErrorAction SilentlyContinue
+        Remove-Item "C:\Windows\System32\spool\prtprocs\x64\AtomicTest.dll" -Force -ErrorAction SilentlyContinue
+        Remove-Item "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Print Processors\AtomicRedTeam" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "C:\Users\Public\AtomicTest.txt" -Force -ErrorAction SilentlyContinue
+        Start-Service spooler
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1547.012.txt")) { exit 0 }
+        if ((Test-Path "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Print Processors\AtomicRedTeam") -or (Test-Path "C:\Windows\System32\spool\prtprocs\x64\AtomicTest.dll") -or (Test-Path "C:\Users\Public\AtomicTest.txt") -or (Get-Service spooler).Status -ne "Running") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1547.012.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: New keys under Print\Environments\*\Print Processors, DLLs written to spool\prtprocs, and spoolsv.exe
+        loading or writing unexpected files.
+      false_positives: Printer driver installs add print processors; additions outside driver installs are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1547/012/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.012/T1547.012.yaml

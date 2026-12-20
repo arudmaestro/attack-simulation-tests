@@ -1,0 +1,61 @@
+attack_technique: T1553.003
+display_name: 'Subvert Trust Controls: SIP and Trust Provider Hijacking'
+tactics:
+  - defense-impairment
+description: Adversaries register or replace Subject Interface Packages and trust providers so Windows reports their
+  unsigned code as validly signed.
+defenses:
+  - Monitoring the CryptSIP and trust provider registry keys.
+  - Application control based on hashes rather than signatures alone.
+tests:
+  - id: cf3f1c39-0e92-42d2-a97c-9480399b624b
+    name: Custom SIP provider registered with regsvr32
+    description: Registers GTSIPProvider.dll with regsvr32, adding a Subject Interface Package that Windows signature
+      checks consult; this provider only logs which process asks about which file and never claims or vouches for
+      one.
+    source:
+      type: art
+      art_guid: e12f5d8d-574a-4e9d-8a84-c0e8b4a8a675
+      art_name: SIP (Subject Interface Package) Hijacking via Custom DLL
+      changes: The DLL comes from the manifest pinned to the PSBits commit ART uses (its source was read before pinning;
+        the binary's hash is pinned with simtest deps pin); runs only when the provider is not registered; success
+        checks its SIP registration exists; cleanup unregisters it.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: gtsipprovider
+      - check: if (Test-Path "HKLM:\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllIsMyFileType2\{00000000-DEAD-BEEF-DEAD-DEADBABECAFE}")
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The GTSIPProvider SIP is not registered
+    execute:
+      shell: powershell
+      command: |
+        regsvr32.exe /s "#{tool:gtsipprovider}"
+        Start-Sleep -Seconds 1
+        if (-not (Test-Path "HKLM:\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllIsMyFileType2\{00000000-DEAD-BEEF-DEAD-DEADBABECAFE}")) { exit 1 }
+        Write-Output "SIP provider registered: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllIsMyFileType2\{00000000-DEAD-BEEF-DEAD-DEADBABECAFE}').Dll)"
+        exit 0
+    success_criteria: The provider's GUID appears under CryptSIPDllIsMyFileType2.
+    cleanup:
+      shell: powershell
+      command: |
+        regsvr32.exe /s /u "#{tool:gtsipprovider}"
+        Start-Sleep -Seconds 1
+      verify: if (Test-Path "HKLM:\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIPDllIsMyFileType2\{00000000-DEAD-BEEF-DEAD-DEADBABECAFE}")
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Changes under HKLM\SOFTWARE\Microsoft\Cryptography\OID\EncodingType 0\CryptSIP* (new GUIDs, or existing
+        ones pointing at non-Microsoft DLLs), and regsvr32 registering DLLs from user folders.
+      false_positives: Very few vendors add SIPs; changes to existing Microsoft SIP entries are always malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1553/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.003/T1553.003.yaml

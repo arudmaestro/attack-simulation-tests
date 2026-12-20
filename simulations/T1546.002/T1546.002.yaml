@@ -1,0 +1,74 @@
+attack_technique: T1546.002
+display_name: 'Event Triggered Execution: Screensaver'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries set a malicious program as the screensaver so Windows runs it whenever the user is idle.
+defenses:
+  - Group Policy that fixes the screensaver.
+  - Monitoring SCRNSAVE.EXE and new .scr files.
+tests:
+  - id: 5ed10419-b407-46af-8b0f-466b24ddcacb
+    name: cmd.exe copied in as a screensaver and set for the user
+    description: Copies cmd.exe to System32\evilscreensaver.scr and sets it as the user's screensaver (active, 60-second
+      timeout, no password on resume), so Windows runs it when the session goes idle.
+    source:
+      type: art
+      art_guid: 281201e7-de41-4dc9-b73d-f288938cbb64
+      art_name: Set Arbitrary Binary as Screensaver
+      changes: The runner saves the four Desktop values and puts them back exactly (ART exports the whole Desktop
+        key to the profile folder and re-imports it); runs only when no evilscreensaver.scr exists, so cleanup deletes
+        only the test's copy; the reboot option is dropped; success checks the values point at the copy.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      input_binary:
+        description: Program copied in as the screensaver.
+        type: path
+        default: C:\Windows\System32\cmd.exe
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\evilscreensaver.scr") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No evilscreensaver.scr exists
+    registry:
+      - key: HKCU\Control Panel\Desktop
+        value: ScreenSaveActive
+      - key: HKCU\Control Panel\Desktop
+        value: ScreenSaveTimeout
+      - key: HKCU\Control Panel\Desktop
+        value: ScreenSaverIsSecure
+      - key: HKCU\Control Panel\Desktop
+        value: SCRNSAVE.EXE
+    execute:
+      shell: powershell
+      command: |
+        Copy-Item "#{input_binary}" "$env:SystemRoot\System32\evilscreensaver.scr" -Force -ErrorAction Stop
+        reg.exe add "HKCU\Control Panel\Desktop" /v ScreenSaveActive /t REG_SZ /d 1 /f | Out-Null
+        reg.exe add "HKCU\Control Panel\Desktop" /v ScreenSaveTimeout /t REG_SZ /d 60 /f | Out-Null
+        reg.exe add "HKCU\Control Panel\Desktop" /v ScreenSaverIsSecure /t REG_SZ /d 0 /f | Out-Null
+        reg.exe add "HKCU\Control Panel\Desktop" /v SCRNSAVE.EXE /t REG_SZ /d "$env:SystemRoot\System32\evilscreensaver.scr" /f | Out-Null
+        if ((Get-ItemProperty "HKCU:\Control Panel\Desktop")."SCRNSAVE.EXE" -ne "$env:SystemRoot\System32\evilscreensaver.scr") { exit 1 }
+        Write-Output "Screensaver set to $env:SystemRoot\System32\evilscreensaver.scr"
+        exit 0
+    success_criteria: SCRNSAVE.EXE points at evilscreensaver.scr and the screensaver is active.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:SystemRoot\System32\evilscreensaver.scr" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:SystemRoot\System32\evilscreensaver.scr")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Changes to HKCU\Control Panel\Desktop\SCRNSAVE.EXE (Sysmon 13), new .scr files in System32 or user folders,
+        and .scr processes that spawn shells or make network connections.
+      false_positives: Users rarely change screensavers outside the Settings app; .scr files copied from other binaries
+        are malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1546/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.002/T1546.002.yaml

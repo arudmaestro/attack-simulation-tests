@@ -1,0 +1,59 @@
+attack_technique: T1546.014
+display_name: 'Event Triggered Execution: Emond'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries add Event Monitor (emond) rules so macOS runs their commands when events such as startup
+  occur.
+defenses:
+  - Monitoring /etc/emond.d and emondClients.
+tests:
+  - id: 901ddf12-6de5-46e9-bea3-045d60564a59
+    name: emond rule installed to run commands at startup
+    description: Copies an Event Monitor (emond) rule into /etc/emond.d/rules and creates a file in emondClients so
+      emond runs; the rule runs touch as root at the next startup.
+    source:
+      type: art
+      art_guid: 23c9c127-322b-4c75-95ca-eff464906114
+      art_name: Persistance with Event Monitor - emond
+      changes: The rule comes from the hash-pinned manifest; skipped on macOS 13 and later, which no longer ship emond;
+        runs only when neither file exists; success checks both files are in place; cleanup removes them and the marker
+        the rule may have created.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1546-014-plist
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ -d /etc/emond.d/rules ] && [ ! -e "/etc/emond.d/rules/T1546.014_emond.plist" ] && [ ! -e "/private/var/db/emondClients/T1546.014"
+          ]'
+        shell: sh
+        description: emond is present (macOS 12 and earlier) and the rule files do not exist
+    execute:
+      shell: sh
+      command: |
+        cp "#{tool:art-t1546-014-plist}" "/etc/emond.d/rules/T1546.014_emond.plist" && chown root:wheel "/etc/emond.d/rules/T1546.014_emond.plist" && chmod 644 "/etc/emond.d/rules/T1546.014_emond.plist" || exit 1
+        touch "/private/var/db/emondClients/T1546.014" || exit 1
+        [ -f "/etc/emond.d/rules/T1546.014_emond.plist" ] && [ -f "/private/var/db/emondClients/T1546.014" ] || exit 1
+        echo "emond rule installed; it runs at the next startup"
+    success_criteria: The rule and the emondClients file exist.
+    cleanup:
+      shell: sh
+      command: rm -rf "/etc/emond.d/rules/T1546.014_emond.plist" "/private/var/db/emondClients/T1546.014" "/tmp/T1546_014_atomicredteam"
+      verify: '[ ! -e "/etc/emond.d/rules/T1546.014_emond.plist" ] && [ ! -e "/private/var/db/emondClients/T1546.014"
+        ] && [ ! -e "/tmp/T1546_014_atomicredteam" ]'
+    analyst_notes:
+      triage: New files in /etc/emond.d/rules and /private/var/db/emondClients, and processes started by emond.
+      false_positives: Apple barely used emond and removed it in macOS 13; any rule is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1546/014/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.014/T1546.014.yaml

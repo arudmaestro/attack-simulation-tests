@@ -1,0 +1,69 @@
+attack_technique: T1546.007
+display_name: 'Event Triggered Execution: Netsh Helper DLL'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries register a DLL as a netsh helper so it loads whenever netsh.exe runs.
+defenses:
+  - Monitoring HKLM\SOFTWARE\Microsoft\NetSh.
+  - Application control for DLLs loaded by netsh.
+tests:
+  - id: 42a80c06-4e91-4827-b5e5-24f3987c250a
+    name: Netsh helper DLL registered with netsh add helper
+    description: Registers ART's NetshHelper.dll with netsh add helper; netsh loads registered helpers every time
+      it starts, and the DLL starts notepad.
+    source:
+      type: art
+      art_guid: 3244697d-5a3a-4dfc-941c-550f69f91a4d
+      art_name: Netsh Helper DLL Registration
+      changes: The DLL comes from the hash-pinned manifest; runs only when no helper with its name is registered;
+        success checks the helper value exists; cleanup unregisters it and stops only the notepad processes the test
+        caused (ART kills every notepad).
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1546-007-netshhelper
+      - check: if ((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\NetSh" -ErrorAction SilentlyContinue).NetshHelper)
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No NetshHelper helper is registered
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1546.007-notepad.txt"
+        netsh.exe add helper "#{tool:art-t1546-007-netshhelper}"
+        $v = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\NetSh" -ErrorAction SilentlyContinue).NetshHelper
+        if (-not $v) { exit 1 }
+        Write-Output "Netsh helper registered: $v"
+        exit 0
+    success_criteria: HKLM\SOFTWARE\Microsoft\NetSh has a NetshHelper value pointing at the DLL.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1546.007-notepad.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        netsh.exe delete helper "#{tool:art-t1546-007-netshhelper}" | Out-Null
+      verify: |
+        if ((Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\NetSh" -ErrorAction SilentlyContinue).NetshHelper) { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1546.007-notepad.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1546.007-notepad.txt")
+        if (@(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1546.007-notepad.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: New values under HKLM\SOFTWARE\Microsoft\NetSh (Sysmon 13), netsh.exe loading DLLs outside System32,
+        and netsh spawning processes.
+      false_positives: Some VPN and networking software registers helpers at install; new helpers outside installs
+        are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1546/007/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.007/T1546.007.yaml

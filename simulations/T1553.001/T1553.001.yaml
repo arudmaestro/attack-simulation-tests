@@ -1,0 +1,59 @@
+attack_technique: T1553.001
+display_name: 'Subvert Trust Controls: Gatekeeper Bypass'
+tactics:
+  - defense-impairment
+description: Adversaries remove the quarantine attribute or abuse Gatekeeper gaps so downloaded code runs without
+  signature and notarization checks.
+defenses:
+  - Keeping Gatekeeper enforced by profile.
+  - Alerting on quarantine removal from new downloads.
+tests:
+  - id: 941031e6-1782-4652-9d5e-e66088f6896d
+    name: Quarantine attribute removed from a downloaded file with xattr
+    description: Marks a test file as downloaded (com.apple.quarantine) and then strips the attribute with xattr -d,
+      which stops Gatekeeper checking it when it is opened.
+    source:
+      type: art
+      art_guid: fb3d46c6-9480-4803-8d7d-ce676e1f1a9b
+      art_name: Gatekeeper Bypass
+      changes: Works on a file the test creates and marks itself (ART's default, myapp.app, does not exist); success
+        checks the attribute was there and is gone; cleanup deletes the folder.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      app_path:
+        description: Name of the test file.
+        type: string
+        default: myapp.sh
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1553.001"
+        mkdir -p "$d" || exit 1
+        printf "#!/bin/sh\necho hello\n" > "$d/#{app_path}"
+        xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "$d/#{app_path}" || exit 1
+        xattr -p com.apple.quarantine "$d/#{app_path}" >/dev/null || exit 1
+        xattr -d com.apple.quarantine "$d/#{app_path}" || exit 1
+        ! xattr -p com.apple.quarantine "$d/#{app_path}" >/dev/null 2>&1 || exit 1
+        echo "Quarantine attribute removed from #{app_path}"
+    success_criteria: The file had com.apple.quarantine and no longer does.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1553.001"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1553.001" ]'
+    analyst_notes:
+      triage: xattr -d com.apple.quarantine (or -c / -cr) run by shells and installers on freshly downloaded files
+        (ESF exec events, unified log).
+      false_positives: Developers and power users strip quarantine from trusted tools; it is also the first step of
+        many macOS malware installers.
+    references:
+      - https://attack.mitre.org/techniques/T1553/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.001/T1553.001.yaml

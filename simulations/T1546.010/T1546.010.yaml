@@ -1,0 +1,97 @@
+attack_technique: T1546.010
+display_name: 'Event Triggered Execution: AppInit DLLs'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries register DLLs in AppInit_DLLs so they load into every process that uses user32.dll.
+defenses:
+  - Secure Boot, which disables AppInit DLLs.
+  - Monitoring the AppInit registry values.
+tests:
+  - id: 27152c66-3e89-4d8e-b7f5-84e0657cde2d
+    name: AppInit DLLs enabled with reg import
+    description: Imports a .reg file that sets AppInit_DLLs to ART's DLLs, turns LoadAppInit_DLLs on and RequireSignedAppInit_DLLs
+      off, so every process that loads user32.dll loads the DLLs (each shows a message box).
+    source:
+      type: art
+      art_guid: a58d9386-3080-4242-ab5f-454c16503d18
+      art_name: Install AppInit Shim
+      changes: The DLLs come from the hash-pinned manifest and are copied to a folder only administrators can write
+        (ART uses C:\Tools); the .reg file is generated with those paths; the runner saves the three values and puts
+        them back exactly (ART's cleanup file forces AppInit off and signing on, whatever they were); AppInit DLLs
+        are ignored when Secure Boot is on; cleanup deletes the DLLs or schedules them for deletion at restart while
+        loaded.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1546-010-dll64
+      - tool: art-t1546-010-dll32
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows
+        value: AppInit_DLLs
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows
+        value: LoadAppInit_DLLs
+      - key: HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows
+        value: RequireSignedAppInit_DLLs
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\simtest-T1546.010"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        icacls $d /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" | Out-Null
+        Copy-Item "#{tool:art-t1546-010-dll64}" "$d\T1546.010.dll" -Force
+        Copy-Item "#{tool:art-t1546-010-dll32}" "$d\T1546.010x86.dll" -Force
+        $p = "$d\T1546.010.dll,$d\T1546.010x86.dll" -replace "\\", "\\"
+        @"
+        Windows Registry Editor Version 5.00
+
+        [HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows]
+        "AppInit_DLLs"="$p"
+        "LoadAppInit_DLLs"=dword:00000001
+        "RequireSignedAppInit_DLLs"=dword:00000000
+        "@ | Set-Content "$d\T1546.010.reg" -Encoding Unicode
+        reg.exe import "$d\T1546.010.reg"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $v = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows"
+        Write-Output "AppInit_DLLs = $($v.AppInit_DLLs); LoadAppInit_DLLs = $($v.LoadAppInit_DLLs)"
+        if ($v.LoadAppInit_DLLs -ne 1 -or $v.AppInit_DLLs -notmatch "T1546.010") { exit 1 }
+        exit 0
+    success_criteria: AppInit_DLLs lists the DLLs and LoadAppInit_DLLs is 1.
+    cleanup:
+      shell: powershell
+      command: |
+        function Remove-OrDelay($p) {
+          if (-not (Test-Path $p)) { return }
+          Remove-Item $p -Force -ErrorAction SilentlyContinue
+          if (Test-Path $p) {
+            Add-Type -Namespace SimTest -Name Mfe -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool MoveFileEx(string a, string b, int f);' -ErrorAction SilentlyContinue
+            [void][SimTest.Mfe]::MoveFileEx($p, $null, 4)
+            Write-Output "$p is still loaded by a running process; it will be deleted at the next restart"
+          }
+        }
+        foreach ($f in "T1546.010.dll", "T1546.010x86.dll") { Remove-OrDelay "$env:ProgramData\simtest-T1546.010\$f" }
+        Remove-Item "$env:ProgramData\simtest-T1546.010\T1546.010.reg" -Force -ErrorAction SilentlyContinue
+        if (-not (Get-ChildItem "$env:ProgramData\simtest-T1546.010" -ErrorAction SilentlyContinue)) { Remove-Item "$env:ProgramData\simtest-T1546.010" -Force -ErrorAction SilentlyContinue }
+      verify: |
+        function Test-GoneOrPending($p) {
+          if (-not (Test-Path $p)) { return $true }
+          $pend = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager" -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations
+          return [bool]($pend | Where-Object { $_ -like "*$(Split-Path $p -Leaf)" })
+        }
+        foreach ($f in "T1546.010.dll", "T1546.010x86.dll") { if (-not (Test-GoneOrPending "$env:ProgramData\simtest-T1546.010\$f")) { exit 1 } }
+        exit 0
+    analyst_notes:
+      triage: Changes to AppInit_DLLs, LoadAppInit_DLLs and RequireSignedAppInit_DLLs (Sysmon 13), and the same DLL
+        loading into many GUI processes.
+      false_positives: Rare; some legacy software uses AppInit DLLs and is blocked by Secure Boot anyway.
+    references:
+      - https://attack.mitre.org/techniques/T1546/010/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1546.010/T1546.010.yaml

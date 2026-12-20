@@ -1,0 +1,65 @@
+attack_technique: T1543.004
+display_name: 'Create or Modify System Process: Launch Daemon'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries install or change launch daemons so launchd runs their program as root at boot.
+defenses:
+  - Managed Background Task Management notifications and MDM review of new daemons.
+  - File integrity monitoring of /Library/LaunchDaemons.
+tests:
+  - id: ff0a9950-8e2a-4179-8cfb-b2d28e7e22bc
+    name: Launch daemon installed and loaded
+    description: Copies a launch daemon plist into /Library/LaunchDaemons and loads it with launchctl; the daemon
+      runs touch on a marker file as root and is kept alive by launchd.
+    source:
+      type: art
+      art_guid: 03ab8df5-3a6b-4417-b6bd-bb7a5cfd74cf
+      art_name: Launch Daemon
+      changes: The plist comes from the hash-pinned manifest; runs only when no daemon file with the name exists;
+        success checks the marker was created by the daemon; cleanup unloads it and removes the plist and marker.
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      plist_filename:
+        description: File name in /Library/LaunchDaemons.
+        type: string
+        default: com.atomicredteam.plist
+    dependencies:
+      - tool: art-t1543-004-plist
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '[ ! -e "/Library/LaunchDaemons/#{plist_filename}" ] && [ ! -e /tmp/T1543_004_atomicredteam.txt ]'
+        shell: sh
+        description: No daemon file with the name and no marker file exist
+    execute:
+      shell: sh
+      command: |
+        cp "#{tool:art-t1543-004-plist}" "/Library/LaunchDaemons/#{plist_filename}" && chown root:wheel "/Library/LaunchDaemons/#{plist_filename}" && chmod 644 "/Library/LaunchDaemons/#{plist_filename}" || exit 1
+        launchctl load -w "/Library/LaunchDaemons/#{plist_filename}" || exit 1
+        i=0; until [ -f /tmp/T1543_004_atomicredteam.txt ]; do i=$((i+1)); [ $i -ge 15 ] && exit 1; sleep 1; done
+        echo "Launch daemon ran: /tmp/T1543_004_atomicredteam.txt created"
+    success_criteria: The daemon creates /tmp/T1543_004_atomicredteam.txt.
+    cleanup:
+      shell: sh
+      command: |-
+        [ -f "/Library/LaunchDaemons/#{plist_filename}" ] && launchctl unload "/Library/LaunchDaemons/#{plist_filename}" 2>/dev/null
+        rm -f "/Library/LaunchDaemons/#{plist_filename}" /tmp/T1543_004_atomicredteam.txt
+      verify: '[ ! -e "/Library/LaunchDaemons/#{plist_filename}" ] && ! launchctl list | grep -q com.atomicredteam.t1543_004
+        && [ ! -e /tmp/T1543_004_atomicredteam.txt ]'
+    analyst_notes:
+      triage: New plists in /Library/LaunchDaemons (especially with KeepAlive or RunAtLoad and programs in user or
+        temp paths), launchctl load by shells, and macOS 13+ 'background item added' notifications.
+      false_positives: Installers add launch daemons; files written outside installer packages and MDM are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1543/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1543.004/T1543.004.yaml

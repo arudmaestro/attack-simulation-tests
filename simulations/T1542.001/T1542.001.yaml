@@ -1,0 +1,55 @@
+attack_technique: T1542.001
+display_name: 'Pre-OS Boot: System Firmware'
+tactics:
+  - persistence
+  - stealth
+description: Adversaries modify firmware (UEFI, BIOS, WPBT tables) so their code runs before the operating system
+  and survives reinstallation.
+defenses:
+  - Secure Boot and firmware update signing.
+  - Firmware integrity checks and monitoring for WPBT use.
+tests:
+  - id: 0955011e-d599-4379-aded-762e25f4b7d7
+    name: wpbbin.exe created in System32 (WPBT artefact)
+    description: Creates an empty System32\wpbbin.exe, the file Windows writes when firmware supplies a program through
+      the Windows Platform Binary Table (WPBT), which firmware implants abuse to reinstall themselves.
+    source:
+      type: art
+      art_guid: b8a49f03-e3c4-40f2-b7bb-9e8f8fdddbf1
+      art_name: UEFI Persistence via Wpbbin.exe File Creation
+      changes: Runs only when no wpbbin.exe exists, so cleanup never deletes a real one (some OEM firmware uses WPBT);
+        success checks the file exists.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Test-Path "$env:SystemRoot\System32\wpbbin.exe") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No wpbbin.exe exists in System32
+    execute:
+      shell: powershell
+      command: |
+        New-Item -ItemType File -Path "$env:SystemRoot\System32\wpbbin.exe" -ErrorAction Stop | Out-Null
+        if (-not (Test-Path "$env:SystemRoot\System32\wpbbin.exe")) { exit 1 }
+        Write-Output "Created $env:SystemRoot\System32\wpbbin.exe"
+        exit 0
+    success_criteria: System32\wpbbin.exe exists.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:SystemRoot\System32\wpbbin.exe" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:SystemRoot\System32\wpbbin.exe")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Creation of System32\wpbbin.exe, and processes started from it at boot by smss.exe.
+      false_positives: Some OEM laptops use WPBT for anti-theft or driver tools; check the file against the vendor
+        before treating it as malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1542/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1542.001/T1542.001.yaml

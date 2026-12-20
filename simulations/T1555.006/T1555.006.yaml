@@ -1,0 +1,71 @@
+attack_technique: T1555.006
+display_name: 'Credentials from Password Stores: Cloud Secrets Management Stores'
+tactics:
+  - credential-access
+description: Adversaries read secrets from cloud secret stores (Azure Key Vault, AWS Secrets Manager, GCP Secret
+  Manager) with identities that have access.
+defenses:
+  - Least privilege and RBAC on vaults.
+  - Alerting on bulk secret reads.
+tests:
+  - id: 327f9ea1-6f17-49fc-aa72-ffa965a76361
+    name: Key Vault secrets and keys dumped with MicroBurst Get-AzPasswords
+    description: Signs in to Azure and runs MicroBurst's Get-AzPasswords to read every Key Vault key and secret the
+      account can reach.
+    source:
+      type: art
+      art_guid: 1b83cddb-eaa7-45aa-98a5-85fb0a8807ea
+      art_name: Azure - Dump All Azure Key Vaults with Microburst
+      changes: 'Ported to MicroBurst''s Az version (ART uses the retired AzureRM and Azure modules); only Key Vault
+        dumping is switched on: the script''s other modes would create Automation runbooks and could change vault
+        access policies, so they are off (ModifyPolicies N); the script is pinned to the MicroBurst commit ART uses
+        and was read before pinning; the account comes from SIMTEST_AZURE_USER and SIMTEST_AZURE_PASSWORD (ART keeps
+        a password in an input); results are counted, never shown; success checks the dump ran.'
+    platforms:
+      - azure
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      subscription_id:
+        description: Subscription to search. Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: microburst-get-azpasswords
+      - check: if ($env:SIMTEST_AZURE_USER -and $env:SIMTEST_AZURE_PASSWORD -and "#{subscription_id}" -and (Get-Module
+          -ListAvailable Az.KeyVault)) { exit 0 } else { exit 1 }
+        shell: powershell
+        install: Install-Module Az -Scope CurrentUser -Force
+        description: The Az modules are installed, SIMTEST_AZURE_USER and SIMTEST_AZURE_PASSWORD hold a lab account
+          without MFA, and a subscription is given
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $pw = ConvertTo-SecureString $env:SIMTEST_AZURE_PASSWORD -AsPlainText -Force
+        $cred = New-Object PSCredential -ArgumentList $env:SIMTEST_AZURE_USER, $pw
+        try { $null = Connect-AzAccount -Credential $cred -Subscription "#{subscription_id}" -Force -ErrorAction Stop } catch { Write-Error "could not sign in: $_"; exit 1 }
+        . "#{tool:microburst-get-azpasswords}"
+        $r = @(Get-AzPasswords -Subscription "#{subscription_id}" -Keys Y -ModifyPolicies N -AppServices N -ACR N -StorageAccounts N -AutomationAccounts N -CosmosDB N -AKS N -FunctionApps N -ContainerApps N -APIManagement N -ServiceBus N -ExportKube N -ExportCerts N)
+        Write-Output "$($r.Count) Key Vault item(s) read"
+        $r | Group-Object Type | ForEach-Object { Write-Output "  $($_.Name): $($_.Count)" }
+        Disconnect-AzAccount | Out-Null
+        exit 0
+      timeout_seconds: 1200
+    success_criteria: Get-AzPasswords enumerates the vaults and reports the items read.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Key Vault SecretGet and KeyGet operations in bursts from one identity across many vaults, especially
+        from new IPs or without a matching application (Key Vault diagnostic logs, Defender for Key Vault).
+      false_positives: Applications read their own secrets constantly; one user reading every vault is not normal.
+    references:
+      - https://attack.mitre.org/techniques/T1555/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1555.006/T1555.006.yaml

@@ -1,0 +1,61 @@
+attack_technique: T1547.008
+display_name: 'Boot or Logon Autostart Execution: LSASS Driver'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries make LSASS load their DLL (through LSA extension values or driver registrations), running
+  in the process that holds credentials.
+defenses:
+  - LSA protection and credential guard.
+  - Monitoring NTDS extension values.
+tests:
+  - id: 006fb88b-76fa-4e29-ab8c-a55238916900
+    name: LsaDbExtPt set so LSASS would load a DLL
+    description: Sets the LsaDbExtPt value under the NTDS service key, which makes LSASS load the named DLL when the
+      directory service starts.
+    source:
+      type: art
+      art_guid: 8ecef16d-d289-46b4-917b-0dba6dc81cf1
+      art_name: Modify Registry to load Arbitrary DLL into LSASS - LsaDbExtPt
+      changes: Points at a DLL path that does not exist (ART first downloads a third-party credential-stealing DLL
+        to point at); the registry write is what detections see, and without a reboot nothing is loaded either way;
+        the runner saves the value and removes it (or the key if the test created it) afterwards; success checks the
+        value is set.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      dll_path:
+        description: DLL path written to LsaDbExtPt (does not need to exist).
+        type: path
+        default: C:\Windows\Temp\simtest-lsass_lib.dll
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Services\NTDS
+        value: LsaDbExtPt
+    execute:
+      shell: powershell
+      command: |
+        New-Item -Path "Registry::HKLM\SYSTEM\CurrentControlSet\Services\NTDS" -Force -ErrorAction SilentlyContinue | Out-Null
+        New-ItemProperty -Path "Registry::HKLM\SYSTEM\CurrentControlSet\Services\NTDS" -Name LsaDbExtPt -Value "#{dll_path}" -Force | Out-Null
+        $v = (Get-ItemProperty "Registry::HKLM\SYSTEM\CurrentControlSet\Services\NTDS").LsaDbExtPt
+        Write-Output "LsaDbExtPt = $v"
+        if ($v -ne "#{dll_path}") { exit 1 }
+        exit 0
+    success_criteria: LsaDbExtPt holds the DLL path.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Writes to Services\NTDS\LsaDbExtPt or DirectoryServiceExtPt (Sysmon 13), and lsass.exe loading DLLs
+        from unusual paths.
+      false_positives: None expected; these values are not used by normal software.
+    references:
+      - https://attack.mitre.org/techniques/T1547/008/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.008/T1547.008.yaml

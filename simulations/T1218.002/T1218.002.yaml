@@ -1,0 +1,61 @@
+attack_technique: T1218.002
+display_name: 'System Binary Proxy Execution: Control Panel'
+tactics:
+  - stealth
+description: Adversaries deliver code as Control Panel items (.cpl DLLs) that control.exe and rundll32 load.
+defenses:
+  - Blocking .cpl files from user-writable paths with application control.
+  - Mail filtering of .cpl attachments.
+tests:
+  - id: d161ae17-16bd-4677-bb7e-135adf26b2e0
+    name: Control Panel item (.cpl) loaded with control.exe
+    description: Opens ART's calc.cpl with control.exe; Windows loads the CPL DLL through rundll32 and its CPlApplet
+      starts the calculator.
+    source:
+      type: art
+      art_guid: 037e9d8a-9e46-4255-8b33-2ae3b545ca6f
+      art_name: Control Panel Items
+      changes: The CPL comes from the hash-pinned manifest; success checks a calculator started; cleanup stops only
+        calculators the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1218-002-cpl
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1218.002-calc.txt"
+        control.exe "#{tool:art-t1218-002-cpl}"
+        $n = 0
+        for ($i = 0; $i -lt 20; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1218.002-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "no calculator started"; exit 1 }
+        Write-Output "The CPL ran"
+        exit 0
+    success_criteria: A calculator starts from the CPL.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1218.002-calc.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1218.002-calc.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1218.002-calc.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1218.002-calc.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: control.exe or rundll32 shell32.dll,Control_RunDLL loading .cpl files from user, temp or download folders.
+      false_positives: Vendor control panel applets live in System32; CPLs elsewhere, especially arriving by mail
+        or download, are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1218/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1218.002/T1218.002.yaml

@@ -1,0 +1,61 @@
+attack_technique: T1497.003
+display_name: 'Virtualization/Sandbox Evasion: Time Based Checks'
+tactics:
+  - discovery
+  - stealth
+description: Adversaries delay or time their actions (sleeps, ping loops, uptime checks) so automated sandboxes
+  give up before the payload runs.
+defenses:
+  - Sandboxes that accelerate or skip sleeps.
+  - Behavioural detection that does not depend on a short analysis window.
+tests:
+  - id: 566911b1-48e6-49af-a09d-5db868b9b001
+    name: Payload delayed with ping before it runs
+    description: Pings 8.8.8.8 a set number of times to wait out sandbox analysis windows, then runs the 'payload'
+      (whoami).
+    source:
+      type: art
+      art_guid: 8b87dd03-8204-478c-bac3-3959f6528de3
+      art_name: Delay execution with ping
+      changes: Defaults to 30 pings (ART's 250 take over four minutes); success checks the payload ran after the delay.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      evil_command:
+        description: Command run after the delay.
+        type: string
+        default: whoami
+      ping_count:
+        description: Number of pings (about one second each).
+        type: integer
+        default: '30'
+    execute:
+      shell: sh
+      command: |
+        s=$(date +%s)
+        ping -c #{ping_count} 8.8.8.8 > /dev/null
+        waited=$(( $(date +%s) - s ))
+        echo "Waited ${waited}s"
+        #{evil_command} || exit 1
+        [ "$waited" -ge $(( #{ping_count} / 2 )) ] || { echo "the delay was shorter than expected (ICMP blocked?)"; exit 1; }
+      timeout_seconds: 600
+    success_criteria: The payload runs after the ping delay.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Long ping loops (ping -c / -n with high counts) launched by scripts or droppers, immediately followed
+        by other activity from the same parent.
+      false_positives: Network checks ping hosts, but high-count pings used as sleeps by scripts are unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1497/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1497.003/T1497.003.yaml

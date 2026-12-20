@@ -1,0 +1,78 @@
+attack_technique: T1505.003
+display_name: 'Server Software Component: Web Shell'
+tactics:
+  - persistence
+description: Adversaries place scripts on web servers that run commands for whoever requests them, giving persistent
+  remote access.
+defenses:
+  - File integrity monitoring of web roots.
+  - Alerting on web server processes spawning shells.
+  - Least privilege for web server accounts.
+tests:
+  - id: 8e12d2f5-4bac-4a4c-a64d-2946b4056c17
+    name: Three web shells copied into the web root
+    description: Copies three well-known web shells (a JSP file browser, a JSP command shell and an ASP.NET command
+      shell) into C:\inetpub\wwwroot.
+    source:
+      type: art
+      art_guid: 0a2ce662-1efa-496f-a472-2fe7b080db16
+      art_name: Web Shell Written to Disk
+      changes: The shells come from the hash-pinned manifest; because they are usable by anyone who can reach the
+        site until cleanup, the test needs confirm_webshell=yes and runs only when none of the three file names exist
+        in the web root, so cleanup deletes only its own files; success checks all three were written.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      web_shell_path:
+        description: Web root.
+        type: path
+        default: C:\inetpub\wwwroot
+      confirm_webshell:
+        description: Set to yes to write live web shells.
+        type: string
+        default: 'no'
+    dependencies:
+      - tool: art-t1505-003-b-jsp
+      - tool: art-t1505-003-tests-jsp
+      - tool: art-t1505-003-cmd-aspx
+      - check: |-
+          if (-not (Test-Path "#{web_shell_path}")) { exit 1 }
+          foreach ($f in "b.jsp", "tests.jsp", "cmd.aspx") { if (Test-Path "#{web_shell_path}\$f") { exit 1 } }
+          exit 0
+        shell: powershell
+        description: The web root exists and none of the three file names exist in it
+    execute:
+      shell: powershell
+      command: |
+        if ("#{confirm_webshell}" -ne "yes") { Write-Error "set confirm_webshell=yes to write live web shells into the web root"; exit 1 }
+        Copy-Item "#{tool:art-t1505-003-b-jsp}" "#{web_shell_path}\b.jsp" -Force
+        Copy-Item "#{tool:art-t1505-003-tests-jsp}" "#{web_shell_path}\tests.jsp" -Force
+        Copy-Item "#{tool:art-t1505-003-cmd-aspx}" "#{web_shell_path}\cmd.aspx" -Force
+        foreach ($f in "b.jsp", "tests.jsp", "cmd.aspx") { if (-not (Test-Path "#{web_shell_path}\$f")) { exit 1 } }
+        Write-Output "Web shells written to #{web_shell_path}"
+        exit 0
+    success_criteria: b.jsp, tests.jsp and cmd.aspx exist in the web root.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "#{web_shell_path}\b.jsp" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "#{web_shell_path}\tests.jsp" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "#{web_shell_path}\cmd.aspx" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "#{web_shell_path}\b.jsp") -or (Test-Path "#{web_shell_path}\tests.jsp") -or (Test-Path
+        "#{web_shell_path}\cmd.aspx")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: New script files (.aspx, .jsp, .php, .ashx) in web roots written by processes other than deployment
+        tooling, and web server processes (w3wp.exe, java, tomcat) spawning shells.
+      false_positives: Deployments write web files; ad-hoc files with shell-like content (Process.Start, Runtime.exec)
+        are not normal.
+    references:
+      - https://attack.mitre.org/techniques/T1505/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1505.003/T1505.003.yaml

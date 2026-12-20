@@ -1,0 +1,60 @@
+attack_technique: T1553.006
+display_name: 'Subvert Trust Controls: Code Signing Policy Modification'
+tactics:
+  - defense-impairment
+description: Adversaries change code signing policy (test signing, integrity checks, SIP on macOS) so unsigned drivers
+  or code can load.
+defenses:
+  - Secure Boot, which locks these boot options.
+  - Alerting on bcdedit changes to signing settings.
+tests:
+  - id: e585920d-b04d-4038-b69f-50e5e52bcc67
+    name: Test signing turned on with bcdedit
+    description: Turns on test signing with bcdedit /set testsigning on, which lets Windows load test-signed (effectively
+      unsigned) drivers after the next restart.
+    source:
+      type: art
+      art_guid: bb6b51e1-ab92-45b5-aeea-e410d06405f8
+      art_name: Code Signing Policy Modification
+      changes: The current setting is saved and put back exactly (ART's cleanup turns test signing off even if it
+        was on before); the host is not restarted; Secure Boot refuses the change, which the test reports as a failure
+        to record; success checks bcdedit shows test signing on.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        bcdedit /enum {current} | findstr /i /r /c:"^testsigning *Yes" >nul && (echo Yes> "%TEMP%\simtest-T1553.006.txt") || (echo No> "%TEMP%\simtest-T1553.006.txt")
+        bcdedit /set testsigning on || exit /b 1
+        bcdedit /enum {current} | findstr /i /r /c:"^testsigning *Yes" || exit /b 1
+    success_criteria: bcdedit shows testsigning Yes for the current boot entry.
+    cleanup:
+      shell: cmd
+      command: |
+        if not exist "%TEMP%\simtest-T1553.006.txt" exit /b 0
+        set /p was=<"%TEMP%\simtest-T1553.006.txt"
+        if /i "%was%"=="Yes" (bcdedit /set testsigning on) else (bcdedit /set testsigning off)
+      verify: |
+        if not exist "%TEMP%\simtest-T1553.006.txt" exit /b 0
+        set /p was=<"%TEMP%\simtest-T1553.006.txt"
+        set now=No
+        bcdedit /enum {current} | findstr /i /r /c:"^testsigning *Yes" >nul && set now=Yes
+        if /i not "%was%"=="%now%" exit /b 1
+        del /q "%TEMP%\simtest-T1553.006.txt"
+        exit /b 0
+    analyst_notes:
+      triage: bcdedit /set testsigning, nointegritychecks or debug (process creation and BCD change events), and 'Test
+        Mode' watermarks after restart.
+      false_positives: Driver developers use test signing on their own machines; on production hosts it is a precursor
+        to rootkit loading.
+    references:
+      - https://attack.mitre.org/techniques/T1553/006/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1553.006/T1553.006.yaml

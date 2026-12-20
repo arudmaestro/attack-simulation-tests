@@ -1,0 +1,64 @@
+attack_technique: T1547.002
+display_name: 'Boot or Logon Autostart Execution: Authentication Package'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries register DLLs as LSA authentication packages so LSASS loads them at boot, giving code execution
+  as SYSTEM and access to credentials.
+defenses:
+  - LSA protection (RunAsPPL), which blocks unsigned packages.
+  - Monitoring the LSA package lists.
+tests:
+  - id: 9a244786-7065-4d7b-a13d-26d7eb6a8bb7
+    name: Authentication package DLL added to LSA
+    description: Copies ART's package.dll into System32 and adds it to the LSA Authentication Packages list, so LSASS
+      loads it at the next boot.
+    source:
+      type: art
+      art_guid: be2590e8-4ac3-47ac-b4b5-945820f2fbe9
+      art_name: Authentication Package
+      changes: package.dll is appended to the existing list instead of replacing it with msv1_0 and package.dll (ART's
+        version, and its cleanup's reset to msv1_0 alone, drop any other packages); the runner saves the value and
+        puts it back exactly; runs only when System32 has no package.dll; the host is not restarted; success checks
+        the list includes the package.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1547-002-package
+      - check: if (Test-Path "$env:SystemRoot\System32\package.dll") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: System32 has no package.dll
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Lsa
+        value: Authentication Packages
+    execute:
+      shell: powershell
+      command: |
+        Copy-Item "#{tool:art-t1547-002-package}" "$env:SystemRoot\System32\package.dll" -ErrorAction Stop
+        $cur = @((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa")."Authentication Packages")
+        Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" -Name "Authentication Packages" -Value ($cur + "package") -Type MultiString
+        $now = @((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa")."Authentication Packages")
+        Write-Output "Authentication Packages: $($now -join ', ')"
+        if ($now -notcontains "package") { exit 1 }
+        exit 0
+    success_criteria: Authentication Packages lists package alongside the original entries.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:SystemRoot\System32\package.dll" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:SystemRoot\System32\package.dll")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Changes to Lsa\Authentication Packages (Sysmon 13) and new DLLs in System32 loaded by lsass.exe at boot
+        (Sysmon 7, LSA protection audit events 3065/3066).
+      false_positives: Only a few security products add authentication packages; any change outside installs is critical.
+    references:
+      - https://attack.mitre.org/techniques/T1547/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.002/T1547.002.yaml

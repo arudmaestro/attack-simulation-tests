@@ -1,0 +1,52 @@
+attack_technique: T1547.010
+display_name: 'Boot or Logon Autostart Execution: Port Monitors'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries register print port monitor DLLs so the spooler loads them as SYSTEM at boot.
+defenses:
+  - Disabling the spooler where printing is not needed.
+  - Monitoring Print\Monitors keys.
+tests:
+  - id: ada8a0d0-2d43-4fc8-a142-3a6020844db5
+    name: Port monitor DLL registered for the print spooler
+    description: Adds a print monitor key whose Driver value points at ART's PortMonitor.dll, which the spooler loads
+      as SYSTEM when it starts.
+    source:
+      type: art
+      art_guid: d34ef297-f178-4462-871e-9ce618d44e50
+      art_name: Add Port Monitor persistence in Registry
+      changes: The DLL comes from the hash-pinned manifest (ART writes the literal text '$PathToAtomicsFolder' into
+        the value from cmd, so it points nowhere); the spooler is not restarted; the runner removes the key afterwards
+        if the test created it; success checks the value is set.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1547-010-portmonitor
+    registry:
+      - key: HKLM\SYSTEM\CurrentControlSet\Control\Print\Monitors\AtomicRedTeam
+        value: Driver
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SYSTEM\CurrentControlSet\Control\Print\Monitors\AtomicRedTeam" /v "Driver" /d "#{tool:art-t1547-010-portmonitor}" /t REG_SZ /f || exit /b 1
+        reg query "HKLM\SYSTEM\CurrentControlSet\Control\Print\Monitors\AtomicRedTeam" /v Driver || exit /b 1
+    success_criteria: The AtomicRedTeam monitor's Driver value points at the DLL.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: New keys under Control\Print\Monitors (Sysmon 12/13) and spoolsv.exe loading DLLs from outside System32
+        or starting processes.
+      false_positives: Printer drivers add monitors at install; monitors pointing at user or temp paths are malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1547/010/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1547.010/T1547.010.yaml
