@@ -1,0 +1,65 @@
+attack_technique: T1610
+display_name: Deploy Container
+tactics:
+  - execution
+description: Adversaries deploy containers to run their code, evade host defenses or reach host resources (privileged
+  containers, mounted host paths).
+defenses:
+  - Admission control and RBAC for who may deploy.
+  - Runtime monitoring of new containers.
+tests:
+  - id: c47fecdb-5e22-4a00-8d20-c6cc383f794d
+    name: Container built and deployed on the host
+    description: Builds a small image and deploys a detached container from it that keeps running a script, the way
+      attackers start their own workloads on a container host.
+    source:
+      type: art
+      art_guid: 59aa6f26-7620-417e-9318-589e0fb7a372
+      art_name: Deploy Docker container
+      changes: The image and container carry names unique to SimTest and the base image is pinned to ubuntu:24.04
+        (ART uses ubuntu:latest, the generic names t1610 and t1610_container, and -itd, which needs a terminal); docker
+        info replaces ART's sudo systemctl check; success checks the container is running; cleanup removes only the
+        test's container and image.
+    platforms:
+      - containers
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && ! docker container inspect simtest-t1610
+          >/dev/null 2>&1 && ! docker image inspect simtest-t1610:latest >/dev/null 2>&1
+        shell: sh
+        description: Docker is running and no container or image with the test's name exists
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1610"
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        printf '%s\n' 'FROM ubuntu:24.04' 'RUN echo "1" > /tmp/output.txt && printf "while true; do sleep 30; done\\n" > /tmp/script.sh && chmod +x /tmp/script.sh' > "$d/Dockerfile"
+        docker build -q -t simtest-t1610:latest "$d" >/dev/null || exit 1
+        rm -rf "$d"
+        docker run --name simtest-t1610 -d simtest-t1610:latest sh /tmp/script.sh >/dev/null || exit 1
+        sleep 2
+        [ "$(docker inspect -f "{{.State.Running}}" simtest-t1610)" = true ] || exit 1
+        echo "Container simtest-t1610 deployed and running"
+      timeout_seconds: 600
+    success_criteria: The container is running.
+    cleanup:
+      shell: sh
+      command: docker rm -f simtest-t1610 >/dev/null 2>&1; docker rmi -f simtest-t1610:latest >/dev/null 2>&1; rm
+        -rf "${TMPDIR:-/tmp}/simtest-T1610"; true
+      verify: '! docker container inspect simtest-t1610 >/dev/null 2>&1 && ! docker image inspect simtest-t1610:latest
+        >/dev/null 2>&1'
+    analyst_notes:
+      triage: Containers started from images built on the host or pulled from unusual registries, and container starts
+        by users or processes that do not normally deploy (Docker daemon events, Kubernetes audit logs).
+      false_positives: Developers and CI deploy containers constantly; production hosts deploying ad-hoc containers
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1610/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1610/T1610.yaml

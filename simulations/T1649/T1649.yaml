@@ -1,0 +1,59 @@
+attack_technique: T1649
+display_name: Steal or Forge Authentication Certificates
+tactics:
+  - credential-access
+description: Adversaries steal or forge certificates (user and machine certificates, AD CS templates) to authenticate
+  as other identities.
+defenses:
+  - Non-exportable private keys and TPM-backed certificates.
+  - Auditing AD CS templates and certificate exports.
+tests:
+  - id: 65f7d00f-c24b-4acd-b6eb-9c3569f26475
+    name: User certificates exported and zipped for exfiltration
+    description: Exports every certificate in the user's personal store (Cert:\CurrentUser\My) with Export-Certificate
+      and zips them, staging them for theft.
+    source:
+      type: art
+      art_guid: eb121494-82d1-4148-9e2b-e624e03fbf3d
+      art_name: Staging Local Certificates via Export-Certificate
+      changes: Writes to the test's own folder (ART uses %PUBLIC%, which every user can read); files are named by
+        thumbprint, since certificates with no friendly name all became '.cer' and overwrote each other in ART's version;
+        Export-Certificate writes only public certificates, never private keys; success checks the archive holds one
+        file per certificate.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1649"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory "$d\certs" -Force | Out-Null
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $certs = @(Get-ChildItem Cert:\CurrentUser\My)
+        foreach ($cert in $certs) { Export-Certificate -Cert $cert -FilePath "$d\certs\$($cert.Thumbprint).cer" | Out-Null }
+        [IO.Compression.ZipFile]::CreateFromDirectory("$d\certs", "$d\atomic_certs.zip")
+        $n = [IO.Compression.ZipFile]::OpenRead("$d\atomic_certs.zip").Entries.Count
+        Write-Output "$n of $($certs.Count) certificate(s) exported into atomic_certs.zip"
+        if ($n -ne $certs.Count) { exit 1 }
+        exit 0
+    success_criteria: The archive contains one exported file per certificate in the store.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1649" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1649")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Export-Certificate / Export-PfxCertificate or certutil -exportPFX run by scripts, and bulk .cer/.pfx
+        files written to temp or public folders.
+      false_positives: Admins export certificates occasionally; bulk exports by scripts are unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1649/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1649/T1649.yaml

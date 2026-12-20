@@ -1,0 +1,62 @@
+attack_technique: T1560
+display_name: Archive Collected Data
+tactics:
+  - collection
+description: Adversaries compress and often encrypt collected data (zip, rar, 7z, tar) before exfiltration to reduce
+  size and hide content.
+defenses:
+  - DLP on archive creation from sensitive folders.
+  - Alerting on archivers run by scripts or remote sessions.
+tests:
+  - id: a917f060-8d19-4bc4-b406-eaa6a401c9b6
+    name: Collected files archived with Compress-Archive
+    description: Lists a folder recursively and pipes the files into Compress-Archive, staging them in one zip for
+      exfiltration.
+    source:
+      type: art
+      art_guid: 41410c60-614d-4b9d-b66e-b0192dd9c597
+      art_name: Compress Data for Exfiltration With PowerShell
+      changes: Defaults to a folder of decoy files the test creates (ART compresses the whole user profile, which
+        can be gigabytes and holds real data) and writes the archive to the test's own folder; set input_file to point
+        it elsewhere; success checks the archive holds the files.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      input_file:
+        description: Folder to archive; empty uses the test's decoy files.
+        type: path
+        default: ''
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1560"
+        New-Item -ItemType Directory "$d\data" -Force | Out-Null
+        1..20 | ForEach-Object { Set-Content "$d\data\simtest-doc-$_.txt" "SimTest decoy document $_" }
+        $src = if ("#{input_file}") { "#{input_file}" } else { "$d\data" }
+        Get-ChildItem $src -Recurse -File | Compress-Archive -DestinationPath "$d\T1560-data-ps.zip" -Force
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $n = [IO.Compression.ZipFile]::OpenRead("$d\T1560-data-ps.zip").Entries.Count
+        Write-Output "$n file(s) archived into $d\T1560-data-ps.zip"
+        if ($n -lt 1) { exit 1 }
+        exit 0
+    success_criteria: The archive contains the collected files.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1560" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1560")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Archives created by scripts (Compress-Archive, System.IO.Compression) from user data folders, especially
+        in temp folders right before large uploads.
+      false_positives: Users and backup tools zip files constantly; scripted archiving of whole profiles is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1560/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1560/T1560.yaml

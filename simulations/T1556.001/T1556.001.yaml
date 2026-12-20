@@ -1,0 +1,55 @@
+attack_technique: T1556.001
+display_name: 'Modify Authentication Process: Domain Controller Authentication'
+tactics:
+  - persistence
+  - credential-access
+  - defense-impairment
+description: Adversaries patch domain controller authentication (Skeleton Key, malicious password filters, SSP changes)
+  to accept a backdoor password for any account.
+defenses:
+  - LSA protection (RunAsPPL) on domain controllers.
+  - Alerting on LSASS memory writes and SeDebugPrivilege use on DCs.
+tests:
+  - id: 0ba4bc50-685b-4a7c-964a-423f0657e5bf
+    name: Skeleton Key patched into LSASS on a domain controller (guided)
+    description: Guides you through running mimikatz misc::skeleton on a lab domain controller, which patches LSASS
+      so every domain account also accepts the password 'mimikatz' until the DC restarts.
+    source:
+      type: art
+      art_guid: 0ee8081f-e9a7-4a2e-a23f-68473023184f
+      art_name: Skeleton Key via Mimikatz
+      changes: 'Guided: the only way to undo it is restarting the DC (ART''s cleanup force-restarts the machine it
+        runs on), so the steps cover checking the backdoor and the restart; LSA protection (RunAsPPL) makes misc::skeleton
+        fail, which is the result to record on hardened DCs.'
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    execute:
+      shell: manual
+      command: |-
+        On a lab domain controller you can restart, as a Domain Admin:
+        1. Run: mimikatz.exe "privilege::debug" "misc::skeleton" "exit"
+           (use the mimikatz build from your pinned SimTest tools). Note whether it reports the patch or an error (LSA protection blocks it).
+        2. From another host, check the backdoor: net use \\<DC>\IPC$ /user:<DOMAIN>\<lab user> mimikatz
+        3. Record what your EDR and DC logs show (lsass.exe access by mimikatz, event 4673, logons with the skeleton password).
+        4. Restart the DC to remove the patch, then confirm the 'mimikatz' password no longer works.
+        Press Enter when done, b if it was blocked, or s to skip.
+    success_criteria: Either the patch applies and the skeleton password works until the restart, or LSA protection
+      blocks it.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: mimikatz or unknown processes opening lsass.exe with write access on DCs, event 4673 (SeDebugPrivilege),
+        and successful logons for many accounts with the same password from one source.
+      false_positives: None expected; nothing legitimate patches LSASS on a DC.
+    references:
+      - https://attack.mitre.org/techniques/T1556/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1556.001/T1556.001.yaml

@@ -1,0 +1,52 @@
+attack_technique: T1622
+display_name: Debugger Evasion
+tactics:
+  - discovery
+  - stealth
+description: Adversaries check for debuggers (API calls, debugger processes, timing) and change behaviour or exit
+  when one is found.
+defenses:
+  - Analysis environments that hide debuggers.
+  - Detecting evasion checks themselves as a suspicious behaviour.
+tests:
+  - id: b5300a77-a740-4484-ab02-382dfc6ae39d
+    name: 'Debugger checks: debugger processes and Debugger.IsAttached'
+    description: Looks for running processes whose names contain dbg or debug and checks whether a debugger is attached
+      to the current process, the checks malware makes before revealing itself.
+    source:
+      type: art
+      art_guid: 58bd8c8d-3a1a-4467-a69c-439c75469b07
+      art_name: Detect a Debugger Presence in the Machine
+      changes: Prints what it finds (ART's version stores the results in variables and outputs nothing); success checks
+        both checks ran.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $debuggerProcesses = @(Get-Process | Where-Object { $_.ProcessName -match "dbg" -or $_.ProcessName -match "debug" })
+        $debuggingFlags = [System.Diagnostics.Debugger]::IsAttached
+        if ($null -eq $debuggingFlags) { exit 1 }
+        Write-Output "Debugger-like processes: $(($debuggerProcesses | ForEach-Object ProcessName) -join ', ')"
+        Write-Output "Debugger attached to this process: $debuggingFlags"
+        exit 0
+    success_criteria: Both checks run and their results are printed.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Processes enumerating for debugger names, calls to IsDebuggerPresent/CheckRemoteDebuggerPresent/NtQueryInformationProcess
+        with ProcessDebugPort by unknown binaries (EDR API telemetry).
+      false_positives: Software protection and anti-cheat code do this; unknown binaries doing it, especially right
+        before going quiet, are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1622/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1622/T1622.yaml

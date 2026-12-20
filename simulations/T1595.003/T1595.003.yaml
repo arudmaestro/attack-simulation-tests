@@ -1,0 +1,85 @@
+attack_technique: T1595.003
+display_name: 'Active Scanning: Wordlist Scanning'
+tactics:
+  - reconnaissance
+description: Adversaries brute-force paths, subdomains and buckets from wordlists to find content and services that
+  are not linked anywhere.
+defenses:
+  - WAF rate limiting and scanner detection.
+  - Not relying on obscurity for sensitive paths.
+tests:
+  - id: 965b3cfe-e20a-49fe-9d17-0f4d0503b095
+    name: Web server paths brute-forced from a wordlist
+    description: Sends HEAD requests for every path in a 4,737-entry wordlist to a web server and records the ones
+      that exist, the way scanners enumerate hidden content.
+    source:
+      type: art
+      art_guid: 89a83c3e-0b39-4c80-99f5-c2aa084098bd
+      art_name: Web Server Wordlist Scan
+      changes: The scan loop is written to work in Windows PowerShell 5.1 as well as PowerShell 7 (ART's module uses
+        -SkipHttpErrorCheck, which only PowerShell 7 has, and calls exit inside a module); the wordlist comes from
+        the hash-pinned manifest; runs only when the target answers; results go to the test's own folder; success
+        checks every request was sent.
+    platforms:
+      - windows
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      target:
+        description: Web server to scan.
+        type: url
+        default: http://localhost
+      request_timeout:
+        description: Seconds per request.
+        type: integer
+        default: '5'
+      max_words:
+        description: Wordlist entries to try.
+        type: integer
+        default: '4737'
+    dependencies:
+      - tool: art-t1595-003-wordlist
+      - check: try { Invoke-WebRequest -Uri "#{target}" -Method Head -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop
+          | Out-Null; exit 0 } catch { if ($_.Exception.Response) { exit 0 } else { exit 1 } }
+        shell: powershell
+        description: The target web server answers
+    execute:
+      shell: powershell
+      command: |
+        $d = Join-Path ([IO.Path]::GetTempPath()) "simtest-T1595.003"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        $words = @(Get-Content "#{tool:art-t1595-003-wordlist}" | Select-Object -First #{max_words})
+        $found = @()
+        $sent = 0
+        foreach ($w in $words) {
+          $sent++
+          try { $r = Invoke-WebRequest -Uri ("#{target}".TrimEnd("/") + "/" + $w) -Method Head -TimeoutSec #{request_timeout} -UseBasicParsing -ErrorAction Stop
+                if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 400) { $found += $w } } catch { }
+        }
+        $found | Set-Content (Join-Path $d "wordlist_scan.txt")
+        Write-Output "$sent request(s) sent, $($found.Count) path(s) found"
+        $found | Select-Object -First 20
+        if ($sent -ne $words.Count) { exit 1 }
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: Every wordlist entry is requested and the existing paths are recorded.
+    cleanup:
+      shell: powershell
+      command: Remove-Item (Join-Path ([IO.Path]::GetTempPath()) "simtest-T1595.003") -Recurse -Force -ErrorAction
+        SilentlyContinue
+      verify: if (Test-Path (Join-Path ([IO.Path]::GetTempPath()) "simtest-T1595.003")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Bursts of HEAD/GET requests for many non-existent paths from one source (web server 404 spikes, WAF
+        scanner signatures).
+      false_positives: Vulnerability scanners do this on schedule; unknown sources are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1595/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1595.003/T1595.003.yaml

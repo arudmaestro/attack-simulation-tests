@@ -239,6 +239,10 @@ def quality_problems(t: TestCase, ctx: dict[str, Any]) -> list[str]:
         else:
             attack_platforms = set(tech["platforms"])
             for platform in t.platforms:
+                # ATT&CK lists only "PRE" for reconnaissance and resource development: they run from the
+                # attacker's own infrastructure, which the operator's Windows, Linux or macOS host stands in for.
+                if attack_platforms == {"PRE"} and platform in PRE_OPERATOR_PLATFORMS:
+                    continue
                 if not PLATFORM_ATTACK_NAMES.get(platform, set()) & attack_platforms:
                     out.append(f"{where}: ATT&CK does not list {platform} for {t.technique} ({', '.join(sorted(attack_platforms))})")
 
@@ -254,6 +258,7 @@ def quality_problems(t: TestCase, ctx: dict[str, Any]) -> list[str]:
     return out
 
 
+PRE_OPERATOR_PLATFORMS = {"windows", "linux", "macos"}
 PLATFORM_ATTACK_NAMES = {
     "windows": {"Windows"}, "linux": {"Linux"}, "macos": {"macOS"},
     "aws": {"IaaS"}, "azure": {"IaaS"}, "gcp": {"IaaS"},

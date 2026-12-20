@@ -30,6 +30,9 @@ def repo(repo_root, tmp_path):
         shutil.copytree(repo_root / folder, root / folder)
     # These tests import and promote T1003.002 from the mini ART checkout, so start without the real port of it.
     shutil.rmtree(root / "simulations" / "T1003.002", ignore_errors=True)
+    # The mini catalog's T1556.001 is the fixture's example of a technique with no ART coverage (with older
+    # tactics than ATT&CK v20), so drop the real port of it too.
+    shutil.rmtree(root / "simulations" / "T1556.001", ignore_errors=True)
     sync_attack(root, FX / "stix_mini.json")
     # The mini catalog covers only a few techniques; take the entries for every other technique the
     # library uses from the real snapshot, so the fixture keeps up as batches are curated.
@@ -144,6 +147,17 @@ def test_lint_flags_wrong_tactic_name_and_platform(repo):
     problems = "\n".join(lint(repo))
     assert "are not ATT&CK tactics of T1082" in problems
     assert "display_name should be ATT&CK's" in problems
+
+
+def test_lint_lets_pre_techniques_run_on_operator_platforms(repo):
+    # ATT&CK lists only "PRE" for reconnaissance; the operator's Windows, Linux or macOS host stands in for the
+    # attacker's infrastructure, but a cloud control plane does not.
+    path = repo / "simulations" / "T1595.003" / "T1595.003.yaml"
+    assert not [p for p in lint(repo) if "T1595.003" in p and "does not list" in p]
+    data = yaml.safe_load(path.read_text())
+    data["tests"][0]["platforms"] = ["aws"]
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    assert any("T1595.003" in p and "ATT&CK does not list aws" in p for p in lint(repo))
 
 
 # ---------------------------------------------------------------- import, drafts, promote

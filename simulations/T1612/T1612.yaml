@@ -1,0 +1,66 @@
+attack_technique: T1612
+display_name: Build Image on Host
+tactics:
+  - stealth
+description: Adversaries build container images on the target host (through the Docker API) so the image never passes
+  registry scanning.
+defenses:
+  - Restricting the Docker API and build permissions.
+  - Allowing only images from scanned registries to run.
+tests:
+  - id: 7b5ad735-726c-47d9-9d71-b3c48bcd2d97
+    name: Image built on the host and its script run in a container
+    description: Builds ART's image (Ubuntu 20.04 with git and a script) directly on the host instead of pulling it,
+      starts a container and runs the script inside it, the way attackers avoid registry scanning.
+    source:
+      type: art
+      art_guid: 2db30061-589d-409b-b125-7b473944f9b3
+      art_name: Build Image On Host
+      changes: The Dockerfile and script come from the hash-pinned manifest and are copied into the test's own folder;
+        the image and container carry names unique to SimTest (ART uses t1612 and removes any image with that name);
+        docker info replaces ART's sudo systemctl check; success checks the script ran in the container; cleanup removes
+        only the test's container and image.
+    platforms:
+      - containers
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - tool: art-t1612-dockerfile
+      - tool: art-t1612-test-sh
+      - check: command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && ! docker container inspect simtest-t1612
+          >/dev/null 2>&1 && ! docker image inspect simtest-t1612:latest >/dev/null 2>&1
+        shell: sh
+        description: Docker is running and no container or image with the test's name exists
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1612"
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        cp "#{tool:art-t1612-dockerfile}" "$d/Dockerfile" && cp "#{tool:art-t1612-test-sh}" "$d/test.sh" || exit 1
+        docker build -q -t simtest-t1612:latest "$d" >/dev/null || exit 1
+        rm -rf "$d"
+        docker run --name simtest-t1612 -d simtest-t1612:latest >/dev/null || exit 1
+        out=$(docker exec simtest-t1612 ./test.sh) || exit 1
+        echo "$out"
+        echo "$out" | grep -q "You have been hacked" || exit 1
+      timeout_seconds: 900
+    success_criteria: The script prints 'You have been hacked' inside the container.
+    cleanup:
+      shell: sh
+      command: docker rm -f simtest-t1612 >/dev/null 2>&1; docker rmi -f simtest-t1612:latest >/dev/null 2>&1; rm
+        -rf "${TMPDIR:-/tmp}/simtest-T1612"; true
+      verify: '! docker container inspect simtest-t1612 >/dev/null 2>&1 && ! docker image inspect simtest-t1612:latest
+        >/dev/null 2>&1'
+    analyst_notes:
+      triage: docker build on production hosts (image builds that never pass through a registry), Docker API /build
+        requests, and images whose IDs are unknown to the registry.
+      false_positives: Build agents build images; other hosts building them are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1612/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1612/T1612.yaml

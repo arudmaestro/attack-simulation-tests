@@ -1,0 +1,61 @@
+attack_technique: T1569.001
+display_name: 'System Services: Launchctl'
+tactics:
+  - execution
+description: Adversaries use launchctl to load or submit launchd jobs, running programs as services or persistent
+  background tasks.
+defenses:
+  - Monitoring launchctl use outside installers and MDM.
+tests:
+  - id: 6c8e7866-e43a-49a2-91b6-7fa54dbf95ef
+    name: Program submitted to launchd with launchctl submit
+    description: Submits a program to launchd with launchctl submit, which starts it and keeps it running under the
+      given label.
+    source:
+      type: art
+      art_guid: 6fb61988-724e-4755-a595-07743749d4e2
+      art_name: Launchctl
+      changes: The label has a SimTest name (ART's is 'evil') and the test runs only when no job with it exists; success
+        checks launchd lists the job; cleanup removes it, which also stops the program.
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      executable_path:
+        description: Program launchd runs.
+        type: path
+        default: /System/Applications/Calculator.app/Contents/MacOS/Calculator
+      label_name:
+        description: Job label.
+        type: string
+        default: com.simtest.t1569-001
+    dependencies:
+      - check: '! launchctl list | grep -q "#{label_name}"'
+        shell: sh
+        description: No launchd job with the label exists
+    execute:
+      shell: sh
+      command: |
+        launchctl submit -l "#{label_name}" -- "#{executable_path}" || exit 1
+        sleep 2
+        launchctl list | grep -q "#{label_name}" || exit 1
+        echo "launchd job #{label_name} submitted"
+    success_criteria: launchctl list shows the submitted job.
+    cleanup:
+      shell: sh
+      command: launchctl remove "#{label_name}" 2>/dev/null; sleep 1; true
+      verify: '! launchctl list | grep -q "#{label_name}"'
+    analyst_notes:
+      triage: launchctl submit or load from shells and scripts, and launchd jobs whose programs live in temp or user
+        folders.
+      false_positives: Developers occasionally submit jobs; on ordinary Macs it is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1569/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1569.001/T1569.001.yaml

@@ -1,0 +1,114 @@
+attack_technique: T1651
+display_name: Cloud Administration Command
+tactics:
+  - execution
+description: Adversaries run commands on cloud VMs through the provider's management agents (AWS SSM Run Command,
+  Azure Run Command).
+defenses:
+  - Least privilege for ssm:SendCommand.
+  - Alerting on Run Command use outside automation.
+tests:
+  - id: 12cb28f7-e2d0-43fa-adea-d81861006937
+    name: Command run on an EC2 instance through SSM Run Command
+    description: Deploys ART's EC2 instance with the SSM agent in a new VPC using Terraform, waits for it to register
+      with Systems Manager, then sends AWS-RunShellScript to it (cat /etc/shadow) and reads the output, the way attackers
+      run commands on instances through the cloud API.
+    source:
+      type: art
+      art_guid: a3cc9c95-c160-4b86-af6f-84fba87bfd30
+      art_name: AWS Run Command (and Control)
+      changes: ART's Terraform and helper script come from the hash-pinned manifest and run from the test's own folder;
+        the AWS profile is used directly, so Send-SSMCommand uses it too (ART saves your keys as a permanent profile,
+        and its Send-SSMCommand call ignores that profile and uses whatever default credentials are set); the infrastructure
+        is destroyed in cleanup, so a failure part-way no longer leaves a billable instance and VPC behind; the shadow
+        file output is kept out of reports; runs only when no instance tagged AtomicTest=T1651-1 and no T1651-1-Role
+        exist; success checks the command returned output.
+    platforms:
+      - aws
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      profile:
+        description: AWS profile to use.
+        type: string
+        default: default
+      region:
+        description: Region.
+        type: string
+        default: us-east-2
+    dependencies:
+      - tool: art-t1651-awsssmattack-ps1
+      - tool: art-t1651-compute-tf
+      - tool: art-t1651-main-tf
+      - tool: art-t1651-network-tf
+      - tool: art-t1651-output-tf
+      - tool: art-t1651-security-tf
+      - tool: art-t1651-variables-tf
+      - check: |-
+          if (-not ((Get-Command Update-LMFunctionCode, Send-SSMCommand -ErrorAction SilentlyContinue) -and (Get-Command terraform -ErrorAction SilentlyContinue))) { exit 1 }
+          Set-AWSCredential -ProfileName "#{profile}"
+          Set-DefaultAWSRegion -Region "#{region}"
+          try { Get-IAMRole -RoleName "T1651-1-Role" -ErrorAction Stop | Out-Null; exit 1 } catch { }
+          if ((Get-EC2Instance -Filter @{ Name = "tag:AtomicTest"; Values = "T1651-1" }).Instances | Where-Object { $_.State.Name -ne "terminated" }) { exit 1 }
+          exit 0
+        shell: powershell
+        install: Install-Module AWS.Tools.Lambda, AWS.Tools.SimpleSystemsManagement, AWS.Tools.IdentityManagement,
+          AWS.Tools.SecurityToken -Scope CurrentUser -Force
+        description: The AWS Tools modules and Terraform are installed, the profile works, and no T1651-1 instance
+          or role exists
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $d = Join-Path ([IO.Path]::GetTempPath()) "simtest-T1651"
+        if (-not (Test-Path "$d\terraform.tfstate")) { Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue }
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Copy-Item "#{tool:art-t1651-awsssmattack-ps1}" "$d\AWSSSMAttack.ps1" -Force
+        Copy-Item "#{tool:art-t1651-compute-tf}" "$d\compute.tf" -Force
+        Copy-Item "#{tool:art-t1651-main-tf}" "$d\main.tf" -Force
+        Copy-Item "#{tool:art-t1651-network-tf}" "$d\network.tf" -Force
+        Copy-Item "#{tool:art-t1651-output-tf}" "$d\output.tf" -Force
+        Copy-Item "#{tool:art-t1651-security-tf}" "$d\security.tf" -Force
+        Copy-Item "#{tool:art-t1651-variables-tf}" "$d\variables.tf" -Force
+        $env:AWS_PROFILE = "#{profile}"
+        Set-AWSCredential -ProfileName "#{profile}"
+        Set-DefaultAWSRegion -Region "#{region}"
+        try { Get-STSCallerIdentity | Out-Null } catch { Write-Error "AWS profile #{profile} does not work: $_"; exit 1 }
+        . "$d\AWSSSMAttack.ps1"
+        Invoke-Terraform -TerraformCommand init -TerraformDirectory $d
+        Invoke-Terraform -TerraformCommand apply -TerraformDirectory $d -TerraformVariables @("profile=#{profile}", "region=#{region}")
+        Set-Location ([IO.Path]::GetTempPath())
+        Invoke-SSMAttack -AWSProfile "#{profile}" -TerraformDirectory $d
+        exit 0
+      timeout_seconds: 2400
+    success_criteria: SSM Run Command returns the command's output from the instance.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = Join-Path ([IO.Path]::GetTempPath()) "simtest-T1651"
+        if (-not (Test-Path $d)) { exit 0 }
+        $env:AWS_PROFILE = "#{profile}"
+        Set-AWSCredential -ProfileName "#{profile}"
+        Set-DefaultAWSRegion -Region "#{region}"
+        . "$d\AWSSSMAttack.ps1"
+        if (Test-Path "$d\terraform.tfstate") { $env:TF_VAR_profile = "#{profile}"; $env:TF_VAR_region = "#{region}"; Push-Location $d; terraform destroy -auto-approve -input=false | Out-Null; $rc = $LASTEXITCODE; Pop-Location
+          if ($rc -ne 0) { Write-Error "terraform destroy failed; the state is kept in $d"; exit 1 } }
+        Set-Location ([IO.Path]::GetTempPath())
+        Remove-Item $d -Recurse -Force
+      verify: |-
+        $d = Join-Path ([IO.Path]::GetTempPath()) "simtest-T1651"
+        if (Test-Path $d) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: ssm:SendCommand (AWS-RunShellScript / AWS-RunPowerShellScript) from identities that do not normally
+        manage instances, commands reading credential files, and new SSM sessions.
+      false_positives: Patch and configuration tools use Run Command; ad-hoc commands from unusual identities are
+        suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1651/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1651/T1651.yaml

@@ -1,0 +1,86 @@
+attack_technique: T1566.002
+display_name: 'Phishing: Spearphishing Link'
+tactics:
+  - initial-access
+description: Adversaries send links to pages that deliver payloads or talk users into running commands (fake CAPTCHAs,
+  'fix it' instructions).
+defenses:
+  - Web filtering and link rewriting.
+  - Restricting the Run dialog and PowerShell for standard users.
+tests:
+  - id: dab56873-6cab-491d-9261-f1cef0690a93
+    name: Command typed into the Run dialog by script (ClickFix paste and run)
+    description: Presses Win+R through keybd_event and types a 'cmd /c powershell -ec <base64>' command into the Run
+      dialog with SendKeys, the action ClickFix pages talk users into; the encoded command starts the calculator.
+    source:
+      type: art
+      art_guid: bc177ef9-6a12-4ebc-a2ec-d41e19c2791d
+      art_name: Paste and run technique
+      changes: Unchanged apart from running only in an interactive session (the Run dialog needs a desktop), a success
+        check that a calculator started, and cleanup that stops only calculators the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      execution_command:
+        description: PowerShell command encoded into the paste.
+        type: string
+        default: calc.exe
+    dependencies:
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    execute:
+      shell: powershell
+      command: |
+        Add-Type @"
+        using System;
+        using System.Runtime.InteropServices;
+        public class K {
+            [DllImport("user32.dll")]
+            public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+        }
+        "@
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1566.002-calc.txt"
+        $VK_LWIN, $VK_R, $KEYDOWN, $KEYUP = 0x5B, 0x52, 0x0000, 0x0002
+        [K]::keybd_event($VK_LWIN, 0, $KEYDOWN, [UIntPtr]::Zero)
+        [K]::keybd_event($VK_R, 0, $KEYDOWN, [UIntPtr]::Zero)
+        [K]::keybd_event($VK_R, 0, $KEYUP, [UIntPtr]::Zero)
+        [K]::keybd_event($VK_LWIN, 0, $KEYUP, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 800
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.SendKeys]::SendWait("cmd /c powershell -ec " + [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes('#{execution_command}')) + "{ENTER}")
+        $n = 0
+        for ($i = 0; $i -lt 20; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1566.002-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "no calculator started (the Run dialog may not have had focus)"; exit 1 }
+        Write-Output "The pasted command ran from the Run dialog"
+        exit 0
+    success_criteria: The command typed into the Run dialog starts a calculator.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1566.002-calc.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1566.002-calc.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1566.002-calc.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1566.002-calc.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: explorer.exe starting cmd or powershell with -ec/-EncodedCommand, new RunMRU values with encoded PowerShell,
+        and this right after a browser was in the foreground.
+      false_positives: Users rarely run encoded commands from the Run dialog; this is almost always a lure.
+    references:
+      - https://attack.mitre.org/techniques/T1566/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1566.002/T1566.002.yaml

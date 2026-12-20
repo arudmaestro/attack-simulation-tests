@@ -1,0 +1,62 @@
+attack_technique: T1688
+display_name: Safe Mode Boot
+tactics:
+  - defense-impairment
+description: Adversaries reboot hosts into Safe Mode, where many security products do not run, before encrypting
+  or tampering.
+defenses:
+  - Protecting BCD with Secure Boot and BitLocker.
+  - Alerting on safeboot changes and unexpected Safe Mode boots.
+tests:
+  - id: b8b7306c-e76d-47bf-ae24-8bb63ec4fdb3
+    name: Next boot set to Safe Mode with Networking with bcdedit
+    description: Sets the current boot entry's safeboot option to network with bcdedit, so the next restart boots
+      into Safe Mode with Networking, where most security tools do not start (a ransomware favourite).
+    source:
+      type: art
+      art_guid: 2a78362e-b79a-4482-8e24-be397bce4d85
+      art_name: Safe Mode Boot
+      changes: The original safeboot setting is saved and put back exactly (ART's cleanup deletes the value even if
+        it was set before); the host is not restarted; success checks bcdedit shows safeboot Network.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        set was=
+        for /f "tokens=2" %%v in ('bcdedit /enum {current} ^| findstr /i /r /c:"^safeboot "') do set was=%%v
+        (echo %was%)> "%TEMP%\simtest-T1688.txt"
+        bcdedit /set {current} safeboot network || exit /b 1
+        bcdedit /enum {current} | findstr /i /r /c:"^safeboot *Network" || exit /b 1
+    success_criteria: bcdedit shows safeboot Network for the current entry.
+    cleanup:
+      shell: cmd
+      command: |
+        if not exist "%TEMP%\simtest-T1688.txt" exit /b 0
+        set /p was=<"%TEMP%\simtest-T1688.txt"
+        if "%was%"=="" (bcdedit /deletevalue {current} safeboot) else if "%was%"=="ECHO is off." (bcdedit /deletevalue {current} safeboot) else (bcdedit /set {current} safeboot %was%)
+      verify: |
+        if not exist "%TEMP%\simtest-T1688.txt" exit /b 0
+        set /p was=<"%TEMP%\simtest-T1688.txt"
+        set now=
+        for /f "tokens=2" %%v in ('bcdedit /enum {current} ^| findstr /i /r /c:"^safeboot "') do set now=%%v
+        if "%was%"=="ECHO is off." set was=
+        if /i not "%was%"=="%now%" exit /b 1
+        del /q "%TEMP%\simtest-T1688.txt"
+        exit /b 0
+    analyst_notes:
+      triage: bcdedit /set safeboot (process creation), BCD changes, and reboots into Safe Mode followed by encryption
+        or security tool tampering.
+      false_positives: Helpdesk occasionally sets Safe Mode for repairs; on servers and by scripts it is a strong
+        ransomware precursor.
+    references:
+      - https://attack.mitre.org/techniques/T1688/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1688/T1688.yaml

@@ -1,0 +1,55 @@
+attack_technique: T1568.002
+display_name: 'Dynamic Resolution: Domain Generation Algorithms'
+tactics:
+  - command-and-control
+description: Adversaries generate many candidate domains algorithmically so defenders cannot block the command server
+  in advance.
+defenses:
+  - DNS analytics for high-entropy and NXDOMAIN-heavy hosts.
+  - Protective DNS that blocks newly registered domains.
+tests:
+  - id: 1190b3e4-7b70-4917-820b-d7c10726ec99
+    name: Domains generated from the date and looked up (DGA)
+    description: Runs ART's Python DGA, which derives ten random-looking domains from today's date and looks each
+      up with dig, the way malware finds today's command server.
+    source:
+      type: art
+      art_guid: cc367493-3a00-4c4a-a685-16b73339167c
+      art_name: DGA Simulation (Python)
+      changes: The script comes from the hash-pinned manifest; also runs on macOS, which ships dig; success checks
+        all ten lookups were made.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - tool: art-t1568-002-dga
+      - check: command -v python3 >/dev/null 2>&1 && command -v dig >/dev/null 2>&1
+        shell: sh
+        description: python3 and dig are installed
+    execute:
+      shell: sh
+      command: |
+        out=$(python3 "#{tool:art-t1568-002-dga}") || exit 1
+        echo "$out"
+        [ "$(echo "$out" | grep -c "Querying:")" -eq 10 ] || exit 1
+      timeout_seconds: 120
+    success_criteria: Ten generated domains are looked up.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Many NXDOMAIN responses for random-looking names from one host, high-entropy domains in DNS logs, and
+        lookups of newly seen domains.
+      false_positives: CDNs and some software use random subdomains; random second-level domains on several TLDs are
+        the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1568/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1568.002/T1568.002.yaml

@@ -1,0 +1,64 @@
+attack_technique: T1647
+display_name: Plist File Modification
+tactics:
+  - defense-impairment
+description: Adversaries modify property list files (launch agents, app Info.plist, preferences) to change how programs
+  run, hide them or add persistence.
+defenses:
+  - File integrity monitoring of LaunchAgents, LaunchDaemons and app bundles.
+  - MDM-managed preferences for security settings.
+tests:
+  - id: d5b67244-1536-4a09-a989-d3f93ec40e1c
+    name: Launch agent plist modified to run a different program, then loaded
+    description: Writes a harmless launch agent plist in ~/Library/LaunchAgents, then modifies it with plutil so ProgramArguments
+      points at a different command, and loads it; launchd runs the modified command.
+    source:
+      type: art
+      art_guid: 394a538e-09bb-4a4a-95d1-b93cf12682a8
+      art_name: Plist Modification
+      changes: 'Automated (ART gives two vague manual steps: modify some plist, then follow the launch agent steps);
+        works on a plist the test creates, so no existing preference file is touched; success checks the modified
+        command ran; cleanup unloads and deletes the plist and marker.'
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ ! -e "$HOME/Library/LaunchAgents/com.simtest.t1647.plist" ] && ! launchctl list | grep -q com.simtest.t1647'
+        shell: sh
+        description: The test's launch agent does not exist
+    execute:
+      shell: sh
+      command: |
+        p="$HOME/Library/LaunchAgents/com.simtest.t1647.plist"
+        mkdir -p "$HOME/Library/LaunchAgents" || exit 1
+        cat > "$p" <<EOF
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>Label</key><string>com.simtest.t1647</string><key>ProgramArguments</key><array><string>/usr/bin/true</string></array><key>RunAtLoad</key><true/></dict></plist>
+        EOF
+        plutil -replace ProgramArguments -json '["/usr/bin/touch", "${TMPDIR:-/tmp}/simtest-T1647-ran"]' "$p" || exit 1
+        plutil -p "$p"
+        launchctl bootstrap "gui/$(id -u)" "$p" || exit 1
+        i=0; until [ -f "${TMPDIR:-/tmp}/simtest-T1647-ran" ]; do i=$((i+1)); [ $i -ge 10 ] && exit 1; sleep 1; done
+        echo "Modified plist ran its new command"
+    success_criteria: launchd runs the modified ProgramArguments and the marker appears.
+    cleanup:
+      shell: sh
+      command: launchctl bootout "gui/$(id -u)/com.simtest.t1647" 2>/dev/null; rm -f "$HOME/Library/LaunchAgents/com.simtest.t1647.plist"
+        "${TMPDIR:-/tmp}/simtest-T1647-ran"; true
+      verify: '[ ! -e "$HOME/Library/LaunchAgents/com.simtest.t1647.plist" ] && [ ! -e "${TMPDIR:-/tmp}/simtest-T1647-ran"
+        ] && ! launchctl list | grep -q com.simtest.t1647'
+    analyst_notes:
+      triage: plutil, defaults or PlistBuddy writing to LaunchAgents, LaunchDaemons or app Info.plist files, followed
+        by launchctl load or bootstrap.
+      false_positives: Installers and MDM write plists; scripts modifying existing ones (especially ProgramArguments
+        or LSEnvironment) are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1647/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1647/T1647.yaml

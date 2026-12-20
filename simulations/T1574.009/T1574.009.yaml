@@ -1,0 +1,72 @@
+attack_technique: T1574.009
+display_name: 'Hijack Execution Flow: Path Interception by Unquoted Path'
+tactics:
+  - execution
+  - stealth
+description: Adversaries plant executables at the path prefixes Windows tries for unquoted paths with spaces (C:\Program.exe),
+  so a service or shortcut runs them.
+defenses:
+  - Quoting service paths and auditing unquoted ones.
+  - Restricting writes to the root of system drives.
+tests:
+  - id: e85781b2-585e-4a30-93ad-571fe84617c4
+    name: C:\program.exe run by a service with an unquoted path
+    description: Creates a service whose binary path, C:\Program Files\windows_service.exe, is not quoted, and drops
+      C:\program.exe; Windows tries C:\Program.exe first, so starting the service runs the planted program (it writes
+      C:\Time.log).
+    source:
+      type: art
+      art_guid: 2770dea7-c50f-457b-84c4-c40a47460d9f
+      art_name: Execution of program.exe as service with unquoted service path
+      changes: The service binary comes from the hash-pinned manifest; runs only when neither file, the service nor
+        C:\Time.log exists, so cleanup removes only the test's; success checks C:\Time.log was written by the hijacked
+        start.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1574-009-service
+      - check: if ((Test-Path "C:\program.exe") -or (Test-Path "C:\Program Files\windows_service.exe") -or (Test-Path
+          "C:\Time.log") -or (Get-Service -Name "Example Service" -ErrorAction SilentlyContinue)) { exit 1 } else
+          { exit 0 }
+        shell: powershell
+        description: None of the test's files or its service exist
+    execute:
+      shell: powershell
+      command: |
+        Copy-Item "#{tool:art-t1574-009-service}" "C:\Program Files\windows_service.exe" -Force
+        Copy-Item "#{tool:art-t1574-009-service}" "C:\program.exe" -Force
+        sc.exe create "Example Service" binpath= "C:\Program Files\windows_service.exe" DisplayName= "Example Service" start= auto | Out-Null
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        sc.exe start "Example Service" | Out-Null
+        $ok = $false
+        for ($i = 0; $i -lt 15 -and -not $ok; $i++) { Start-Sleep -Seconds 1; $ok = Test-Path "C:\Time.log" }
+        if (-not $ok) { Write-Error "C:\Time.log was not written"; exit 1 }
+        Write-Output "The unquoted path ran C:\program.exe"
+        exit 0
+    success_criteria: C:\program.exe runs as the service and writes C:\Time.log.
+    cleanup:
+      shell: powershell
+      command: |
+        sc.exe stop "Example Service" 2>&1 | Out-Null
+        Start-Sleep -Seconds 2
+        sc.exe delete "Example Service" 2>&1 | Out-Null
+        Start-Sleep -Seconds 1
+        Remove-Item "C:\Program Files\windows_service.exe", "C:\program.exe", "C:\Time.log" -Force -ErrorAction SilentlyContinue
+      verify: if ((Get-Service -Name "Example Service" -ErrorAction SilentlyContinue) -or (Test-Path "C:\program.exe")
+        -or (Test-Path "C:\Program Files\windows_service.exe") -or (Test-Path "C:\Time.log")) { exit 1 } else { exit
+        0 }
+    analyst_notes:
+      triage: Services whose ImagePath has spaces and no quotes, executables created at C:\program.exe or similar
+        path prefixes, and services starting binaries that differ from their configured path.
+      false_positives: Badly written installers create unquoted paths; files dropped at the prefixes are malicious.
+    references:
+      - https://attack.mitre.org/techniques/T1574/009/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1574.009/T1574.009.yaml

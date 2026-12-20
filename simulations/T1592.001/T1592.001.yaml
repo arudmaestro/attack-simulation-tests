@@ -1,0 +1,46 @@
+attack_technique: T1592.001
+display_name: 'Gather Victim Host Information: Hardware'
+tactics:
+  - reconnaissance
+description: Adversaries learn about victims' hardware (devices, cameras, security keys, firmware) to plan targeting
+  and payloads.
+defenses:
+  - Limiting what hardware details are exposed to web content and untrusted software.
+tests:
+  - id: 6393057b-6507-4ea1-b6d5-ea4911b152cb
+    name: Cameras listed through Win32_PnPEntity
+    description: Queries WMI for Plug and Play devices of the Image and Camera classes, the hardware reconnaissance
+      done before choosing payloads such as webcam capture.
+    source:
+      type: art
+      art_guid: d430bf85-b656-40e7-b238-42db01df0183
+      art_name: Enumerate PlugNPlay Camera
+      changes: Unchanged apart from a summary of the devices found and a success check that the query ran.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        try { $d = @(Get-CimInstance -Query "SELECT * FROM Win32_PnPEntity WHERE (PNPClass = 'Image' OR PNPClass = 'Camera')" -ErrorAction Stop) } catch { Write-Error $_; exit 1 }
+        $d | Select-Object Name, Status, PNPClass | Format-Table -AutoSize | Out-String | Write-Output
+        Write-Output "$($d.Count) camera or imaging device(s)"
+        exit 0
+    success_criteria: The query returns the camera and imaging devices (possibly none).
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: WMI queries for Win32_PnPEntity filtered on Camera or Image classes by scripts (WMI activity logs, PowerShell
+        script block logging).
+      false_positives: Inventory tools query PnP devices; scripts filtering for cameras are rarer.
+    references:
+      - https://attack.mitre.org/techniques/T1592/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1592.001/T1592.001.yaml
