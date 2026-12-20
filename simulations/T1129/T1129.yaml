@@ -1,0 +1,100 @@
+attack_technique: T1129
+display_name: Shared Modules
+tactics:
+  - execution
+description: Adversaries get their code loaded as shared modules (DLLs, shared objects, ESXi VIBs) by legitimate
+  loaders, so it runs inside trusted components.
+defenses:
+  - Keeping the ESXi acceptance level at PartnerSupported or higher with Secure Boot.
+  - Monitoring module loads from unusual paths.
+tests:
+  - id: dda97c32-c371-4931-9677-3260922a2a27
+    name: Community-level VIB force-installed on an ESXi host
+    description: Copies ART's atomicvibes.vib to the ESXi host with pscp and force-installs it with esxcli software
+      vib install -f, the way attackers plant persistence in ESXi bootbanks.
+    source:
+      type: art
+      art_guid: 7f843046-abf2-443f-b880-07a83cf968ec
+      art_name: ESXi - Install a custom VIB on an ESXi host
+      changes: 'The ESXi host key is pinned with -hostkey and the password comes from SIMTEST_ESXI_PASSWORD (ART keeps
+        the password in an input and pipes an empty line into plink instead of checking the host key); plink and pscp
+        come from the hash-pinned manifest; the VIB (read before pinning: its only file is an rc.local.d script that
+        prints a greeting) also comes from the manifest; runs only when no VIB named atomicvibes is installed; cleanup
+        removes it by its real name (ART passes atomicvibes.vib, which is not the VIB''s name, so its removal fails)
+        and deletes the uploaded file; success checks the VIB is listed.'
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      vm_host:
+        description: ESXi host. Required.
+        type: string
+        default: ''
+      vm_user:
+        description: ESXi account.
+        type: string
+        default: root
+      hostkey:
+        description: SSH host key fingerprint of the ESXi host (as plink -hostkey expects). Required.
+        type: string
+        default: ''
+    dependencies:
+      - tool: plink
+      - check: |
+          if "#{vm_host}"=="" exit /b 1
+          if "#{hostkey}"=="" exit /b 1
+          if not defined SIMTEST_ESXI_PASSWORD exit /b 1
+          exit /b 0
+        shell: cmd
+        description: vm_host and hostkey are set and SIMTEST_ESXI_PASSWORD holds the ESXi password
+      - tool: pscp
+      - tool: art-t1129-vib
+      - check: |-
+          function esx($c) { & "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw $env:SIMTEST_ESXI_PASSWORD "#{vm_host}" $c }
+          $l = esx "esxcli software vib list" | Out-String
+          if ($LASTEXITCODE -ne 0 -or $l -match "atomicvibes") { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The ESXi host is reachable and has no atomicvibes VIB
+    execute:
+      shell: powershell
+      command: |
+        function esx($c) { & "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw $env:SIMTEST_ESXI_PASSWORD "#{vm_host}" $c }
+        & "#{tool:pscp}" -batch -hostkey "#{hostkey}" -pw $env:SIMTEST_ESXI_PASSWORD "#{tool:art-t1129-vib}" "#{vm_user}@#{vm_host}:/tmp/atomicvibes.vib"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        Set-Content "$env:TEMP\simtest-T1129.txt" "uploaded"
+        esx "esxcli software vib install -v /tmp/atomicvibes.vib -f"
+        $l = esx "esxcli software vib list" | Out-String
+        if ($l -notmatch "atomicvibes") { exit 1 }
+        Write-Output "atomicvibes installed on #{vm_host}"
+        exit 0
+      timeout_seconds: 600
+    success_criteria: esxcli software vib list shows atomicvibes.
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1129.txt")) { exit 0 }
+        function esx($c) { & "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw $env:SIMTEST_ESXI_PASSWORD "#{vm_host}" $c }
+        esx "esxcli software vib remove --vibname=atomicvibes; rm -f /tmp/atomicvibes.vib"
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1129.txt")) { exit 0 }
+        function esx($c) { & "#{tool:plink}" -batch -ssh -hostkey "#{hostkey}" -l "#{vm_user}" -pw $env:SIMTEST_ESXI_PASSWORD "#{vm_host}" $c }
+        $l = esx "esxcli software vib list; ls /tmp/atomicvibes.vib" | Out-String
+        if ($l -match "atomicvibes ") { exit 1 }
+        if ($l -match "/tmp/atomicvibes.vib" -and $l -notmatch "No such file") { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1129.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: esxcli software vib install (especially with -f or --no-sig-check) and community or partner VIBs appearing
+        on hosts (vib list, /var/log/esxupdate.log), and acceptance level changes.
+      false_positives: VIBs are installed during patching and driver updates by administrators; unsigned or forced
+        installs outside maintenance are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1129/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1129/T1129.yaml

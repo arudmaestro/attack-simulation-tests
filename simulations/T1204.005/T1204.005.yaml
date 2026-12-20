@@ -1,0 +1,82 @@
+attack_technique: T1204.005
+display_name: 'User Execution: Malicious Library'
+tactics:
+  - execution
+description: Adversaries publish or tamper with libraries (npm, PyPI, NuGet packages) whose install or import code
+  runs when a user adds them.
+defenses:
+  - Dependency vetting and registry proxies.
+  - Installing with scripts disabled (npm --ignore-scripts) where possible.
+tests:
+  - id: 1b1d4ee1-eb27-4e91-8558-de579da91fd0
+    name: npm package postinstall script runs during install
+    description: Installs ART's synthetic npm package from a local folder; its postinstall script runs during the
+      install and writes a marker file, the way malicious packages run code at install time.
+    source:
+      type: art
+      art_guid: 57e78bad-45f6-42f4-ad5b-705576394ca2
+      art_name: Execute a synthetic npm package postinstall script
+      changes: The package files come from the hash-pinned manifest and are copied into the test's own folder (ART
+        reads them from its atomics folder); otherwise ART's command is kept, including its refusal to reuse an existing
+        working folder; cleanup deletes the folder.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      npm_path:
+        description: npm command.
+        type: string
+        default: npm.cmd
+    dependencies:
+      - tool: art-t1204-005-package-json
+      - tool: art-t1204-005-postinstall
+      - check: if (Get-Command ([Environment]::ExpandEnvironmentVariables("#{npm_path}")) -ErrorAction SilentlyContinue)
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Node.js and npm are installed
+    execute:
+      shell: powershell
+      command: |
+        $ErrorActionPreference = "Stop"
+        $npmPath = [Environment]::ExpandEnvironmentVariables("#{npm_path}")
+        $workingDirectory = "$env:TEMP\T1204.005-Atomic-Npm"
+        $packagePath = "$workingDirectory-src"
+        $markerPath = "$workingDirectory\T1204.005-npm-postinstall.txt"
+        if (Test-Path -LiteralPath $workingDirectory) { throw "Refusing to use pre-existing working directory: $workingDirectory" }
+        New-Item -ItemType Directory -Path $workingDirectory, $packagePath -Force | Out-Null
+        Copy-Item "#{tool:art-t1204-005-package-json}" "$packagePath\package.json"
+        Copy-Item "#{tool:art-t1204-005-postinstall}" "$packagePath\postinstall.js"
+        $env:ART_T1204_005_MARKER = $markerPath
+        try {
+          & $npmPath install $packagePath --prefix $workingDirectory --cache (Join-Path $workingDirectory ".npm-cache") --no-audit --no-fund --ignore-scripts=false --foreground-scripts
+          if ($LASTEXITCODE -ne 0) { throw "npm install failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) { throw "npm completed without creating the expected marker: $markerPath" }
+          $markerContent = Get-Content -LiteralPath $markerPath -Raw
+          if ($markerContent -notmatch "Atomic Red Team T1204\.005") { throw "The marker file did not contain the expected identifier." }
+          Write-Output "T1204.005 synthetic npm postinstall execution succeeded."
+          Write-Output $markerContent.Trim()
+        }
+        finally { Remove-Item Env:\ART_T1204_005_MARKER -ErrorAction SilentlyContinue }
+    success_criteria: The postinstall script writes the marker file during npm install.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\T1204.005-Atomic-Npm" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\T1204.005-Atomic-Npm-src" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\T1204.005-Atomic-Npm") -or (Test-Path "$env:TEMP\T1204.005-Atomic-Npm-src"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: node.exe started by npm during install (lifecycle scripts) that writes files, spawns shells or reaches
+        the network.
+      false_positives: Many legitimate packages have install scripts (native builds); scripts that drop files outside
+        the project or connect out are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1204/005/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1204.005/T1204.005.yaml

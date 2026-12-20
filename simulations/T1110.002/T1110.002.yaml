@@ -1,0 +1,74 @@
+attack_technique: T1110.002
+display_name: 'Brute Force: Password Cracking'
+tactics:
+  - credential-access
+description: Adversaries crack password hashes offline (NTLM, Kerberos tickets, shadow files) with tools such as
+  hashcat and John the Ripper.
+defenses:
+  - Long passwords and passphrases that resist offline cracking.
+  - Protecting hash sources (LSASS, NTDS.dit, SAM, shadow).
+tests:
+  - id: c18fcf0e-efc5-4820-8940-57c2e0c17bf6
+    name: NTLM hashes cracked with hashcat and a leetspeak rule
+    description: Runs hashcat in dictionary mode with the Incisive-leetspeak rule against ART's sample NTLM hashes.
+    source:
+      type: art
+      art_guid: 6d27df5d-69d4-4c91-bc33-5983ffe91692
+      art_name: Password Cracking with Hashcat
+      changes: hashcat must already be installed (ART downloads 7-Zip and an old hashcat build); the hashes and word
+        list come from the hash-pinned manifest and are made-up lab data; the potfile, session and results stay in
+        the test's own folder instead of hashcat's (ART leaves cracked hashes in hashcat.potfile); success checks
+        hashcat finished the run.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      hashcat_exe:
+        description: hashcat.exe (its folder must contain rules\Incisive-leetspeak.rule).
+        type: path
+        default: C:\Tools\hashcat\hashcat.exe
+    dependencies:
+      - tool: art-t1110-002-sam
+      - tool: art-t1110-002-passwords
+      - check: |-
+          $hc = "#{hashcat_exe}"
+          if ((Test-Path $hc) -and (Test-Path "$(Split-Path $hc)\rules\Incisive-leetspeak.rule")) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: hashcat is installed with its rules folder
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1110.002"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        $hc = "#{hashcat_exe}"
+        Push-Location (Split-Path $hc)
+        & $hc -a 0 -m 1000 -r ".\rules\Incisive-leetspeak.rule" --potfile-path "$d\simtest.potfile" --session simtest-T1110002 -o "$d\cracked.txt" --outfile-format 2 "#{tool:art-t1110-002-sam}" "#{tool:art-t1110-002-passwords}"
+        $rc = $LASTEXITCODE
+        Pop-Location
+        Remove-Item "$(Split-Path $hc)\simtest-T1110002.*" -Force -ErrorAction SilentlyContinue
+        $n = @(Get-Content "$d\cracked.txt" -ErrorAction SilentlyContinue).Count
+        Write-Output "hashcat exit code $rc, $n password(s) cracked"
+        if ($rc -ne 0 -and $rc -ne 1) { exit 1 }
+        exit 0
+      timeout_seconds: 1800
+    success_criteria: hashcat finishes (cracked or exhausted) and reports the cracked passwords.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1110.002" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1110.002")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: hashcat, john and similar crackers on endpoints (process names, GPU use, OpenCL kernels), and hash files
+        staged next to them.
+      false_positives: Security teams audit passwords with crackers on dedicated hosts; on ordinary endpoints they
+        are not normal.
+    references:
+      - https://attack.mitre.org/techniques/T1110/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1110.002/T1110.002.yaml

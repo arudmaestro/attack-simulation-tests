@@ -194,3 +194,11 @@ exclusions:
     reason: >-
       Windows test filed under T1547.015 (Login Items), which ATT&CK v20 lists for macOS only. Windows Terminal's
       startOnUserLogin profile is a different mechanism, so it cannot be filed here.
+  e9795c8d-42aa-4ed4-ad80-551ed793d006:
+    technique: T1204.003
+    art_name: Malicious Execution from Mounted ISO Image
+    reason: >-
+      Windows test filed under T1204.003 (Malicious Image), which ATT&CK v20 lists for IaaS and Containers only: the
+      technique is about deploying backdoored cloud and container images, not mounting ISO files. The ISO's shortcut
+      (cmd.exe /c calc.exe) is also named CALC_EXE.LNK, so ART's .\calc.exe.lnk never runs. Mounted-ISO execution is
+      covered by the T1553.005 tests.

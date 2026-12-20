@@ -1,0 +1,74 @@
+attack_technique: T1195.002
+display_name: 'Supply Chain Compromise: Compromise Software Supply Chain'
+tactics:
+  - initial-access
+description: Adversaries compromise software before delivery (package registries, update servers, build pipelines)
+  so victims install their code with legitimate software.
+defenses:
+  - Dependency pinning, lockfiles and registry proxies with vetting.
+  - Blocking install scripts by default where possible.
+tests:
+  - id: 51904e63-8f53-45b3-a7f3-764f6a370ff3
+    name: npm package installed in a throwaway Kubernetes pod
+    description: Starts a throwaway node pod with kubectl run and installs an npm package in it, showing package.json
+      before and after, the action a poisoned dependency rides on.
+    source:
+      type: art
+      art_guid: a9604672-cd46-493b-b58f-fd4124c22dd3
+      art_name: Simulate npm package installation on a Linux system
+      changes: The pod name is unique to SimTest and the pod is removed when the command ends (--rm), with cleanup
+        deleting it if a timeout left it behind; runs only when no pod with the name exists; success checks the package
+        was added to package.json.
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      image_name:
+        description: Container image.
+        type: string
+        default: node:18
+      pod_name:
+        description: Pod name.
+        type: string
+        default: simtest-npm-install
+      package_name:
+        description: npm package to install.
+        type: string
+        default: tinycolor
+      namespace:
+        description: Namespace.
+        type: string
+        default: default
+    dependencies:
+      - check: 'command -v kubectl >/dev/null 2>&1 && [ "$(kubectl auth can-i create pods -n "#{namespace}" 2>/dev/null)"
+          = yes ] && ! kubectl get pod #{pod_name} -n "#{namespace}" >/dev/null 2>&1'
+        shell: sh
+        description: kubectl may create pods in the namespace and no pod with the name exists
+    execute:
+      shell: sh
+      command: |
+        out=$(kubectl run #{pod_name} -n "#{namespace}" --image=#{image_name} --restart=Never --attach --rm -i --pod-running-timeout=3m -- bash -lc "mkdir -p /tmp/test && cd /tmp/test && npm init -y >/dev/null 2>&1 && echo '--- package.json before install ---' && cat package.json && npm install #{package_name} --no-audit --no-fund --no-package-lock && echo '--- package.json after install ---' && cat package.json" 2>&1) || { echo "$out"; exit 1; }
+        echo "$out"
+        echo "$out" | sed -n "/after install/,\$p" | grep -q "\"#{package_name}\"" || exit 1
+      timeout_seconds: 600
+    success_criteria: package.json lists the package after the install.
+    cleanup:
+      shell: sh
+      command: 'kubectl delete pod #{pod_name} -n "#{namespace}" --ignore-not-found --wait=true >/dev/null 2>&1; true'
+      verify: '! kubectl get pod #{pod_name} -n "#{namespace}" >/dev/null 2>&1'
+    analyst_notes:
+      triage: npm installs that pull new or rarely used packages (especially with install scripts), and kubectl run
+        of ad-hoc pods from developer images in shared clusters.
+      false_positives: Developers install packages all day; new dependencies, typosquats and install-time network
+        activity are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1195/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1195.002/T1195.002.yaml

@@ -1,0 +1,95 @@
+attack_technique: T1133
+display_name: External Remote Services
+tactics:
+  - initial-access
+  - persistence
+description: Adversaries use external remote services (VPNs, Citrix, RDP gateways, browser VPN extensions) to get
+  into or stay connected to a network.
+defenses:
+  - Allow-listing browser extensions by policy.
+  - MFA and monitoring on VPN and remote access gateways.
+tests:
+  - id: 181a853d-2260-4ac4-8a20-4372be470f0a
+    name: VPN extensions forced into Chrome through the registry
+    description: Registers two VPN extensions (1clickVPN and ZenMate) as external Chrome extensions under HKLM\Software\Wow6432Node\Google\Chrome\Extensions,
+      then starts Chrome for 30 seconds so it picks them up.
+    source:
+      type: art
+      art_guid: 4c8db261-a58b-42a6-a866-0a294deedde4
+      art_name: Running Chrome VPN Extensions via the Registry 2 vpn extension
+      changes: Runs only when Chrome is not open and none of the extension keys exist, so cleanup closes only the
+        Chrome the test started and removes only its keys (ART kills every Chrome process and installs Chrome if it
+        is missing); success checks the keys were written and Chrome ran.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      extension_id:
+        description: Quoted, comma-separated Chrome extension IDs.
+        type: string
+        default: '"fcfhplploccackoneaefokcmbjfbkenj", "fdcgdnkidjaadafnichfpabhfomcebme"'
+      update_url:
+        description: Update URL written for each extension.
+        type: url
+        default: https://clients2.google.com/service/update2/crx
+    dependencies:
+      - check: |
+          if (-not ((Test-Path "C:\Program Files\Google\Chrome\Application\chrome.exe") -or (Test-Path "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"))) { exit 1 }
+          if (Get-Process -Name chrome -ErrorAction SilentlyContinue) { exit 1 }
+          foreach ($e in @(#{extension_id})) { if (Test-Path "HKLM:\Software\Wow6432Node\Google\Chrome\Extensions\$e") { exit 1 } }
+          exit 0
+        shell: powershell
+        description: Chrome is installed and not open, and none of the extension keys exist
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    execute:
+      shell: powershell
+      command: |
+        $extList = @(#{extension_id})
+        foreach ($extension in $extList) {
+          New-Item -Path "HKLM:\Software\Wow6432Node\Google\Chrome\Extensions\$extension" -Force | Out-Null
+          New-ItemProperty -Path "HKLM:\Software\Wow6432Node\Google\Chrome\Extensions\$extension" -Name "update_url" -Value "#{update_url}" -PropertyType String -Force | Out-Null
+        }
+        @($extList) | Set-Content "$env:TEMP\simtest-T1133.txt"
+        Get-Process -Name 'chrome' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1133-chrome.txt"
+        Start-Process chrome
+        Start-Sleep -Seconds 30
+        $n = 0
+        for ($i = 0; $i -lt 5; $i++) { $n = @(Get-Process -Name 'chrome' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1133-chrome.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        foreach ($extension in $extList) { if (-not (Test-Path "HKLM:\Software\Wow6432Node\Google\Chrome\Extensions\$extension")) { exit 1 } }
+        if ($n -lt 1) { Write-Error "Chrome did not start"; exit 1 }
+        Write-Output "$($extList.Count) VPN extension(s) registered and Chrome started"
+        exit 0
+    success_criteria: The extension keys exist and Chrome starts and reads them.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1133-chrome.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'chrome' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        if (Test-Path "$env:TEMP\simtest-T1133.txt") { foreach ($e in @(Get-Content "$env:TEMP\simtest-T1133.txt")) { Remove-Item "HKLM:\Software\Wow6432Node\Google\Chrome\Extensions\$e" -Recurse -Force -ErrorAction SilentlyContinue } }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1133.txt") { foreach ($e in @(Get-Content "$env:TEMP\simtest-T1133.txt")) { if (Test-Path "HKLM:\Software\Wow6432Node\Google\Chrome\Extensions\$e") { exit 1 } }; Remove-Item "$env:TEMP\simtest-T1133.txt" -Force }
+        if (-not (Test-Path "$env:TEMP\simtest-T1133-chrome.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1133-chrome.txt")
+        if (@(Get-Process -Name 'chrome' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1133-chrome.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: New keys under Software\(Wow6432Node\)Google\Chrome\Extensions or ExtensionInstallForcelist policies,
+        and VPN or proxy extensions appearing in browser inventories.
+      false_positives: Enterprises push extensions by policy; registry-registered VPN extensions outside that are
+        suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1133/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1133/T1133.yaml

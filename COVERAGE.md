@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 277 |
+| Curated | 303 |
 | In progress | 0 |
 | Drafted | 0 |
-| Not started | 76 |
+| Not started | 50 |
 | No ART coverage | 353 |
-| ART tests ported or excluded | 1874 / 1950 |
-| Original tests (beyond ART) | 1 |
-| Tests lab validated | 0 / 1844 |
+| ART tests ported or excluded | 1900 / 1950 |
+| Original tests (beyond ART) | 2 |
+| Tests lab validated | 0 / 1870 |
 
 ## By tactic
 
@@ -23,17 +23,17 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|---|---|
 | reconnaissance | 46 | 0 | 2 |
 | resource-development | 51 | 0 | 0 |
-| initial-access | 22 | 5 | 5 |
-| execution | 66 | 28 | 13 |
-| persistence | 113 | 52 | 22 |
-| privilege-escalation | 96 | 56 | 15 |
-| stealth | 151 | 72 | 14 |
-| defense-impairment | 57 | 22 | 8 |
-| credential-access | 68 | 37 | 7 |
+| initial-access | 22 | 9 | 1 |
+| execution | 66 | 35 | 6 |
+| persistence | 113 | 59 | 15 |
+| privilege-escalation | 96 | 59 | 12 |
+| stealth | 151 | 73 | 13 |
+| defense-impairment | 57 | 23 | 7 |
+| credential-access | 68 | 38 | 6 |
 | discovery | 49 | 37 | 2 |
-| lateral-movement | 23 | 10 | 2 |
-| collection | 41 | 14 | 6 |
-| command-and-control | 45 | 13 | 4 |
+| lateral-movement | 23 | 11 | 1 |
+| collection | 41 | 18 | 2 |
+| command-and-control | 45 | 15 | 2 |
 | exfiltration | 20 | 8 | 1 |
 | impact | 33 | 8 | 0 |
 
@@ -157,9 +157,9 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1056.003 | Input Capture: Web Portal Capture | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1056.004](simulations/T1056.004/T1056.004.md) | Input Capture: Credential API Hooking | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1057](simulations/T1057/T1057.md) | Process Discovery | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
-| T1059 | Command and Scripting Interpreter | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1059](simulations/T1059/T1059.md) | Command and Scripting Interpreter | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1059.001](simulations/T1059.001/T1059.001.md) | Command and Scripting Interpreter: PowerShell | Curated | 22 | 22 | 0 | 0 | 1 | 0/23 |
-| T1059.002 | Command and Scripting Interpreter: AppleScript | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1059.002](simulations/T1059.002/T1059.002.md) | Command and Scripting Interpreter: AppleScript | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1059.003](simulations/T1059.003/T1059.003.md) | Command and Scripting Interpreter: Windows Command Shell | Curated | 6 | 6 | 0 | 0 | 0 | 0/6 |
 | [T1059.004](simulations/T1059.004/T1059.004.md) | Command and Scripting Interpreter: Unix Shell | Curated | 17 | 17 | 0 | 0 | 0 | 0/17 |
 | [T1059.005](simulations/T1059.005/T1059.005.md) | Command and Scripting Interpreter: Visual Basic | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
@@ -167,7 +167,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1059.007](simulations/T1059.007/T1059.007.md) | Command and Scripting Interpreter: JavaScript | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1059.008 | Command and Scripting Interpreter: Network Device CLI | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1059.009 | Command and Scripting Interpreter: Cloud API | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1059.010 | Command and Scripting Interpreter: AutoHotKey & AutoIT | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1059.010](simulations/T1059.010/T1059.010.md) | Command and Scripting Interpreter: AutoHotKey & AutoIT | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1059.011 | Command and Scripting Interpreter: Lua | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1059.012 | Command and Scripting Interpreter: Hypervisor CLI | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1059.013 | Command and Scripting Interpreter: Container CLI/API | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -185,7 +185,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1070.008](simulations/T1070.008/T1070.008.md) | Indicator Removal: Clear Mailbox Data | Curated | 6 | 6 | 0 | 0 | 0 | 0/6 |
 | T1070.009 | Indicator Removal: Clear Persistence | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1070.010 | Indicator Removal: Relocate Malware | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1071 | Application Layer Protocol | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1071](simulations/T1071/T1071.md) | Application Layer Protocol | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1071.001](simulations/T1071.001/T1071.001.md) | Application Layer Protocol: Web Protocols | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | T1071.002 | Application Layer Protocol: File Transfer Protocols | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1071.003 | Application Layer Protocol: Mail Protocols | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -213,67 +213,67 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1090.002 | Proxy: External Proxy | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1090.003](simulations/T1090.003/T1090.003.md) | Proxy: Multi-hop Proxy | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1090.004 | Proxy: Domain Fronting | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1091 | Replication Through Removable Media | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1091](simulations/T1091/T1091.md) | Replication Through Removable Media | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1092 | Communication Through Removable Media | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1095](simulations/T1095/T1095.md) | Non-Application Layer Protocol | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1098](simulations/T1098/T1098.md) | Account Manipulation | Curated | 17 | 17 | 0 | 0 | 0 | 0/17 |
 | [T1098.001](simulations/T1098.001/T1098.001.md) | Account Manipulation: Additional Cloud Credentials | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
-| T1098.002 | Account Manipulation: Additional Email Delegate Permissions | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1098.002](simulations/T1098.002/T1098.002.md) | Account Manipulation: Additional Email Delegate Permissions | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1098.003](simulations/T1098.003/T1098.003.md) | Account Manipulation: Additional Cloud Roles | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
-| T1098.004 | Account Manipulation: SSH Authorized Keys | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1098.004](simulations/T1098.004/T1098.004.md) | Account Manipulation: SSH Authorized Keys | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1098.005 | Account Manipulation: Device Registration | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1098.006 | Account Manipulation: Additional Container Cluster Roles | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1098.007 | Account Manipulation: Additional Local or Domain Groups | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1102 | Web Service | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1102.001 | Web Service: Dead Drop Resolver | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1102.002 | Web Service: Bidirectional Communication | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1102.002](simulations/T1102.002/T1102.002.md) | Web Service: Bidirectional Communication | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1102.003 | Web Service: One-Way Communication | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1104 | Multi-Stage Channels | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1105](simulations/T1105/T1105.md) | Ingress Tool Transfer | Curated | 39 | 39 | 0 | 0 | 0 | 0/39 |
 | [T1106](simulations/T1106/T1106.md) | Native API | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1110 | Brute Force | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1110.001](simulations/T1110.001/T1110.001.md) | Brute Force: Password Guessing | Curated | 8 | 7 | 1 | 0 | 0 | 0/7 |
-| T1110.002 | Brute Force: Password Cracking | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1110.002](simulations/T1110.002/T1110.002.md) | Brute Force: Password Cracking | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1110.003](simulations/T1110.003/T1110.003.md) | Brute Force: Password Spraying | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
 | [T1110.004](simulations/T1110.004/T1110.004.md) | Brute Force: Credential Stuffing | Curated | 4 | 3 | 1 | 0 | 0 | 0/3 |
 | T1111 | Multi-Factor Authentication Interception | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1112](simulations/T1112/T1112.md) | Modify Registry | Curated | 92 | 92 | 0 | 0 | 0 | 0/92 |
 | [T1113](simulations/T1113/T1113.md) | Screen Capture | Curated | 10 | 8 | 2 | 0 | 0 | 0/8 |
 | T1114 | Email Collection | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1114.001 | Email Collection: Local Email Collection | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1114.002 | Email Collection: Remote Email Collection | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1114.003 | Email Collection: Email Forwarding Rule | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1114.001](simulations/T1114.001/T1114.001.md) | Email Collection: Local Email Collection | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
+| [T1114.002](simulations/T1114.002/T1114.002.md) | Email Collection: Remote Email Collection | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
+| [T1114.003](simulations/T1114.003/T1114.003.md) | Email Collection: Email Forwarding Rule | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1115](simulations/T1115/T1115.md) | Clipboard Data | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1119](simulations/T1119/T1119.md) | Automated Collection | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1120](simulations/T1120/T1120.md) | Peripheral Device Discovery | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | [T1123](simulations/T1123/T1123.md) | Audio Capture | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | [T1124](simulations/T1124/T1124.md) | System Time Discovery | Curated | 6 | 6 | 0 | 0 | 0 | 0/6 |
-| T1125 | Video Capture | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1125](simulations/T1125/T1125.md) | Video Capture | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1127](simulations/T1127/T1127.md) | Trusted Developer Utilities Proxy Execution | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1127.001](simulations/T1127.001/T1127.001.md) | Trusted Developer Utilities Proxy Execution: MSBuild | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | T1127.002 | Trusted Developer Utilities Proxy Execution: ClickOnce | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1127.003](simulations/T1127.003/T1127.003.md) | Trusted Developer Utilities Proxy Execution: JamPlus | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
-| T1129 | Shared Modules | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1129](simulations/T1129/T1129.md) | Shared Modules | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1132 | Data Encoding | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1132.001](simulations/T1132.001/T1132.001.md) | Data Encoding: Standard Encoding | Curated | 3 | 2 | 1 | 0 | 0 | 0/2 |
 | T1132.002 | Data Encoding: Non-Standard Encoding | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1133 | External Remote Services | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1133](simulations/T1133/T1133.md) | External Remote Services | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1134 | Access Token Manipulation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1134.001](simulations/T1134.001/T1134.001.md) | Access Token Manipulation: Token Impersonation/Theft | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1134.002](simulations/T1134.002/T1134.002.md) | Access Token Manipulation: Create Process with Token | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | T1134.003 | Access Token Manipulation: Make and Impersonate Token | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1134.004](simulations/T1134.004/T1134.004.md) | Access Token Manipulation: Parent PID Spoofing | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
-| T1134.005 | Access Token Manipulation: SID-History Injection | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1134.005](simulations/T1134.005/T1134.005.md) | Access Token Manipulation: SID-History Injection | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1135](simulations/T1135/T1135.md) | Network Share Discovery | Curated | 12 | 11 | 1 | 0 | 0 | 0/11 |
 | T1136 | Create Account | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1136.001](simulations/T1136.001/T1136.001.md) | Create Account: Local Account | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | [T1136.002](simulations/T1136.002/T1136.002.md) | Create Account: Domain Account | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1136.003](simulations/T1136.003/T1136.003.md) | Create Account: Cloud Account | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
-| T1137 | Office Application Startup | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1137.001 | Office Application Startup: Office Template Macros | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1137.002 | Office Application Startup: Office Test | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1137](simulations/T1137/T1137.md) | Office Application Startup | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
+| [T1137.001](simulations/T1137.001/T1137.001.md) | Office Application Startup: Office Template Macros | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
+| [T1137.002](simulations/T1137.002/T1137.002.md) | Office Application Startup: Office Test | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1137.003 | Office Application Startup: Outlook Forms | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1137.004 | Office Application Startup: Outlook Home Page | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1137.004](simulations/T1137.004/T1137.004.md) | Office Application Startup: Outlook Home Page | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1137.005](simulations/T1137.005/T1137.005.md) | Office Application Startup: Outlook Rules | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1137.006](simulations/T1137.006/T1137.006.md) | Office Application Startup: Add-ins | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1140](simulations/T1140/T1140.md) | Deobfuscate/Decode Files or Information | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
@@ -284,9 +284,9 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1187](simulations/T1187/T1187.md) | Forced Authentication | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | T1189 | Drive-by Compromise | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1190 | Exploit Public-Facing Application | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1195 | Supply Chain Compromise | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1195](simulations/T1195/T1195.md) | Supply Chain Compromise | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1195.001 | Supply Chain Compromise: Compromise Software Dependencies and Development Tools | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1195.002 | Supply Chain Compromise: Compromise Software Supply Chain | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1195.002](simulations/T1195.002/T1195.002.md) | Supply Chain Compromise: Compromise Software Supply Chain | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1195.003 | Supply Chain Compromise: Compromise Hardware Supply Chain | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1197](simulations/T1197/T1197.md) | BITS Jobs | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1199 | Trusted Relationship | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -297,13 +297,13 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1204 | User Execution | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1204.001 | User Execution: Malicious Link | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1204.002](simulations/T1204.002/T1204.002.md) | User Execution: Malicious File | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
-| T1204.003 | User Execution: Malicious Image | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1204.004 | User Execution: Malicious Copy and Paste | Not started | 1 | 0 | 0 | 0 | 0 | - |
-| T1204.005 | User Execution: Malicious Library | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1204.003](simulations/T1204.003/T1204.003.md) | User Execution: Malicious Image | Curated | 1 | 0 | 1 | 0 | 1 | 0/1 |
+| [T1204.004](simulations/T1204.004/T1204.004.md) | User Execution: Malicious Copy and Paste | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
+| [T1204.005](simulations/T1204.005/T1204.005.md) | User Execution: Malicious Library | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1205 | Traffic Signaling | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1205.001 | Traffic Signaling: Port Knocking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1205.002](simulations/T1205.002/T1205.002.md) | Traffic Signaling: Socket Filters | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
-| T1207 | Rogue Domain Controller | Not started | 1 | 0 | 0 | 0 | 0 | - |
+| [T1207](simulations/T1207/T1207.md) | Rogue Domain Controller | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1210 | Exploitation of Remote Services | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1211 | Exploitation for Stealth | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1212 | Exploitation for Credential Access | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |

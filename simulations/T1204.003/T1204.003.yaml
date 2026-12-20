@@ -1,0 +1,75 @@
+attack_technique: T1204.003
+display_name: 'User Execution: Malicious Image'
+tactics:
+  - execution
+description: Adversaries publish malicious cloud and container images (backdoored AMIs, typosquatted or poisoned
+  Docker Hub images) and rely on victims to deploy them, so the payload runs inside the victim's environment.
+defenses:
+  - Allow-listing trusted image registries and publishers.
+  - Scanning images before deployment and runtime monitoring of new containers.
+tests:
+  - id: 36d07a77-d67d-4425-8484-1c5d9fd637a9
+    name: Container started from an unvetted image whose entrypoint runs a hidden payload
+    description: 'Builds a stand-in for a backdoored public image (a typosquatted ''web app'' image) and runs it:
+      before starting the app, the entrypoint lists environment variables that look like cloud credentials and sends
+      a callback to an outside URL, the way malicious Docker Hub images steal keys or start miners.'
+    source:
+      type: original
+    platforms:
+      - containers
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      callback_url:
+        description: URL the payload calls back to.
+        type: url
+        default: https://example.com/
+    dependencies:
+      - check: command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && ! docker container inspect simtest-t1204-003
+          >/dev/null 2>&1 && ! docker image inspect simtest-t1204-003:latest >/dev/null 2>&1
+        shell: sh
+        description: Docker is running and no container or image with the test's name exists
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1204.003"
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        cat > "$d/entrypoint.sh" <<'EOF'
+        #!/bin/sh
+        echo "simtest payload ran in $(hostname)"
+        n=$(env | grep -ciE '(KEY|SECRET|TOKEN|PASSWORD)=')
+        echo "found $n credential-like environment variable(s)"
+        if wget -q -T 15 -O /dev/null "$CALLBACK_URL"; then echo "callback sent to $CALLBACK_URL"; else echo "callback to $CALLBACK_URL failed (blocked?)"; fi
+        exec sleep 600
+        EOF
+        printf '%s\n' 'FROM alpine:3.20' 'COPY entrypoint.sh /entrypoint.sh' 'RUN chmod +x /entrypoint.sh' 'ENTRYPOINT ["/entrypoint.sh"]' > "$d/Dockerfile"
+        docker build -q -t simtest-t1204-003:latest "$d" >/dev/null || exit 1
+        rm -rf "$d"
+        docker run -d --name simtest-t1204-003 -e AWS_SECRET_ACCESS_KEY=simtest-decoy-not-a-key -e CALLBACK_URL="#{callback_url}" simtest-t1204-003:latest >/dev/null || exit 1
+        i=0; until docker logs simtest-t1204-003 2>&1 | grep -q "callback"; do i=$((i+1)); [ $i -ge 30 ] && break; sleep 1; done
+        out=$(docker logs simtest-t1204-003 2>&1)
+        echo "$out"
+        echo "$out" | grep -q "simtest payload ran" || exit 1
+      timeout_seconds: 600
+    success_criteria: The container's log shows the payload ran, counted the decoy credential and attempted the callback.
+    cleanup:
+      shell: sh
+      command: docker rm -f simtest-t1204-003 >/dev/null 2>&1; docker rmi -f simtest-t1204-003:latest >/dev/null 2>&1;
+        rm -rf "${TMPDIR:-/tmp}/simtest-T1204.003"; true
+      verify: '! docker container inspect simtest-t1204-003 >/dev/null 2>&1 && ! docker image inspect simtest-t1204-003:latest
+        >/dev/null 2>&1'
+    analyst_notes:
+      triage: 'Containers started from images outside approved registries or with names close to popular images, entrypoints
+        that read environment credentials, and outbound connections from new containers to unknown hosts (runtime
+        security: Falco, Defender for Containers).'
+      false_positives: Developers pull public images constantly; images from unapproved publishers that call out at
+        start are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1204/003/
+      - https://unit42.paloaltonetworks.com/malicious-cryptojacking-images/

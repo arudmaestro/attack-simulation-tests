@@ -1,0 +1,69 @@
+attack_technique: T1137
+display_name: Office Application Startup
+tactics:
+  - persistence
+description: Adversaries use Office's own startup mechanisms (templates, add-ins, Office test keys, Outlook VBA
+  projects, rules and home pages) to run code whenever an Office application starts.
+defenses:
+  - Macro policies that block or require signed macros.
+  - Monitoring Office startup locations and related registry keys.
+tests:
+  - id: 2b1f2c5e-8f30-4063-b52b-331c521b0d71
+    name: Outlook macro security lowered and VbaProject.OTM planted
+    description: Sets Outlook's macro security level to 1 (enable all macros) and writes a VbaProject.OTM file, the
+      Outlook VBA project Outlook loads at start.
+    source:
+      type: art
+      art_guid: bfe6ac15-c50b-4c4f-a186-0fc6b8ba936c
+      art_name: Office Application Startup - Outlook as a C2
+      changes: The runner saves the Security Level value and puts it back exactly (ART deletes it); an existing VbaProject.OTM,
+        which holds your real Outlook macros, is backed up and restored byte for byte (ART's cleanup deletes it);
+        runs only when Outlook is closed, since Outlook rewrites the file on exit; success checks both changes.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-Process -Name outlook -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Outlook is not open
+    registry:
+      - key: HKCU\Software\Microsoft\Office\16.0\Outlook\Security
+        value: Level
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1137"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        if (Test-Path "$env:APPDATA\Microsoft\Outlook\VbaProject.OTM") { Copy-Item "$env:APPDATA\Microsoft\Outlook\VbaProject.OTM" "$d\VbaProject.OTM.bak" -Force } else { Set-Content "$d\none" "" }
+        reg add "HKEY_CURRENT_USER\Software\Microsoft\Office\16.0\Outlook\Security" /v Level /t REG_DWORD /d 1 /f
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        New-Item -ItemType Directory "$env:APPDATA\Microsoft\Outlook" -Force | Out-Null
+        Set-Content "$env:APPDATA\Microsoft\Outlook\VbaProject.OTM" "Atomic Red Team TEST"
+        if ((Get-ItemProperty "HKCU:\Software\Microsoft\Office\16.0\Outlook\Security").Level -ne 1 -or -not (Test-Path "$env:APPDATA\Microsoft\Outlook\VbaProject.OTM")) { exit 1 }
+        Write-Output "Outlook macro security set to 1 and VbaProject.OTM planted"
+        exit 0
+    success_criteria: Security\Level is 1 and VbaProject.OTM exists.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1137"
+        if (Test-Path "$d\VbaProject.OTM.bak") { Copy-Item "$d\VbaProject.OTM.bak" "$env:APPDATA\Microsoft\Outlook\VbaProject.OTM" -Force
+          if ((Get-FileHash "$d\VbaProject.OTM.bak").Hash -ne (Get-FileHash "$env:APPDATA\Microsoft\Outlook\VbaProject.OTM").Hash) { exit 1 } }
+        elseif (Test-Path "$d\none") { Remove-Item "$env:APPDATA\Microsoft\Outlook\VbaProject.OTM" -Force -ErrorAction SilentlyContinue }
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1137") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Writes to %APPDATA%\Microsoft\Outlook\VbaProject.OTM by anything but Outlook, and changes to Outlook\Security\Level
+        (macro security).
+      false_positives: Users with their own Outlook macros change these occasionally; it is rare and often a sign
+        of Outlook-based persistence or C2.
+    references:
+      - https://attack.mitre.org/techniques/T1137/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1137/T1137.yaml

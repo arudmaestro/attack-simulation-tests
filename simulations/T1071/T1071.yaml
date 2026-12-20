@@ -1,0 +1,84 @@
+attack_technique: T1071
+display_name: Application Layer Protocol
+tactics:
+  - command-and-control
+description: Adversaries carry command and control over ordinary application protocols (HTTP, DNS, SMTP, Telnet,
+  SSH) so it blends with normal traffic.
+defenses:
+  - Egress filtering of legacy protocols such as Telnet.
+  - Protocol-aware inspection and beacon detection.
+tests:
+  - id: 45803c6a-2f3b-4fc8-9819-6576e6d0c6a0
+    name: Telnet C2 session between ART's server and client on the local host
+    description: Starts ART's Telnet C2 server on 127.0.0.1, then connects ART's Telnet client to it; the server sends
+      whoami, the client runs it and returns the output, then the server sends exit.
+    source:
+      type: art
+      art_guid: 3b0df731-030c-4768-b492-2a3216d90e53
+      art_name: Telnet C2
+      changes: Both programs come from the hash-pinned manifest and the test starts the server itself, feeding it
+        the commands instead of asking you to set one up and type them (ART's prerequisite says to set up the C2 server
+        manually); success checks the client connected; both processes are stopped at the end.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      server_ip:
+        description: Address the server listens on.
+        type: string
+        default: 127.0.0.1
+      server_port:
+        description: Telnet port.
+        type: integer
+        default: '23'
+    dependencies:
+      - tool: art-t1071-telnet-server
+      - tool: art-t1071-telnet-client
+      - check: 'if (Get-NetTCPConnection -LocalPort #{server_port} -State Listen -ErrorAction SilentlyContinue) {
+          exit 1 } else { exit 0 }'
+        shell: powershell
+        description: Nothing listens on the Telnet port
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1071"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        "whoami`nexit" | Set-Content "$d\commands.txt" -Encoding Ascii
+        $srv = Start-Process -FilePath "#{tool:art-t1071-telnet-server}" -ArgumentList "#{server_ip} --port #{server_port}" -RedirectStandardInput "$d\commands.txt" -RedirectStandardOutput "$d\server.log" -RedirectStandardError "$d\server.err" -WindowStyle Hidden -PassThru
+        Set-Content "$d\server.pid" $srv.Id
+        Start-Sleep -Seconds 5
+        $cli = Start-Process -FilePath "#{tool:art-t1071-telnet-client}" -ArgumentList "#{server_ip} --port #{server_port}" -RedirectStandardOutput "$d\client.log" -RedirectStandardError "$d\client.err" -WindowStyle Hidden -PassThru
+        Set-Content "$d\client.pid" $cli.Id
+        $ok = $false
+        for ($i = 0; $i -lt 30 -and -not $ok; $i++) { Start-Sleep -Seconds 1; $ok = (Get-Content "$d\server.log" -Raw -ErrorAction SilentlyContinue) -match "Connection established" }
+        Start-Sleep -Seconds 5
+        foreach ($p in $cli, $srv) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+        Get-Content "$d\server.log", "$d\client.log" -ErrorAction SilentlyContinue
+        if (-not $ok) { exit 1 }
+        Write-Output "Telnet C2 session established on #{server_ip}:#{server_port}"
+        exit 0
+      timeout_seconds: 300
+    success_criteria: The server logs the client's connection (and the whoami output).
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1071"
+        foreach ($f in "server.pid", "client.pid") { if (Test-Path "$d\$f") { Stop-Process -Id ([int](Get-Content "$d\$f")) -Force -ErrorAction SilentlyContinue } }
+        Start-Sleep -Seconds 1
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1071") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Telnet (TCP 23) sessions from workstations, especially where the client side runs commands (cmd.exe
+        or shells spawned by the Telnet client process).
+      false_positives: Telnet is legacy; some network gear is still managed with it, but endpoints running commands
+        for a Telnet peer are not normal.
+    references:
+      - https://attack.mitre.org/techniques/T1071/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1071/T1071.yaml

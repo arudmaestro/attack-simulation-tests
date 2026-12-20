@@ -1,0 +1,54 @@
+attack_technique: T1137.004
+display_name: 'Office Application Startup: Outlook Home Page'
+tactics:
+  - persistence
+description: Adversaries point an Outlook folder's home page at HTML they control, whose script runs code whenever
+  the folder is opened.
+defenses:
+  - Keeping Outlook folder home pages disabled (default since KB4011162).
+  - Monitoring WebView URL registry values.
+tests:
+  - id: cb5e8d92-6a64-4ca4-88f8-ed6afa9b527f
+    name: Outlook Inbox home page set to an HTML file with VBScript
+    description: Sets the URL value under Outlook\WebView\Inbox so Outlook shows ART's HTML page as the Inbox home
+      page; the page's VBScript uses the Outlook view control to start notepad.exe whenever the folder is opened.
+    source:
+      type: art
+      art_guid: 7a91ad51-e6d2-4d43-9471-f26362f5738e
+      art_name: Install Outlook Home Page Persistence
+      changes: The page comes from the hash-pinned manifest; the key is fixed to Outlook 16.0's Inbox (ART's defaults);
+        the runner saves the URL value and puts it back exactly (ART deletes it); Outlook is not started, and current
+        Outlook builds ignore folder home pages unless they are re-enabled by policy; success checks the value points
+        at the page.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1137-004-html
+    registry:
+      - key: HKCU\Software\Microsoft\Office\16.0\Outlook\WebView\Inbox
+        value: URL
+    execute:
+      shell: cmd
+      command: |
+        reg.exe add "HKCU\Software\Microsoft\Office\16.0\Outlook\WebView\Inbox" /v URL /t REG_SZ /d "file://#{tool:art-t1137-004-html}" /f || exit /b 1
+        reg.exe query "HKCU\Software\Microsoft\Office\16.0\Outlook\WebView\Inbox" /v URL | findstr /i "file://" >nul || exit /b 1
+        echo Inbox home page set to #{tool:art-t1137-004-html}
+    success_criteria: The Inbox WebView URL points at the HTML page.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Writes to Outlook\WebView\<folder>\URL and Folders\...\WebView values, and Outlook starting processes
+        after a folder is opened.
+      false_positives: Folder home pages are a legacy feature, disabled by default since 2017; any new value is suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1137/004/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1137.004/T1137.004.yaml

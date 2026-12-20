@@ -1,0 +1,71 @@
+attack_technique: T1059
+display_name: Command and Scripting Interpreter
+tactics:
+  - execution
+description: Adversaries run commands and scripts through interpreters (shells, PowerShell, Python, AutoIt and others)
+  to execute their code.
+defenses:
+  - Application control for interpreters users do not need.
+  - Script block and command-line logging.
+tests:
+  - id: c7cd11f4-9430-4524-a2b7-fcb29c1a8629
+    name: AutoIt script run with AutoIt3.exe starts a hidden calculator
+    description: Runs ART's calc.au3 with AutoIt3.exe; the script builds strings piece by piece and starts calc.exe
+      hidden through PowerShell, the way AutoIt loaders do.
+    source:
+      type: art
+      art_guid: a9b93f17-31cb-435d-a462-5e838a2a6026
+      art_name: AutoIt Script Execution
+      changes: AutoIt must already be installed (ART downloads and silently installs whatever version the site serves);
+        the script comes from the hash-pinned manifest; success checks a calculator started; cleanup stops only calculators
+        the test started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      autoit_path:
+        description: AutoIt3.exe.
+        type: path
+        default: C:\Program Files (x86)\AutoIt3\AutoIt3.exe
+    dependencies:
+      - tool: art-t1059-calc-au3
+      - check: if (Test-Path "#{autoit_path}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: AutoIt is installed
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1059-calc.txt"
+        Start-Process -FilePath "#{autoit_path}" -ArgumentList "`"#{tool:art-t1059-calc-au3}`""
+        $n = 0
+        for ($i = 0; $i -lt 20; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1059-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "no calculator started"; exit 1 }
+        Write-Output "AutoIt script started a calculator"
+        exit 0
+    success_criteria: A calculator starts from the AutoIt script.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1059-calc.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1059-calc.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1059-calc.txt")
+        if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1059-calc.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: AutoIt3.exe (or a renamed AutoIt interpreter) running scripts from user folders, and PowerShell or other
+        processes spawned by it.
+      false_positives: Some IT automation uses AutoIt; scripts from downloads and temp folders are suspicious.
+    references:
+      - https://attack.mitre.org/techniques/T1059/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1059/T1059.yaml

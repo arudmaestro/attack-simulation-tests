@@ -1,0 +1,104 @@
+attack_technique: T1114.003
+display_name: 'Email Collection: Email Forwarding Rule'
+tactics:
+  - collection
+description: Adversaries create mailbox rules that forward or redirect mail to addresses they control, collecting
+  mail long after initial access.
+defenses:
+  - Blocking automatic external forwarding (outbound spam policy).
+  - Alerting on new forwarding rules and transport rules.
+tests:
+  - id: cc082ec8-8917-4af3-a773-484bd2fd7fff
+    name: Inbox rule forwarding mail to an external address created in Exchange Online
+    description: Signs in to Exchange Online and creates an inbox rule that forwards every message to an external
+      address.
+    source:
+      type: art
+      art_guid: 3234117e-151d-4254-9150-3d0bac41e38c
+      art_name: Office365 - Email Forwarding
+      changes: The account comes from SIMTEST_M365_USER and SIMTEST_M365_PASSWORD (ART keeps it in inputs) and the
+        change needs confirm_mailbox_change=yes; mail forwards to a reserved .invalid address that cannot receive
+        it; runs only when no rule with the name exists; cleanup removes the rule (ART's cleanup has an unclosed brace,
+        so it never removes it); success checks the rule exists.
+    platforms:
+      - m365
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      rule_name:
+        description: Name of the inbox rule.
+        type: string
+        default: SimTest T1114.003 Email Rule
+      forwarding_email:
+        description: External forwarding address.
+        type: string
+        default: atomic_operator@simtest.invalid
+      confirm_mailbox_change:
+        description: Set to yes to create the rule.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: if ((Get-Module -ListAvailable ExchangeOnlineManagement) -and $env:SIMTEST_M365_USER -and $env:SIMTEST_M365_PASSWORD)
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        install: Install-Module -Name ExchangeOnlineManagement -Scope CurrentUser -Force
+        description: The ExchangeOnlineManagement module is installed and SIMTEST_M365_USER and SIMTEST_M365_PASSWORD
+          are set (a lab tenant account without MFA)
+      - check: |-
+          $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+          $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+          try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; exit 1 }
+          $n = @(Get-InboxRule -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "#{rule_name}" }).Count
+          Disconnect-ExchangeOnline -Confirm:$false
+          if ($n -gt 0) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No inbox rule with the name exists
+    execute:
+      shell: powershell
+      command: |
+        if ("#{confirm_mailbox_change}" -ne "yes") { Write-Error "set confirm_mailbox_change=yes to create the rule"; exit 1 }
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; exit 1 }
+        New-InboxRule -Name "#{rule_name}" -ForwardTo "#{forwarding_email}" -ErrorAction Stop | Out-Null
+        Set-Content "$env:TEMP\simtest-T1114.003.txt" "#{rule_name}"
+        $n = @(Get-InboxRule -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "#{rule_name}" }).Count
+        Disconnect-ExchangeOnline -Confirm:$false
+        if ($n -lt 1) { exit 1 }
+        Write-Output "Inbox rule #{rule_name} forwards mail to #{forwarding_email}"
+        exit 0
+      timeout_seconds: 600
+    success_criteria: The forwarding inbox rule exists in the mailbox.
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1114.003.txt")) { exit 0 }
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; return }
+        @(Get-InboxRule -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "#{rule_name}" }) | ForEach-Object { Remove-InboxRule -Identity $_.Identity -Force -Confirm:$false }
+        Disconnect-ExchangeOnline -Confirm:$false
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1114.003.txt")) { exit 0 }
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; exit 1 }
+        $n = @(Get-InboxRule -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "#{rule_name}" }).Count
+        Disconnect-ExchangeOnline -Confirm:$false
+        if ($n -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1114.003.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: New-InboxRule or Set-InboxRule with ForwardTo, ForwardAsAttachmentTo or RedirectTo external addresses
+        (unified audit log), and outbound forwarding to new external domains.
+      false_positives: Users sometimes forward to personal addresses; most tenants block external auto-forwarding,
+        so any new rule is worth a look.
+    references:
+      - https://attack.mitre.org/techniques/T1114/003/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1114.003/T1114.003.yaml

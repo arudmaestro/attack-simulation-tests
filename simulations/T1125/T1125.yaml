@@ -1,0 +1,52 @@
+attack_technique: T1125
+display_name: Video Capture
+tactics:
+  - collection
+description: Adversaries use cameras to record victims (RATs with webcam modules, screen and camera capture APIs).
+defenses:
+  - Privacy settings that limit camera access for desktop apps.
+  - Reviewing CapabilityAccessManager records for unusual programs.
+tests:
+  - id: 0418c27c-70ce-4acf-8b48-42e75c9a5a46
+    name: Webcam usage record written for C:\Windows\Temp\atomic.exe
+    description: Writes LastUsedTimeStart and LastUsedTimeStop under the CapabilityAccessManager webcam consent store
+      for C:\Windows\Temp\atomic.exe, the artefact Windows records when a desktop program uses the camera.
+    source:
+      type: art
+      art_guid: 6581e4a7-42e3-43c5-a0d2-5a0d62f9702a
+      art_name: Registry artefact when application use webcam
+      changes: The runner saves the two values and removes the key afterwards only if the test created it (ART deletes
+        the key unconditionally); success checks both values are set.
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    registry:
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged\C:#Windows#Temp#atomic.exe
+        value: LastUsedTimeStart
+      - key: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged\C:#Windows#Temp#atomic.exe
+        value: LastUsedTimeStop
+    execute:
+      shell: cmd
+      command: |
+        reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged\C:#Windows#Temp#atomic.exe" /v LastUsedTimeStart /t REG_BINARY /d a273b6f07104d601 /f || exit /b 1
+        reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged\C:#Windows#Temp#atomic.exe" /v LastUsedTimeStop /t REG_BINARY /d 96ef514b7204d601 /f || exit /b 1
+        reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged\C:#Windows#Temp#atomic.exe" /v LastUsedTimeStop >nul || exit /b 1
+        echo Webcam usage recorded for C:\Windows\Temp\atomic.exe
+    success_criteria: Both LastUsedTime values exist for atomic.exe.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: New CapabilityAccessManager ConsentStore\webcam\NonPackaged entries for programs in temp or user folders
+        (forensic evidence of camera use by unusual programs).
+      false_positives: Video-call apps create these entries; programs in temp folders are not normal.
+    references:
+      - https://attack.mitre.org/techniques/T1125/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1125/T1125.yaml

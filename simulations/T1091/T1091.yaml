@@ -1,0 +1,65 @@
+attack_technique: T1091
+display_name: Replication Through Removable Media
+tactics:
+  - initial-access
+  - lateral-movement
+description: Adversaries copy malware to removable media (with LNK or autorun tricks) so it spreads to hosts the
+  drive is plugged into, including air-gapped ones.
+defenses:
+  - Removable media control and AutoRun disabled.
+  - Alerting on executables and LNK files written to removable drive roots.
+tests:
+  - id: 9f143cd6-7bf6-419c-ac5b-91b7a5228b4c
+    name: Marker file written to every removable drive
+    description: Finds every removable drive and writes a marker file to its root, the first step of USB worm spreading.
+    source:
+      type: art
+      art_guid: d44b7297-622c-4be8-ad88-ec40d7563c75
+      art_name: USB Malware Spread Simulation
+      changes: Runs only when a removable drive is present (ART silently does nothing otherwise and still reports
+        success); the drives written to are recorded, so cleanup deletes the marker only from them; success checks
+        each marker was written.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DriveType = 2") { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: A removable drive is connected
+    execute:
+      shell: powershell
+      command: |
+        $drives = @(Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DriveType = 2" | Select-Object -ExpandProperty DeviceID)
+        $drives | Set-Content "$env:TEMP\simtest-T1091-drives.txt"
+        $fail = 0
+        foreach ($drv in $drives) {
+          Write-Output "Removable drive found: $drv"
+          New-Item -Path "$drv\T1091Test1.txt" -ItemType File -Force -Value "T1091 Test 1 has created this file to simulate malware spread to removable drives." | Out-Null
+          if (-not (Test-Path "$drv\T1091Test1.txt")) { $fail++ }
+        }
+        if ($drives.Count -lt 1 -or $fail -gt 0) { exit 1 }
+        exit 0
+    success_criteria: T1091Test1.txt is written to the root of every removable drive.
+    cleanup:
+      shell: powershell
+      command: |
+        if (Test-Path "$env:TEMP\simtest-T1091-drives.txt") { foreach ($drv in @(Get-Content "$env:TEMP\simtest-T1091-drives.txt")) { Remove-Item "$drv\T1091Test1.txt" -Force -ErrorAction SilentlyContinue } }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1091-drives.txt") { foreach ($drv in @(Get-Content "$env:TEMP\simtest-T1091-drives.txt")) { if (Test-Path "$drv\T1091Test1.txt") { exit 1 } }; Remove-Item "$env:TEMP\simtest-T1091-drives.txt" -Force }
+        exit 0
+    analyst_notes:
+      triage: Files (especially executables, LNKs and autorun.inf) written to the root of removable drives by processes
+        other than Explorer or backup software.
+      false_positives: Users copy files to USB sticks constantly; scripts writing to every removable drive at once
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1091/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1091/T1091.yaml

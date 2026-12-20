@@ -1,0 +1,65 @@
+attack_technique: T1195
+display_name: Supply Chain Compromise
+tactics:
+  - initial-access
+description: Adversaries tamper with software, dependencies, build tools or hardware before they reach the victim,
+  so the victim installs the compromise themselves.
+defenses:
+  - Software composition analysis and pinned, verified dependencies.
+  - Monitoring build hosts and developer tools for unexpected persistence.
+tests:
+  - id: cb8bfecb-7eb2-4598-b7bf-ab64f6520a8b
+    name: 'Octopus Scanner persistence: ExplorerSync.db dropped and run every minute by a task'
+    description: Drops ExplorerSync.db into %LOCALAPPDATA%\Microsoft and creates the ExplorerSync scheduled task that
+      runs it with javaw -jar every minute, the persistence Octopus Scanner planted from backdoored NetBeans projects.
+    source:
+      type: art
+      art_guid: 82a9f001-94c5-495e-9ed5-f530dbded5e2
+      art_name: Octopus Scanner Malware Open Source Supply Chain
+      changes: The empty stand-in file is created by the test (ART creates it in a prerequisite) and is not a real
+        JAR, so javaw does nothing if it runs; runs only when no ExplorerSync task or file exists, so cleanup removes
+        only the test's; ART's cleanup redirects errors to a file literally named 'null'; success checks the task
+        exists.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: |
+          schtasks /query /tn ExplorerSync >nul 2>&1 && exit /b 1
+          if exist "%LOCALAPPDATA%\Microsoft\ExplorerSync.db" exit /b 1
+          exit /b 0
+        shell: cmd
+        description: No ExplorerSync task or ExplorerSync.db exists
+    execute:
+      shell: cmd
+      command: |
+        type nul > "%TEMP%\ExplorerSync.db"
+        copy /y "%TEMP%\ExplorerSync.db" "%LOCALAPPDATA%\Microsoft\ExplorerSync.db" >nul || exit /b 1
+        schtasks /create /tn ExplorerSync /tr "javaw -jar %LOCALAPPDATA%\Microsoft\ExplorerSync.db" /sc MINUTE /f || exit /b 1
+        schtasks /query /tn ExplorerSync >nul || exit /b 1
+    success_criteria: The ExplorerSync task exists and points at ExplorerSync.db.
+    cleanup:
+      shell: cmd
+      command: |
+        schtasks /delete /tn ExplorerSync /f >nul 2>&1
+        del /q "%LOCALAPPDATA%\Microsoft\ExplorerSync.db" >nul 2>&1
+        del /q "%TEMP%\ExplorerSync.db" >nul 2>&1
+      verify: |
+        schtasks /query /tn ExplorerSync >nul 2>&1 && exit /b 1
+        if exist "%LOCALAPPDATA%\Microsoft\ExplorerSync.db" exit /b 1
+        if exist "%TEMP%\ExplorerSync.db" exit /b 1
+        exit /b 0
+    analyst_notes:
+      triage: Scheduled tasks running javaw -jar on files without a .jar extension, ExplorerSync.db in %LOCALAPPDATA%\Microsoft,
+        and build tools (NetBeans, Maven) writing files outside project folders.
+      false_positives: None expected for this exact pattern; scheduled Java tasks from user profiles are unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1195/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1195/T1195.yaml

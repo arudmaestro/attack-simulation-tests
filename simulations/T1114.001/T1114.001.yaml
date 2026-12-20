@@ -1,0 +1,75 @@
+attack_technique: T1114.001
+display_name: 'Email Collection: Local Email Collection'
+tactics:
+  - collection
+description: Adversaries read mail stored on the endpoint (Outlook through its object model, PST/OST files, mail
+  client databases).
+defenses:
+  - Outlook programmatic access settings that warn on untrusted callers.
+  - Alerting on PST/OST copies and Outlook COM use by script hosts.
+tests:
+  - id: 4d376d4c-771c-4f27-a511-c6e33839af5c
+    name: Inbox exported to CSV through Outlook COM (Get-Inbox.ps1)
+    description: Runs Get-Inbox.ps1 in a new PowerShell process with -ExecutionPolicy Bypass; it opens Outlook through
+      COM and exports every Inbox message's subject, times, sender and body to a CSV file.
+    source:
+      type: art
+      art_guid: 3f1b5096-0139-4736-9b78-19bcb02bb1cb
+      art_name: Email Collection with PowerShell Get-Inbox
+      changes: The script comes from the hash-pinned manifest; it closes Outlook before reading, so the test runs
+        only when Outlook is not open (ART would close your Outlook); the CSV goes to the test's own folder and only
+        the message count is reported, since it holds real mail; cleanup deletes the folder and stops the Outlook
+        the script started.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - tool: art-t1114-001-get-inbox
+      - check: |-
+          if (Get-Process -Name outlook -ErrorAction SilentlyContinue) { exit 1 }
+          if (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\OUTLOOK.EXE" -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Outlook is installed with a profile and is not open
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1114.001"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Get-Process -Name 'outlook' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1114.001-outlook.txt"
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File "#{tool:art-t1114-001-get-inbox}" -file "$d\mail.csv"
+        if (-not (Test-Path "$d\mail.csv")) { exit 1 }
+        $n = @(Import-Csv "$d\mail.csv").Count
+        Write-Output "$n Inbox message(s) exported"
+        exit 0
+      timeout_seconds: 900
+    success_criteria: mail.csv is written with the Inbox messages.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1114.001-outlook.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'outlook' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1114.001" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1114.001") { exit 1 }
+        if (-not (Test-Path "$env:TEMP\simtest-T1114.001-outlook.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1114.001-outlook.txt")
+        if (@(Get-Process -Name 'outlook' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1114.001-outlook.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: PowerShell or scripts creating Outlook.Application COM objects and reading folders (Outlook object model
+        guard prompts, Outlook started with -Embedding by script hosts), and CSV or PST files written to temp folders
+        afterwards.
+      false_positives: Some add-ins and archiving tools use the Outlook object model; PowerShell doing it is unusual.
+    references:
+      - https://attack.mitre.org/techniques/T1114/001/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1114.001/T1114.001.yaml

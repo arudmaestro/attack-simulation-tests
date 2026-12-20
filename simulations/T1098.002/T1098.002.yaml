@@ -1,0 +1,104 @@
+attack_technique: T1098.002
+display_name: 'Account Manipulation: Additional Email Delegate Permissions'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries grant themselves or a controlled account delegate or Full Access permissions on mailboxes,
+  keeping access to mail even after a password reset.
+defenses:
+  - Alerting on Add-MailboxPermission and folder permission changes.
+  - Periodic review of mailbox delegates.
+tests:
+  - id: 24d466ce-3924-4604-9dc5-3bce620f6da9
+    name: Full Access to a mailbox granted to another user in Exchange Online
+    description: Signs in to Exchange Online and grants one mailbox Full Access to another (Add-MailboxPermission
+      -AccessRights FullAccess), the way attackers keep reading a victim's mail.
+    source:
+      type: art
+      art_guid: 17d046be-fdd0-4cbb-b5c7-55c85d9d0714
+      art_name: EXO - Full access mailbox permission granted to a user
+      changes: The admin account comes from SIMTEST_M365_USER and SIMTEST_M365_PASSWORD (ART keeps the password in
+        an input); the mailboxes have no defaults and the change needs confirm_mailbox_change=yes; runs only when
+        the grant does not already exist, so cleanup never removes a real one; success checks the permission is present.
+    platforms:
+      - m365
+    privilege: user
+    prevalence: common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      delegate_target:
+        description: Mailbox that receives the delegate (lab mailbox). Required.
+        type: string
+        default: ''
+      operator_mailbox:
+        description: User granted Full Access (lab account). Required.
+        type: string
+        default: ''
+      confirm_mailbox_change:
+        description: Set to yes to grant the permission.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: if ((Get-Module -ListAvailable ExchangeOnlineManagement) -and $env:SIMTEST_M365_USER -and $env:SIMTEST_M365_PASSWORD
+          -and "#{delegate_target}" -and "#{operator_mailbox}") { exit 0 } else { exit 1 }
+        shell: powershell
+        install: Install-Module -Name ExchangeOnlineManagement -Scope CurrentUser -Force
+        description: The ExchangeOnlineManagement module is installed, SIMTEST_M365_USER and SIMTEST_M365_PASSWORD
+          are set (an Exchange admin in a lab tenant, without MFA) and both mailboxes are given
+      - check: |-
+          $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+          $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+          try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; exit 1 }
+          $n = @(Get-MailboxPermission -Identity "#{delegate_target}" -User "#{operator_mailbox}" -ErrorAction SilentlyContinue | Where-Object { $_.AccessRights -contains "FullAccess" -and -not $_.IsInherited }).Count
+          Disconnect-ExchangeOnline -Confirm:$false
+          if ($n -gt 0) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: The user does not already have Full Access to the mailbox
+    execute:
+      shell: powershell
+      command: |
+        if ("#{confirm_mailbox_change}" -ne "yes") { Write-Error "set confirm_mailbox_change=yes to grant the permission"; exit 1 }
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; exit 1 }
+        Add-MailboxPermission -Identity "#{delegate_target}" -User "#{operator_mailbox}" -AccessRights FullAccess -InheritanceType All -AutoMapping $false -ErrorAction Stop | Out-Null
+        Set-Content "$env:TEMP\simtest-T1098.002.txt" "#{delegate_target}"
+        $n = @(Get-MailboxPermission -Identity "#{delegate_target}" -User "#{operator_mailbox}" -ErrorAction SilentlyContinue | Where-Object { $_.AccessRights -contains "FullAccess" -and -not $_.IsInherited }).Count
+        Disconnect-ExchangeOnline -Confirm:$false
+        Write-Output "#{operator_mailbox} has Full Access to #{delegate_target}: $($n -gt 0)"
+        if ($n -lt 1) { exit 1 }
+        exit 0
+      timeout_seconds: 600
+    success_criteria: Get-MailboxPermission shows the new Full Access grant.
+    cleanup:
+      shell: powershell
+      command: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1098.002.txt")) { exit 0 }
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; return }
+        Remove-MailboxPermission -Identity "#{delegate_target}" -User "#{operator_mailbox}" -AccessRights FullAccess -InheritanceType All -Confirm:$false -ErrorAction SilentlyContinue
+        Disconnect-ExchangeOnline -Confirm:$false
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1098.002.txt")) { exit 0 }
+        $pw = ConvertTo-SecureString -String $env:SIMTEST_M365_PASSWORD -AsPlainText -Force
+        $creds = New-Object System.Management.Automation.PSCredential -ArgumentList $env:SIMTEST_M365_USER, $pw
+        try { Connect-ExchangeOnline -Credential $creds -ShowBanner:$false -ErrorAction Stop } catch { Write-Error "could not sign in to Exchange Online: $_"; exit 1 }
+        $n = @(Get-MailboxPermission -Identity "#{delegate_target}" -User "#{operator_mailbox}" -ErrorAction SilentlyContinue | Where-Object { $_.AccessRights -contains "FullAccess" -and -not $_.IsInherited }).Count
+        Disconnect-ExchangeOnline -Confirm:$false
+        if ($n -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1098.002.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: Add-MailboxPermission with FullAccess in the unified audit log, especially by unusual admins or for
+        executive mailboxes, and mailbox access by the delegate afterwards (MailItemsAccessed).
+      false_positives: Help desks grant delegate access for assistants and shared mailboxes; grants outside a ticket
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1098/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1098.002/T1098.002.yaml

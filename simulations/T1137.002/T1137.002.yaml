@@ -1,0 +1,82 @@
+attack_technique: T1137.002
+display_name: 'Office Application Startup: Office Test'
+tactics:
+  - persistence
+description: Adversaries set the Office test registry key (Software\Microsoft\Office test\Special\Perf) so Office
+  loads their DLL every time an Office application starts.
+defenses:
+  - Alerting on creation of the Office test key in HKCU or HKLM.
+tests:
+  - id: 99029457-65c6-4500-9231-eb889e0c0094
+    name: DLL loaded by Word at start through the Office test registry key
+    description: Sets the default value of HKCU\Software\Microsoft\Office test\Special\Perf to ART's DLL (64- or 32-bit
+      to match Office) and starts Word, which loads the DLL; the DLL starts notepad.exe.
+    source:
+      type: art
+      art_guid: c3e35b58-fe1c-480b-b540-7600fb612563
+      art_name: Office Application Startup Test Persistence (HKCU)
+      changes: The DLLs come from the hash-pinned manifest; Office's bitness is read from Word's App Paths entry instead
+        of starting Word through COM; runs only when Word is closed (ART kills Word); the runner saves the value and
+        removes the key afterwards if the test created it; cleanup stops only the Word and Notepad the test started;
+        success checks a new notepad.exe appeared.
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    dependencies:
+      - tool: art-t1137-002-dll64
+      - tool: art-t1137-002-dll32
+      - check: |-
+          $s = (Get-Process -Id $PID).SessionId
+          if ($s -gt 0 -and (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $s)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+      - check: |-
+          if (Get-Process -Name winword -ErrorAction SilentlyContinue) { exit 1 }
+          if (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Winword.exe" -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Word is installed and closed
+    registry:
+      - key: HKCU\Software\Microsoft\Office test\Special\Perf
+        value: ''
+    execute:
+      shell: powershell
+      command: |
+        $w = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Winword.exe").'(default)'
+        $dll = if ($w -match "Program Files \(x86\)") { "#{tool:art-t1137-002-dll32}" } else { "#{tool:art-t1137-002-dll64}" }
+        Write-Output "Word: $w -> $dll"
+        reg add "HKCU\Software\Microsoft\Office test\Special\Perf" /ve /t REG_SZ /d "$dll" /f
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        Get-Process -Name 'winword','notepad' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1137.002-procs.txt"
+        Start-Process $w
+        $n = 0
+        for ($i = 0; $i -lt 30; $i++) { $n = @(Get-Process -Name 'notepad' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1137.002-procs.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        if ($n -lt 1) { Write-Error "Word did not load the DLL (no notepad started)"; exit 1 }
+        Write-Output "Word loaded the Office test DLL"
+        exit 0
+    success_criteria: Word loads the DLL and a new notepad.exe starts.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1137.002-procs.txt" -ErrorAction SilentlyContinue)
+        @(Get-Process -Name 'winword','notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (-not (Test-Path "$env:TEMP\simtest-T1137.002-procs.txt")) { exit 0 }
+        $before = @(Get-Content "$env:TEMP\simtest-T1137.002-procs.txt")
+        if (@(Get-Process -Name 'winword','notepad' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+        Remove-Item "$env:TEMP\simtest-T1137.002-procs.txt" -Force
+        exit 0
+    analyst_notes:
+      triage: The Office test\Special\Perf key being created (it does not exist by default), and Office applications
+        loading DLLs from user folders or starting unexpected children.
+      false_positives: None expected; the key is a debugging leftover with no legitimate use today.
+    references:
+      - https://attack.mitre.org/techniques/T1137/002/
+      - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1137.002/T1137.002.yaml
