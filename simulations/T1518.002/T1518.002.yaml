@@ -1,0 +1,88 @@
+attack_technique: T1518.002
+display_name: 'Software Discovery: Backup Software Discovery'
+tactics:
+  - discovery
+description: Adversaries look for backup software and its services so they can disable or destroy backups before
+  encrypting data.
+defenses:
+  - Isolating and hardening backup infrastructure (immutable copies).
+  - Alerting on backup-focused discovery chained with service stops.
+tests:
+  - id: f3683bc6-7c64-4d30-9541-7e2101751d39
+    name: Backup software found through services, processes and installed programs
+    description: Searches services, running processes and the installed-programs registry keys for backup products
+      (Veeam, Veritas, Acronis, Commvault and others), the reconnaissance ransomware operators run before stopping
+      backups.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $p = "Veeam|Veritas|Backup Exec|NetBackup|Acronis|Commvault|Arcserve|Macrium|Datto|Rubrik|Cohesity|Nakivo|Altaro|Druva|Carbonite|Windows Server Backup|wbengine"
+        if (-not (Get-Service -ErrorAction SilentlyContinue)) { exit 1 }
+        $hits = @()
+        $hits += Get-Service | Where-Object { $_.Name -match $p -or $_.DisplayName -match $p } | ForEach-Object { "service: $($_.DisplayName) ($($_.Status))" }
+        $hits += Get-Process | Where-Object { $_.ProcessName -match $p } | ForEach-Object { "process: $($_.ProcessName)" }
+        $hits += Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*", "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match $p } | ForEach-Object { "installed: $($_.DisplayName)" }
+        $hits | Sort-Object -Unique
+        Write-Output "$(@($hits).Count) backup software indicator(s) found"
+        exit 0
+    success_criteria: The search runs and lists any backup products found.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Scripts or remote sessions enumerating services, processes and installed software for backup product
+        names, typically followed by service stops or shadow copy deletion (ransomware pre-encryption).
+      false_positives: Inventory and monitoring tools list software; targeted queries for backup products by scripts
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1518/002/
+
+  - id: 83be8b95-6c3b-44ac-8889-63f9ae8fe638
+    name: Backup software found through processes, units and packages
+    description: Looks for backup agents (Veeam, Bacula, Amanda, Borg, Restic, Duplicity, Commvault, Acronis and others)
+      in running processes, systemd units and installed packages.
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        p="veeam|bacula|amanda|borg|restic|duplicity|commvault|acronis|netbackup|cohesity|rubrik|rsnapshot|urbackup"
+        ps -eo comm= >/dev/null || exit 1
+        n=0
+        for x in $(ps -eo comm= | grep -Ei "$p" | sort -u); do echo "process: $x"; n=$((n+1)); done
+        if command -v systemctl >/dev/null 2>&1; then for x in $(systemctl list-unit-files --no-legend 2>/dev/null | awk '{print $1}' | grep -Ei "$p"); do echo "unit: $x"; n=$((n+1)); done; fi
+        if command -v dpkg-query >/dev/null 2>&1; then for x in $(dpkg-query -W -f '${Package}\n' 2>/dev/null | grep -Ei "$p"); do echo "package: $x"; n=$((n+1)); done; elif command -v rpm >/dev/null 2>&1; then for x in $(rpm -qa 2>/dev/null | grep -Ei "$p"); do echo "package: $x"; n=$((n+1)); done; fi
+        echo "$n backup software indicator(s) found"
+    success_criteria: The search runs and lists any backup agents found.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Scripts or remote sessions enumerating services, processes and installed software for backup product
+        names, typically followed by service stops or shadow copy deletion (ransomware pre-encryption).
+      false_positives: Inventory and monitoring tools list software; targeted queries for backup products by scripts
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1518/002/

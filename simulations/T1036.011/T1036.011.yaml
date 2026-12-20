@@ -1,0 +1,59 @@
+attack_technique: T1036.011
+display_name: 'Masquerading: Overwrite Process Arguments'
+tactics:
+  - stealth
+description: Adversaries overwrite a process's argument list (argv[0]) so it shows a harmless or kernel-like name
+  in process listings.
+defenses:
+  - Comparing process names with /proc/<pid>/exe and parentage.
+  - EDR process telemetry that records the real image path.
+tests:
+  - id: 9343fa91-699f-498a-9025-5fbb1fbc6c2c
+    name: Process started with a fake kernel-thread name (exec -a)
+    description: Starts a process with bash's exec -a so its argv[0], and so its name in ps, looks like the kernel
+      worker [kworker/0:2-events], the trick Linux malware uses to blend into process lists.
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      fake_name:
+        description: Name shown in process lists.
+        type: string
+        default: '[kworker/0:2-events]'
+    dependencies:
+      - check: command -v bash >/dev/null 2>&1
+        shell: sh
+        description: bash is installed
+    execute:
+      shell: sh
+      command: |
+        bash -c 'exec -a "#{fake_name}" sleep 7321' >/dev/null 2>&1 </dev/null &
+        pid=$!
+        echo "$pid" > "${TMPDIR:-/tmp}/simtest-T1036.011.pid"
+        sleep 1
+        args=$(ps -o args= -p "$pid")
+        echo "PID $pid shows as: $args"
+        [ "$args" = "#{fake_name} 7321" ] || [ "$args" = "#{fake_name}" ] || exit 1
+    success_criteria: ps shows the process under the fake kernel-thread name.
+    cleanup:
+      shell: sh
+      command: |-
+        f="${TMPDIR:-/tmp}/simtest-T1036.011.pid"
+        [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null
+        rm -f "$f"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1036.011.pid" ] && ! pgrep -f "sleep 7321" >/dev/null'
+    analyst_notes:
+      triage: User-space processes named like kernel threads ([kworker], [ksoftirqd]) that have a real executable
+        (/proc/<pid>/exe), a parent other than kthreadd (PID 2), or open network sockets.
+      false_positives: Real kernel threads have no executable and are children of kthreadd.
+    references:
+      - https://attack.mitre.org/techniques/T1036/011/

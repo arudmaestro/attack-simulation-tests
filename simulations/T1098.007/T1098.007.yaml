@@ -1,0 +1,144 @@
+attack_technique: T1098.007
+display_name: 'Account Manipulation: Additional Local or Domain Groups'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries add accounts they control to local or domain groups (Administrators, sudo, admin, Domain
+  Admins) to gain or keep privileges.
+defenses:
+  - Alerting on privileged group changes.
+  - Restricted Groups or LAPS-style management of local administrators.
+tests:
+  - id: d046a4c8-11c4-4693-b414-6687d50c095a
+    name: Local user added to the Administrators group
+    description: Creates a disabled local user with a random password and adds it to the local Administrators group
+      with net localgroup, the classic persistence and escalation step.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-LocalUser -Name simtest-T1098007 -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No local user with the test's name exists
+    execute:
+      shell: powershell
+      command: |
+        $pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 20 | ForEach-Object { [char]$_ }) + "!a1"
+        net user simtest-T1098007 $pw /add /active:no | Out-Null
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        $admins = (New-Object Security.Principal.SecurityIdentifier "S-1-5-32-544").Translate([Security.Principal.NTAccount]).Value.Split("\")[-1]
+        net localgroup "$admins" simtest-T1098007 /add
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if (-not (Get-LocalGroupMember -SID S-1-5-32-544 | Where-Object { $_.Name -like "*\simtest-T1098007" })) { exit 1 }
+        Write-Output "simtest-T1098007 is now in $admins"
+        exit 0
+    success_criteria: The test user is a member of the local Administrators group.
+    cleanup:
+      shell: powershell
+      command: net user simtest-T1098007 /delete 2>&1 | Out-Null
+      verify: if (Get-LocalUser -Name simtest-T1098007 -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Accounts added to privileged groups (Windows 4732/4728/4756; Linux usermod/gpasswd and /etc/group changes;
+        macOS dseditgroup), especially new or rarely used accounts.
+      false_positives: Admins grant group membership through change processes; ad-hoc additions to Administrators,
+        sudo or admin are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1098/007/
+
+  - id: 602d1288-35eb-4514-bc92-f4bafcbec6c2
+    name: Local user added to the sudo or wheel group
+    description: Creates a locked local user and adds it to the group that grants sudo (sudo on Debian/Ubuntu, wheel
+      on Red Hat and others) with usermod.
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '! id simtest-t1098007 >/dev/null 2>&1 && (getent group sudo >/dev/null || getent group wheel >/dev/null)'
+        shell: sh
+        description: No user with the test's name exists and a sudo or wheel group exists
+    execute:
+      shell: sh
+      command: |
+        useradd -M -s /usr/sbin/nologin simtest-t1098007 || exit 1
+        passwd -l simtest-t1098007 >/dev/null 2>&1
+        g=sudo; getent group sudo >/dev/null || g=wheel
+        usermod -aG "$g" simtest-t1098007 || exit 1
+        id simtest-t1098007
+        id -nG simtest-t1098007 | grep -qw "$g" || exit 1
+    success_criteria: The test user is a member of the sudo or wheel group.
+    cleanup:
+      shell: sh
+      command: id simtest-t1098007 >/dev/null 2>&1 && userdel simtest-t1098007; true
+      verify: '! id simtest-t1098007 >/dev/null 2>&1'
+    analyst_notes:
+      triage: Accounts added to privileged groups (Windows 4732/4728/4756; Linux usermod/gpasswd and /etc/group changes;
+        macOS dseditgroup), especially new or rarely used accounts.
+      false_positives: Admins grant group membership through change processes; ad-hoc additions to Administrators,
+        sudo or admin are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1098/007/
+
+  - id: 46db591f-6fbc-4ecb-be71-7a675d5867ea
+    name: Local user added to the macOS admin group
+    description: Creates a local account with a random password and adds it to the admin group with dseditgroup, giving
+      it administrator rights.
+    source:
+      type: original
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(id -u)" -eq 0 ]'
+        shell: sh
+        description: Running as root
+      - check: '! id simtest-t1098007 >/dev/null 2>&1'
+        shell: sh
+        description: No user with the test's name exists
+    execute:
+      shell: sh
+      command: |
+        pw=$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 24)
+        sysadminctl -addUser simtest-t1098007 -password "$pw" >/dev/null 2>&1 || exit 1
+        dseditgroup -o edit -a simtest-t1098007 -t user admin || exit 1
+        dseditgroup -o checkmember -m simtest-t1098007 admin | grep -q "yes" || exit 1
+        echo "simtest-t1098007 is now in admin"
+    success_criteria: The test user is a member of the admin group.
+    cleanup:
+      shell: sh
+      command: id simtest-t1098007 >/dev/null 2>&1 && sysadminctl -deleteUser simtest-t1098007 >/dev/null 2>&1; true
+      verify: '! id simtest-t1098007 >/dev/null 2>&1'
+    analyst_notes:
+      triage: Accounts added to privileged groups (Windows 4732/4728/4756; Linux usermod/gpasswd and /etc/group changes;
+        macOS dseditgroup), especially new or rarely used accounts.
+      false_positives: Admins grant group membership through change processes; ad-hoc additions to Administrators,
+        sudo or admin are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1098/007/

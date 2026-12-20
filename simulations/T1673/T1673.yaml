@@ -1,0 +1,100 @@
+attack_technique: T1673
+display_name: Virtual Machine Discovery
+tactics:
+  - discovery
+description: Adversaries list virtual machines on hypervisors and hosts to find targets for shutdown, encryption
+  or data theft.
+defenses:
+  - Restricting hypervisor management access.
+  - Alerting on VM inventory from unusual accounts.
+tests:
+  - id: 1b2ad769-7d10-45fe-894e-bd9b6765bdea
+    name: Virtual machines listed with Hyper-V, VirtualBox or VMware tools
+    description: Lists virtual machines on the host with whichever hypervisor tools exist (Get-VM for Hyper-V, VBoxManage,
+      vmrun), the discovery ransomware runs before stopping and encrypting VMs.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Get-Command Get-VM -ErrorAction SilentlyContinue) -or (Test-Path "$env:ProgramFiles\Oracle\VirtualBox\VBoxManage.exe")
+          -or (Test-Path "${env:ProgramFiles(x86)}\VMware\VMware Workstation\vmrun.exe")) { exit 0 } else { exit 1
+          }
+        shell: powershell
+        description: Hyper-V, VirtualBox or VMware Workstation tools are installed
+    execute:
+      shell: powershell
+      command: |
+        $n = 0
+        $q = 0
+        if (Get-Command Get-VM -ErrorAction SilentlyContinue) { try { $v = @(Get-VM -ErrorAction Stop); $q++; $n += $v.Count; $v | Format-Table Name, State -AutoSize | Out-String | Write-Output; Write-Output "Hyper-V: $($v.Count) VM(s)" } catch { Write-Output "Hyper-V query failed: $_" } }
+        $vb = "$env:ProgramFiles\Oracle\VirtualBox\VBoxManage.exe"
+        if (Test-Path $vb) { $v = @(& $vb list vms); if ($LASTEXITCODE -eq 0) { $q++; $n += $v.Count; $v; Write-Output "VirtualBox: $($v.Count) VM(s)" } }
+        $vr = "${env:ProgramFiles(x86)}\VMware\VMware Workstation\vmrun.exe"
+        if (Test-Path $vr) { & $vr list; if ($LASTEXITCODE -eq 0) { $q++ } }
+        Write-Output "$q hypervisor tool(s) queried, $n VM(s) listed"
+        if ($q -lt 1) { exit 1 }
+        exit 0
+    success_criteria: The available hypervisor tools list their VMs.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Hypervisor inventory commands (Get-VM, vim-cmd vmsvc/getallvms, virsh list, VBoxManage list vms) run
+        by scripts or remote sessions, especially before VM shutdowns or encryption of VM files.
+      false_positives: Hypervisor admins and backup tools list VMs constantly; unknown users and hosts doing it are
+        the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1673/
+
+  - id: 6c72b405-678c-4f57-844d-e6d1a8cf7d61
+    name: Virtual machines listed with virsh, VBoxManage, prlctl or utmctl
+    description: Lists virtual machines with whichever hypervisor tools exist (virsh for KVM/libvirt, VBoxManage,
+      Parallels prlctl, UTM utmctl).
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v virsh >/dev/null 2>&1 || command -v VBoxManage >/dev/null 2>&1 || command -v prlctl >/dev/null
+          2>&1 || command -v utmctl >/dev/null 2>&1
+        shell: sh
+        description: virsh, VBoxManage, prlctl or utmctl is installed
+    execute:
+      shell: sh
+      command: |
+        n=0
+        if command -v virsh >/dev/null 2>&1; then virsh list --all 2>/dev/null; n=$((n+1)); fi
+        if command -v VBoxManage >/dev/null 2>&1; then VBoxManage list vms; n=$((n+1)); fi
+        if command -v prlctl >/dev/null 2>&1; then prlctl list -a; n=$((n+1)); fi
+        if command -v utmctl >/dev/null 2>&1; then utmctl list; n=$((n+1)); fi
+        echo "$n hypervisor tool(s) queried"
+        [ "$n" -ge 1 ] || exit 1
+    success_criteria: At least one hypervisor tool lists its VMs.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Hypervisor inventory commands (Get-VM, vim-cmd vmsvc/getallvms, virsh list, VBoxManage list vms) run
+        by scripts or remote sessions, especially before VM shutdowns or encryption of VM files.
+      false_positives: Hypervisor admins and backup tools list VMs constantly; unknown users and hosts doing it are
+        the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1673/

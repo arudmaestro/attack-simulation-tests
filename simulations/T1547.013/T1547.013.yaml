@@ -1,0 +1,56 @@
+attack_technique: T1547.013
+display_name: 'Boot or Logon Autostart Execution: XDG Autostart Entries'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries add XDG autostart entries so Linux desktop sessions run their program at every login.
+defenses:
+  - File integrity monitoring of autostart folders.
+tests:
+  - id: 4d85dfff-893f-4a60-a24c-b457fdf895dd
+    name: XDG autostart entry added for the user
+    description: Writes a .desktop file to ~/.config/autostart, which XDG-compliant desktops (GNOME, KDE, Xfce) run
+      at every graphical login; the entry only touches a marker file.
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ ! -e "$HOME/.config/autostart/simtest-T1547013.desktop" ]'
+        shell: sh
+        description: The test's autostart entry does not exist
+    execute:
+      shell: sh
+      command: |
+        mkdir -p "$HOME/.config/autostart" || exit 1
+        cat > "$HOME/.config/autostart/simtest-T1547013.desktop" <<EOF
+        [Desktop Entry]
+        Type=Application
+        Name=System Helper
+        Exec=/usr/bin/touch /tmp/simtest-T1547013-ran
+        Hidden=false
+        NoDisplay=true
+        X-GNOME-Autostart-enabled=true
+        EOF
+        command -v desktop-file-validate >/dev/null 2>&1 && desktop-file-validate "$HOME/.config/autostart/simtest-T1547013.desktop"
+        grep -q "^Exec=" "$HOME/.config/autostart/simtest-T1547013.desktop" || exit 1
+        echo "Autostart entry written: $HOME/.config/autostart/simtest-T1547013.desktop"
+    success_criteria: The autostart .desktop file exists with an Exec line.
+    cleanup:
+      shell: sh
+      command: rm -rf "$HOME/.config/autostart/simtest-T1547013.desktop" "/tmp/simtest-T1547013-ran"
+      verify: '[ ! -e "$HOME/.config/autostart/simtest-T1547013.desktop" ] && [ ! -e "/tmp/simtest-T1547013-ran" ]'
+    analyst_notes:
+      triage: New .desktop files in ~/.config/autostart or /etc/xdg/autostart, especially with NoDisplay or names
+        imitating system components, and processes started by the session manager at login.
+      false_positives: Desktop applications add autostart entries when users enable 'start at login'.
+    references:
+      - https://attack.mitre.org/techniques/T1547/013/

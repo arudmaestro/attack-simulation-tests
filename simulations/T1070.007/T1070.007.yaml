@@ -1,0 +1,61 @@
+attack_technique: T1070.007
+display_name: 'Indicator Removal: Clear Network Connection History and Configurations'
+tactics:
+  - stealth
+description: Adversaries clear records of network connections (RDP history, known hosts, network profiles) to hide
+  lateral movement.
+defenses:
+  - Forwarding RDP client and server logs centrally.
+  - Monitoring deletion of connection history keys.
+tests:
+  - id: a4c0a84c-500b-492c-b942-37fd708ae082
+    name: Remote Desktop connection history cleared
+    description: Deletes the Remote Desktop client's history (the Default MRU list and the Servers key under HKCU\Software\Microsoft\Terminal
+      Server Client, plus Default.rdp), hiding which hosts were reached over RDP.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    sensitive_output: true
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1070.007"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        $k = "Registry::HKCU\Software\Microsoft\Terminal Server Client"
+        if (Test-Path $k) { reg.exe export "HKCU\Software\Microsoft\Terminal Server Client" "$d\tsc.reg" /y | Out-Null } else { Set-Content "$d\none" "" }
+        if (-not (Test-Path "$k\Default")) { New-Item "$k\Default" -Force | Out-Null; New-ItemProperty "$k\Default" -Name MRU0 -Value "simtest-host.invalid" | Out-Null; Set-Content "$d\seeded" "" }
+        $rdp = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "Default.rdp"
+        if (Test-Path $rdp) { Copy-Item $rdp "$d\Default.rdp" -Force; Remove-Item $rdp -Force }
+        Remove-Item "$k\Default", "$k\Servers" -Recurse -Force -ErrorAction SilentlyContinue
+        if ((Test-Path "$k\Default") -or (Test-Path "$k\Servers")) { exit 1 }
+        Write-Output "RDP connection history cleared"
+        exit 0
+    success_criteria: The Default and Servers keys are gone.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1070.007"
+        if (-not (Test-Path $d)) { exit 0 }
+        if (Test-Path "$d\tsc.reg") { reg.exe import "$d\tsc.reg" 2>&1 | Out-Null }
+        if (Test-Path "$d\none") { Remove-Item "Registry::HKCU\Software\Microsoft\Terminal Server Client" -Recurse -Force -ErrorAction SilentlyContinue }
+        elseif (Test-Path "$d\seeded") { Remove-Item "Registry::HKCU\Software\Microsoft\Terminal Server Client\Default" -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path "$d\Default.rdp") { Copy-Item "$d\Default.rdp" (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "Default.rdp") -Force }
+        if (Test-Path "$d\tsc.reg") { reg.exe export "HKCU\Software\Microsoft\Terminal Server Client" "$d\after.reg" /y | Out-Null
+          if ((Get-FileHash "$d\tsc.reg").Hash -ne (Get-FileHash "$d\after.reg").Hash) { Write-Error "restored keys differ from the backup"; exit 1 } }
+        Remove-Item $d -Recurse -Force
+      verify: if (Test-Path "$env:TEMP\simtest-T1070.007") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Deletion of Terminal Server Client\Default or \Servers (Sysmon 12/13), and removal of Default.rdp, especially
+        right after RDP sessions from the host.
+      false_positives: Users rarely clear RDP history; cleanup scripts after lateral movement do.
+    references:
+      - https://attack.mitre.org/techniques/T1070/007/

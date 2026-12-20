@@ -1,0 +1,116 @@
+attack_technique: T1027.010
+display_name: 'Obfuscated Files or Information: Command Obfuscation'
+tactics:
+  - stealth
+description: Adversaries obfuscate command lines (concatenation, escapes, character codes, variable tricks) so string-matching
+  detections miss them.
+defenses:
+  - PowerShell script block logging, which records the de-obfuscated code.
+  - Detections on obfuscation patterns rather than keywords.
+tests:
+  - id: e71df8df-876b-4a5b-928f-a2d248b0fd08
+    name: PowerShell command names rebuilt from string fragments
+    description: Runs a child PowerShell whose command line calls whoami and Invoke-Expression through concatenated
+      string fragments and the call operator, so neither name appears whole on the command line.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $cmd = '&(''who''+''ami''); .(''I''+''EX'') (''Write-Output simtest-''+''obfus''+''cated'')'
+        $out = powershell.exe -NoProfile -Command $cmd | Out-String
+        $out
+        if ($out -notmatch "simtest-obfuscated") { exit 1 }
+        exit 0
+    success_criteria: The child PowerShell runs whoami and prints simtest-obfuscated.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Command lines with heavy concatenation, quote or caret insertion, backticks, character codes or variable
+        substrings (PowerShell 4104 script blocks show the de-obfuscated text; Sysmon 1 shows the raw command line).
+      false_positives: Some admin scripts concatenate strings; obfuscation that only rebuilds command names is not
+        normal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/010/
+
+  - id: c866f7f5-7f16-4e66-a38e-13aca74bdd24
+    name: cmd.exe commands hidden with carets and variable concatenation
+    description: Runs whoami through cmd.exe with caret escapes inside the name (w^h^o^a^m^i) and again by building
+      the name from two variables with delayed expansion, tricks common in batch droppers.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: cmd
+      command: |
+        cmd.exe /c "w^h^o^a^m^i" || exit /b 1
+        cmd.exe /v:on /c "set a=who&& set b=ami&& call !a!!b!" || exit /b 1
+        echo simtest-obfuscated
+    success_criteria: Both obfuscated forms run whoami.
+    cleanup:
+      shell: cmd
+      command: echo Nothing to clean up
+    analyst_notes:
+      triage: Command lines with heavy concatenation, quote or caret insertion, backticks, character codes or variable
+        substrings (PowerShell 4104 script blocks show the de-obfuscated text; Sysmon 1 shows the raw command line).
+      false_positives: Some admin scripts concatenate strings; obfuscation that only rebuilds command names is not
+        normal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/010/
+
+  - id: 368074d0-dbb1-4749-b6f5-81293d839a2d
+    name: Shell command hidden with quotes, escapes, octal and variables
+    description: 'Runs whoami three ways that hide the word from simple matching: quote and backslash insertion, octal
+      escapes through printf, and concatenated variables.'
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        a=$(w"h"o'a'm\i) || exit 1
+        b=$($(printf '\167\150\157\141\155\151')) || exit 1
+        x=who; y=ami; c=$($x$y) || exit 1
+        echo "$a / $b / $c"
+        [ -n "$a" ] && [ "$a" = "$b" ] && [ "$b" = "$c" ] || exit 1
+    success_criteria: All three forms print the same user name.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Shell commands with quote fragments, printf octal or hex escapes, or variables concatenated into command
+        names (auditd execve and shell history show the obfuscated forms).
+      false_positives: Some admin scripts concatenate strings; obfuscation that only rebuilds command names is not
+        normal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/010/

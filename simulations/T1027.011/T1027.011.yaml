@@ -1,0 +1,49 @@
+attack_technique: T1027.011
+display_name: 'Obfuscated Files or Information: Fileless Storage'
+tactics:
+  - stealth
+description: Adversaries keep payloads in places other than files (registry values, WMI, event logs, environment)
+  and load them at run time.
+defenses:
+  - Monitoring registry values with script-like content.
+  - Script block logging and AMSI for code run from them.
+tests:
+  - id: 7b67f794-f4d3-4fc3-9d65-454f1481c5cb
+    name: PowerShell payload stored in the registry and run from there
+    description: Stores a base64-encoded PowerShell payload in a registry value and runs it with a child PowerShell
+      that reads the value and passes it to Invoke-Expression, so no script file ever touches disk (the Kovter and
+      Powerliks pattern).
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $code = 'Write-Output "simtest fileless payload ran in $PID"'
+        $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+        New-Item -Path "Registry::HKCU\Software\SimTestT1027011" -Force | Out-Null
+        New-ItemProperty -Path "Registry::HKCU\Software\SimTestT1027011" -Name Payload -Value $b64 -Force | Out-Null
+        $out = powershell.exe -NoProfile -Command "iex ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String((Get-ItemProperty 'Registry::HKCU\Software\SimTestT1027011').Payload)))" | Out-String
+        $out
+        if ($out -notmatch "simtest fileless payload ran") { exit 1 }
+        exit 0
+    success_criteria: The payload read from the registry runs and prints its message.
+    cleanup:
+      shell: powershell
+      command: Remove-Item "Registry::HKCU\Software\SimTestT1027011" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "Registry::HKCU\Software\SimTestT1027011") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Large base64 or script-like registry values (Sysmon 13 with long data), and PowerShell command lines
+        that read registry values into Invoke-Expression.
+      false_positives: Some software stores blobs in the registry; script hosts executing them are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/011/

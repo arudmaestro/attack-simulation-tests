@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 353 |
+| Curated | 368 |
 | In progress | 0 |
 | Drafted | 0 |
 | Not started | 0 |
-| No ART coverage | 353 |
+| No ART coverage | 338 |
 | ART tests ported or excluded | 1950 / 1950 |
-| Original tests (beyond ART) | 2 |
-| Tests lab validated | 0 / 1920 |
+| Original tests (beyond ART) | 25 |
+| Tests lab validated | 0 / 1943 |
 
 ## By tactic
 
@@ -24,13 +24,13 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | reconnaissance | 46 | 2 | 0 |
 | resource-development | 51 | 0 | 0 |
 | initial-access | 22 | 10 | 0 |
-| execution | 66 | 41 | 0 |
-| persistence | 113 | 74 | 0 |
-| privilege-escalation | 96 | 71 | 0 |
-| stealth | 151 | 86 | 0 |
+| execution | 66 | 43 | 0 |
+| persistence | 113 | 76 | 0 |
+| privilege-escalation | 96 | 73 | 0 |
+| stealth | 151 | 95 | 0 |
 | defense-impairment | 57 | 30 | 0 |
 | credential-access | 68 | 44 | 0 |
-| discovery | 49 | 39 | 0 |
+| discovery | 49 | 42 | 0 |
 | lateral-movement | 23 | 12 | 0 |
 | collection | 41 | 20 | 0 |
 | command-and-control | 45 | 17 | 0 |
@@ -89,9 +89,9 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1027.007](simulations/T1027.007/T1027.007.md) | Obfuscated Files or Information: Dynamic API Resolution | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1027.008 | Obfuscated Files or Information: Stripped Payloads | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1027.009](simulations/T1027.009/T1027.009.md) | Obfuscated Files or Information: Embedded Payloads | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
-| T1027.010 | Obfuscated Files or Information: Command Obfuscation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1027.011 | Obfuscated Files or Information: Fileless Storage | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1027.012 | Obfuscated Files or Information: LNK Icon Smuggling | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1027.010](simulations/T1027.010/T1027.010.md) | Obfuscated Files or Information: Command Obfuscation | Curated | 0 | 0 | 0 | 0 | 3 | 0/3 |
+| [T1027.011](simulations/T1027.011/T1027.011.md) | Obfuscated Files or Information: Fileless Storage | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
+| [T1027.012](simulations/T1027.012/T1027.012.md) | Obfuscated Files or Information: LNK Icon Smuggling | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | [T1027.013](simulations/T1027.013/T1027.013.md) | Obfuscated Files or Information: Encrypted/Encoded File | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1027.014 | Obfuscated Files or Information: Polymorphic Code | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1027.015 | Obfuscated Files or Information: Compression | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -110,9 +110,9 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1036.006](simulations/T1036.006/T1036.006.md) | Masquerading: Space after Filename | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1036.007](simulations/T1036.007/T1036.007.md) | Masquerading: Double File Extension | Curated | 2 | 1 | 1 | 0 | 0 | 0/1 |
 | [T1036.008](simulations/T1036.008/T1036.008.md) | Masquerading: Masquerade File Type | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
-| T1036.009 | Masquerading: Break Process Trees | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1036.009](simulations/T1036.009/T1036.009.md) | Masquerading: Break Process Trees | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | T1036.010 | Masquerading: Masquerade Account Name | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1036.011 | Masquerading: Overwrite Process Arguments | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1036.011](simulations/T1036.011/T1036.011.md) | Masquerading: Overwrite Process Arguments | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | T1036.012 | Masquerading: Browser Fingerprint | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1037 | Boot or Logon Initialization Scripts | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1037.001](simulations/T1037.001/T1037.001.md) | Boot or Logon Initialization Scripts: Logon Script (Windows) | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
@@ -181,7 +181,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1070.004](simulations/T1070.004/T1070.004.md) | Indicator Removal: File Deletion | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | [T1070.005](simulations/T1070.005/T1070.005.md) | Indicator Removal: Network Share Connection Removal | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | [T1070.006](simulations/T1070.006/T1070.006.md) | Indicator Removal: Timestomp | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
-| T1070.007 | Indicator Removal: Clear Network Connection History and Configurations | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1070.007](simulations/T1070.007/T1070.007.md) | Indicator Removal: Clear Network Connection History and Configurations | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | [T1070.008](simulations/T1070.008/T1070.008.md) | Indicator Removal: Clear Mailbox Data | Curated | 6 | 6 | 0 | 0 | 0 | 0/6 |
 | T1070.009 | Indicator Removal: Clear Persistence | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1070.010 | Indicator Removal: Relocate Malware | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -207,7 +207,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1087.001](simulations/T1087.001/T1087.001.md) | Account Discovery: Local Account | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | [T1087.002](simulations/T1087.002/T1087.002.md) | Account Discovery: Domain Account | Curated | 25 | 25 | 0 | 0 | 0 | 0/25 |
 | T1087.003 | Account Discovery: Email Account | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1087.004 | Account Discovery: Cloud Account | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1087.004](simulations/T1087.004/T1087.004.md) | Account Discovery: Cloud Account | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | T1090 | Proxy | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1090.001](simulations/T1090.001/T1090.001.md) | Proxy: Internal Proxy | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | T1090.002 | Proxy: External Proxy | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -223,7 +223,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1098.004](simulations/T1098.004/T1098.004.md) | Account Manipulation: SSH Authorized Keys | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1098.005 | Account Manipulation: Device Registration | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1098.006 | Account Manipulation: Additional Container Cluster Roles | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1098.007 | Account Manipulation: Additional Local or Domain Groups | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1098.007](simulations/T1098.007/T1098.007.md) | Account Manipulation: Additional Local or Domain Groups | Curated | 0 | 0 | 0 | 0 | 3 | 0/3 |
 | T1102 | Web Service | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1102.001 | Web Service: Dead Drop Resolver | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1102.002](simulations/T1102.002/T1102.002.md) | Web Service: Bidirectional Communication | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
@@ -344,7 +344,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1222.002](simulations/T1222.002/T1222.002.md) | File and Directory Permissions Modification: Linux and Mac Permissions | Curated | 14 | 12 | 2 | 0 | 0 | 0/12 |
 | T1480 | Execution Guardrails | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1480.001 | Execution Guardrails: Environmental Keying | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1480.002 | Execution Guardrails: Mutual Exclusion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1480.002](simulations/T1480.002/T1480.002.md) | Execution Guardrails: Mutual Exclusion | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1482](simulations/T1482/T1482.md) | Domain Trust Discovery | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | T1484 | Domain or Tenant Policy Modification | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1484.001](simulations/T1484.001/T1484.001.md) | Domain or Tenant Policy Modification: Group Policy Modification | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
@@ -384,7 +384,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1505.006 | Server Software Component: vSphere Installation Bundles | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1518](simulations/T1518/T1518.md) | Software Discovery | Curated | 6 | 6 | 0 | 0 | 0 | 0/6 |
 | [T1518.001](simulations/T1518.001/T1518.001.md) | Software Discovery: Security Software Discovery | Curated | 12 | 12 | 0 | 0 | 0 | 0/12 |
-| T1518.002 | Software Discovery: Backup Software Discovery | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1518.002](simulations/T1518.002/T1518.002.md) | Software Discovery: Backup Software Discovery | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | T1525 | Implant Internal Image | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1526](simulations/T1526/T1526.md) | Cloud Service Discovery | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | [T1528](simulations/T1528/T1528.md) | Steal Application Access Token | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
@@ -439,7 +439,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1547.009](simulations/T1547.009/T1547.009.md) | Boot or Logon Autostart Execution: Shortcut Modification | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1547.010](simulations/T1547.010/T1547.010.md) | Boot or Logon Autostart Execution: Port Monitors | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1547.012](simulations/T1547.012/T1547.012.md) | Boot or Logon Autostart Execution: Print Processors | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
-| T1547.013 | Boot or Logon Autostart Execution: XDG Autostart Entries | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1547.013](simulations/T1547.013/T1547.013.md) | Boot or Logon Autostart Execution: XDG Autostart Entries | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | [T1547.014](simulations/T1547.014/T1547.014.md) | Boot or Logon Autostart Execution: Active Setup | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | [T1547.015](simulations/T1547.015/T1547.015.md) | Boot or Logon Autostart Execution: Login Items | Curated | 2 | 1 | 1 | 0 | 0 | 0/1 |
 | T1548 | Abuse Elevation Control Mechanism | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -500,7 +500,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1558.004](simulations/T1558.004/T1558.004.md) | Steal or Forge Kerberos Tickets: AS-REP Roasting | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | T1558.005 | Steal or Forge Kerberos Tickets: Ccache Files | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1559](simulations/T1559/T1559.md) | Inter-Process Communication | Curated | 7 | 7 | 0 | 0 | 0 | 0/7 |
-| T1559.001 | Inter-Process Communication: Component Object Model | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1559.001](simulations/T1559.001/T1559.001.md) | Inter-Process Communication: Component Object Model | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | [T1559.002](simulations/T1559.002/T1559.002.md) | Inter-Process Communication: Dynamic Data Exchange | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | T1559.003 | Inter-Process Communication: XPC Services | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1560](simulations/T1560/T1560.md) | Archive Collected Data | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
@@ -527,7 +527,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1564.011 | Hide Artifacts: Ignore Process Interrupts | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1564.012](simulations/T1564.012/T1564.012.md) | Hide Artifacts: File/Path Exclusions | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1564.013 | Hide Artifacts: Bind Mounts | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1564.014 | Hide Artifacts: Extended Attributes | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1564.014](simulations/T1564.014/T1564.014.md) | Hide Artifacts: Extended Attributes | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | T1565 | Data Manipulation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1565.001 | Data Manipulation: Stored Data Manipulation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1565.002 | Data Manipulation: Transmitted Data Manipulation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -561,7 +561,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1574.004 | Hijack Execution Flow: Dylib Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1574.005 | Hijack Execution Flow: Executable Installer File Permissions Weakness | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1574.006](simulations/T1574.006/T1574.006.md) | Hijack Execution Flow: Dynamic Linker Hijacking | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
-| T1574.007 | Hijack Execution Flow: Path Interception by PATH Environment Variable | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1574.007](simulations/T1574.007/T1574.007.md) | Hijack Execution Flow: Path Interception by PATH Environment Variable | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | [T1574.008](simulations/T1574.008/T1574.008.md) | Hijack Execution Flow: Path Interception by Search Order Hijacking | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1574.009](simulations/T1574.009/T1574.009.md) | Hijack Execution Flow: Path Interception by Unquoted Path | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1574.010 | Hijack Execution Flow: Services File Permissions Weakness | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -709,7 +709,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1668 | Exclusive Control | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1669 | Wi-Fi Networks | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1671 | Cloud Application Integration | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1673 | Virtual Machine Discovery | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1673](simulations/T1673/T1673.md) | Virtual Machine Discovery | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | T1674 | Input Injection | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1675 | ESXi Administration Command | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1677 | Poisoned Pipeline Execution | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |

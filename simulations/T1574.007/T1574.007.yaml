@@ -1,0 +1,51 @@
+attack_technique: T1574.007
+display_name: 'Hijack Execution Flow: Path Interception by PATH Environment Variable'
+tactics:
+  - execution
+  - stealth
+description: Adversaries place programs in directories searched early in PATH, so commands called without a full
+  path run their code.
+defenses:
+  - Keeping user-writable directories out of PATH for privileged users.
+  - Monitoring new executables named after system commands.
+tests:
+  - id: 0bd64757-2780-4538-a996-1f38e32ef5f7
+    name: Command hijacked by a directory placed first in PATH
+    description: Puts a fake whoami in a directory that is prepended to PATH, so a script calling whoami without a
+      full path runs the attacker's copy first (it records the call and then runs the real one).
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1574.007"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        real=$(command -v whoami) || exit 1
+        printf '#!/bin/sh\necho "simtest-hijacked whoami" >> "%s/calls.log"\nexec %s "$@"\n' "$d" "$real" > "$d/whoami"
+        chmod 755 "$d/whoami"
+        out=$(PATH="$d:$PATH" sh -c whoami) || exit 1
+        echo "whoami returned: $out"
+        grep -q "simtest-hijacked" "$d/calls.log" || exit 1
+        echo "The PATH copy ran first"
+    success_criteria: The fake whoami in the prepended directory runs instead of the real one.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1574.007"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1574.007" ]'
+    analyst_notes:
+      triage: Executables with common names (whoami, ls, sudo, python) in user-writable directories that appear early
+        in PATH, and PATH changes in shell profiles or environment files.
+      false_positives: Developers prepend tool directories to PATH; copies of system command names there are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1574/007/

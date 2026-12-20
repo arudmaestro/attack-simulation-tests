@@ -1,0 +1,58 @@
+attack_technique: T1564.014
+display_name: 'Hide Artifacts: Extended Attributes'
+tactics:
+  - stealth
+description: Adversaries hide data or payloads in file extended attributes, which most tools and scans ignore.
+defenses:
+  - Scanning extended attributes for executable or encoded content.
+tests:
+  - id: fb561be7-faed-4c38-8f12-13f41854929d
+    name: Payload hidden in an extended attribute and run from it
+    description: Stores a base64-encoded shell payload in an extended attribute of an ordinary text file, then reads
+      the attribute back and runs it, so the payload never appears in the file's content.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: '[ "$(uname)" = Darwin ] || (command -v setfattr >/dev/null 2>&1 && command -v getfattr >/dev/null
+          2>&1)'
+        shell: sh
+        description: xattr (macOS) or setfattr and getfattr (Linux, attr package) are available
+    execute:
+      shell: sh
+      command: |
+        d="${TMPDIR:-/tmp}/simtest-T1564.014"
+        mkdir -p "$d" && chmod 700 "$d" || exit 1
+        echo "ordinary notes" > "$d/notes.txt"
+        p=$(printf 'echo "simtest xattr payload ran as $(id -un)"' | base64 | tr -d "\n")
+        if [ "$(uname)" = Darwin ]; then
+          xattr -w com.simtest.payload "$p" "$d/notes.txt" || exit 1
+          got=$(xattr -p com.simtest.payload "$d/notes.txt")
+        else
+          setfattr -n user.simtest -v "$p" "$d/notes.txt" || exit 1
+          got=$(getfattr --only-values -n user.simtest "$d/notes.txt")
+        fi
+        out=$(printf "%s" "$got" | base64 -d 2>/dev/null | sh) || out=$(printf "%s" "$got" | base64 -D | sh)
+        echo "$out"
+        echo "$out" | grep -q "simtest xattr payload ran" || exit 1
+    success_criteria: The payload read from the extended attribute runs.
+    cleanup:
+      shell: sh
+      command: rm -rf "${TMPDIR:-/tmp}/simtest-T1564.014"
+      verify: '[ ! -e "${TMPDIR:-/tmp}/simtest-T1564.014" ]'
+    analyst_notes:
+      triage: setfattr/xattr writes of long or base64 values, and shells reading attributes (getfattr, xattr -p) and
+        piping them into interpreters.
+      false_positives: Some applications store metadata in xattrs; executable content in them is not normal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/014/

@@ -1,0 +1,57 @@
+attack_technique: T1027.012
+display_name: 'Obfuscated Files or Information: LNK Icon Smuggling'
+tactics:
+  - stealth
+description: Adversaries put URLs in shortcut icon fields so Windows fetches attacker content just by displaying
+  the shortcut.
+defenses:
+  - Blocking LNK attachments at the mail gateway.
+  - Monitoring Explorer network requests for icon files.
+tests:
+  - id: 3b89e8c6-42f5-4316-8ca1-c8e1378fabb1
+    name: Shortcut whose icon is loaded from a remote location
+    description: Creates a .lnk file whose IconLocation points at a remote URL, so merely displaying the shortcut
+      in Explorer fetches the 'icon' from the attacker's server (used for beacons and staged payloads).
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      icon_location:
+        description: Remote icon location written into the shortcut.
+        type: url
+        default: https://example.com/simtest.ico
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1027.012"
+        New-Item -ItemType Directory $d -Force | Out-Null
+        $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$d\Invoice.lnk")
+        $s.TargetPath = "$env:WINDIR\System32\cmd.exe"
+        $s.Arguments = "/c echo simtest"
+        $s.IconLocation = "#{icon_location},0"
+        $s.Save()
+        $back = (New-Object -ComObject WScript.Shell).CreateShortcut("$d\Invoice.lnk").IconLocation
+        Write-Output "IconLocation: $back"
+        if ($back -notlike "#{icon_location}*") { exit 1 }
+        exit 0
+    success_criteria: The shortcut's IconLocation is the remote URL.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:TEMP\simtest-T1027.012" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:TEMP\simtest-T1027.012")) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: LNK files (mail attachments, downloads, archives) with IconLocation or icon environment blocks pointing
+        at URLs or UNC paths, and Explorer making web or SMB requests when browsing folders.
+      false_positives: Legitimate shortcuts use local icons.
+    references:
+      - https://attack.mitre.org/techniques/T1027/012/

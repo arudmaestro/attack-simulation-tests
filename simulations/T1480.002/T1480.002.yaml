@@ -1,0 +1,98 @@
+attack_technique: T1480.002
+display_name: 'Execution Guardrails: Mutual Exclusion'
+tactics:
+  - stealth
+description: Adversaries use mutexes, lock files or similar markers so only one copy of their malware runs, or so
+  it stops on hosts already infected.
+defenses:
+  - Hunting for known malware mutex and lock file names.
+  - Vaccination by pre-creating known markers where appropriate.
+tests:
+  - id: 7fa27d43-f998-4092-9aa3-84e85c5a0a29
+    name: Second instance exits when its named mutex already exists
+    description: Holds a Global named mutex in one PowerShell process, then starts a second that checks for the mutex
+      and exits, the single-instance check most malware performs.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      mutex_name:
+        description: Mutex name.
+        type: string
+        default: SimTest-T1480.002
+    execute:
+      shell: powershell
+      command: |
+        $name = "Global\#{mutex_name}"
+        $holder = Start-Process powershell.exe -ArgumentList "-NoProfile", "-Command", "`$m = New-Object Threading.Mutex(`$true, '$name'); Start-Sleep -Seconds 20" -WindowStyle Hidden -PassThru
+        Start-Sleep -Seconds 3
+        $out = powershell.exe -NoProfile -Command "try { [void][Threading.Mutex]::OpenExisting('$name'); 'instance already running, exiting' } catch { 'no other instance' }" | Out-String
+        Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue
+        $out
+        if ($out -notmatch "already running") { exit 1 }
+        exit 0
+    success_criteria: The second process finds the mutex and exits.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Named mutexes or lock files with names known from malware families, and processes that exit immediately
+        after checking one.
+      false_positives: Many applications use single-instance mutexes and lock files; malware-specific names are the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1480/002/
+
+  - id: d811b632-6424-4354-a707-055fd4f4a428
+    name: Second instance exits when its lock file is held
+    description: Holds an exclusive flock on a lock file in one process, then starts a second that fails to take the
+      lock and exits.
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v flock >/dev/null 2>&1
+        shell: sh
+        description: flock is installed
+    execute:
+      shell: bash
+      command: |
+        f="${TMPDIR:-/tmp}/simtest-T1480.002.lock"
+        ( flock -n 9 && sleep 15 ) 9>"$f" &
+        holder=$!
+        sleep 1
+        out=$( ( flock -n 9 && echo "no other instance" || echo "instance already running, exiting" ) 9>"$f" )
+        kill "$holder" 2>/dev/null
+        wait "$holder" 2>/dev/null
+        rm -f "$f"
+        echo "$out"
+        [ "$out" = "instance already running, exiting" ] || exit 1
+    success_criteria: The second process cannot take the lock and exits.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Named mutexes or lock files with names known from malware families, and processes that exit immediately
+        after checking one.
+      false_positives: Many applications use single-instance mutexes and lock files; malware-specific names are the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1480/002/

@@ -1,0 +1,100 @@
+attack_technique: T1087.004
+display_name: 'Account Discovery: Cloud Account'
+tactics:
+  - discovery
+description: Adversaries list cloud identities (IAM users and roles, Entra ID users and service principals) to find
+  targets and privileges.
+defenses:
+  - Least privilege for directory and IAM read permissions.
+  - Alerting on enumeration bursts from unusual identities.
+tests:
+  - id: 7feb2115-d09f-42ad-a3d5-28397260f133
+    name: IAM users and roles listed with the AWS CLI
+    description: Lists the account's IAM users and roles with the AWS CLI, the first step attackers take with stolen
+      cloud keys.
+    source:
+      type: original
+    platforms:
+      - aws
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      aws_profile:
+        description: AWS CLI profile to use.
+        type: string
+        default: default
+    dependencies:
+      - check: command -v aws >/dev/null 2>&1 && AWS_PROFILE="#{aws_profile}" aws sts get-caller-identity >/dev/null
+          2>&1
+        shell: sh
+        description: The AWS CLI is installed and the profile has working credentials
+    execute:
+      shell: sh
+      command: |
+        export AWS_PROFILE="#{aws_profile}"
+        u=$(aws iam list-users --query "Users[].UserName" --output text) || exit 1
+        r=$(aws iam list-roles --query "Roles[].RoleName" --output text) || exit 1
+        echo "$(echo "$u" | wc -w | tr -d " ") IAM user(s), $(echo "$r" | wc -w | tr -d " ") role(s)"
+    success_criteria: The IAM users and roles are listed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Bulk listing of cloud identities (iam:ListUsers, ListRoles; Graph GET /users) by identities that do
+        not normally enumerate, especially from new IPs or right after a new sign-in.
+      false_positives: Identity governance and CSPM tools list users regularly; ad-hoc enumeration by user accounts
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/004/
+
+  - id: 9306afa5-b5d5-4557-ac0a-9f7c8537aa2d
+    name: Entra ID users and guests listed through Microsoft Graph
+    description: Signs in and lists users and guest accounts through Microsoft Graph, mapping the tenant's identities.
+    source:
+      type: original
+    platforms:
+      - entra-id
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: if ($env:SIMTEST_AZURE_USER -and $env:SIMTEST_AZURE_PASSWORD -and (Get-Module -ListAvailable Az.Accounts)
+          -and (Get-Module -ListAvailable Microsoft.Graph.Users)) { exit 0 } else { exit 1 }
+        shell: powershell
+        install: Install-Module Az.Accounts, Microsoft.Graph -Scope CurrentUser -Force
+        description: Az.Accounts and Microsoft.Graph are installed and SIMTEST_AZURE_USER and SIMTEST_AZURE_PASSWORD
+          hold a lab account without MFA
+    execute:
+      shell: powershell
+      command: |
+        $pw = ConvertTo-SecureString $env:SIMTEST_AZURE_PASSWORD -AsPlainText -Force
+        $cred = New-Object PSCredential -ArgumentList $env:SIMTEST_AZURE_USER, $pw
+        try { $null = Connect-AzAccount -Credential $cred -Force -ErrorAction Stop } catch { Write-Error "could not sign in: $_"; exit 1 }
+        $token = (Get-AzAccessToken -ResourceTypeName MSGraph -AsSecureString -ErrorAction Stop).Token
+        Connect-MgGraph -AccessToken $token -NoWelcome -ErrorAction Stop
+        $u = @(Get-MgUser -All -Property UserType -ErrorAction Stop)
+        Disconnect-MgGraph | Out-Null
+        Write-Output "$($u.Count) user(s), $(@($u | Where-Object UserType -eq Guest).Count) guest(s)"
+        exit 0
+    success_criteria: Graph returns the tenant's users.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Bulk listing of cloud identities (iam:ListUsers, ListRoles; Graph GET /users) by identities that do
+        not normally enumerate, especially from new IPs or right after a new sign-in.
+      false_positives: Identity governance and CSPM tools list users regularly; ad-hoc enumeration by user accounts
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/004/

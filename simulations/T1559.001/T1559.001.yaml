@@ -1,0 +1,67 @@
+attack_technique: T1559.001
+display_name: 'Inter-Process Communication: Component Object Model'
+tactics:
+  - execution
+description: Adversaries use COM objects (MMC20.Application, ShellWindows, Excel.Application) to run code inside
+  other processes or on remote hosts.
+defenses:
+  - Restricting DCOM access and launch permissions.
+  - Monitoring COM server processes that start unexpected children.
+tests:
+  - id: 8e12b975-a81f-41a0-819b-165fe96f9d6d
+    name: Program started through the MMC20.Application COM object
+    description: Creates the MMC20.Application COM object and calls Document.ActiveView.ExecuteShellCommand to start
+      the calculator, so the program is launched by mmc.exe (the same object attackers use remotely through DCOM).
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1559.001-calc.txt"
+        Get-Process -Name 'mmc' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id | Set-Content "$env:TEMP\simtest-T1559.001-mmc.txt"
+        $c = [Activator]::CreateInstance([Type]::GetTypeFromProgID("MMC20.Application"))
+        $c.Document.ActiveView.ExecuteShellCommand("calc.exe", $null, $null, "7")
+        $n = 0
+        for ($i = 0; $i -lt 20; $i++) { $n = @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { @(Get-Content "$env:TEMP\simtest-T1559.001-calc.txt" -ErrorAction SilentlyContinue) -notcontains [string]$_.Id }).Count; if ($n -gt 0) { break }; Start-Sleep -Seconds 1 }
+        try { $c.Quit() } catch { }
+        if ($n -lt 1) { Write-Error "no calculator started"; exit 1 }
+        Write-Output "mmc.exe started the calculator through COM"
+        exit 0
+    success_criteria: A calculator starts as a child of mmc.exe.
+    cleanup:
+      shell: powershell
+      command: |
+        Start-Sleep -Seconds 2
+        $before = @(Get-Content "$env:TEMP\simtest-T1559.001-calc.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1559.001-calc.txt") { @(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+        $before = @(Get-Content "$env:TEMP\simtest-T1559.001-mmc.txt" -ErrorAction SilentlyContinue)
+        if (Test-Path "$env:TEMP\simtest-T1559.001-mmc.txt") { @(Get-Process -Name 'mmc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }) | Stop-Process -Force -ErrorAction SilentlyContinue }
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1559.001-calc.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1559.001-calc.txt")
+          if (@(Get-Process -Name 'calc','Calculator','CalculatorApp','win32calc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1559.001-calc.txt" -Force
+        }
+        if (Test-Path "$env:TEMP\simtest-T1559.001-mmc.txt") {
+          $before = @(Get-Content "$env:TEMP\simtest-T1559.001-mmc.txt")
+          if (@(Get-Process -Name 'mmc' -ErrorAction SilentlyContinue | Where-Object { $before -notcontains [string]$_.Id -and $_.Id -ne $PID }).Count -gt 0) { exit 1 }
+          Remove-Item "$env:TEMP\simtest-T1559.001-mmc.txt" -Force
+        }
+        exit 0
+    analyst_notes:
+      triage: mmc.exe started with -Embedding and then spawning processes, especially cmd, powershell or programs
+        from user folders; remotely, DCOM activation of MMC20.Application (RPC to the endpoint mapper followed by
+        mmc.exe -Embedding).
+      false_positives: Administrators use MMC interactively; mmc.exe -Embedding launching programs is rare.
+    references:
+      - https://attack.mitre.org/techniques/T1559/001/
