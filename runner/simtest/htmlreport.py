@@ -75,6 +75,9 @@ details.test > summary::-webkit-details-marker { display:none; }
 details.test[open] > summary { border-bottom:1px solid var(--line); }
 details.test .body { padding:10px 14px 14px; }
 .tname { font-weight:600; } .reason { color:var(--muted); font-size:13px; }
+.why { font-size:13px; } .why b { font-weight:600; }
+.why.skipped b { color:var(--skipped); } .why.failed b { color:var(--failed); } .why.prevented b { color:var(--prevented); }
+ul.reasons { margin:0; padding-left:18px; }
 .cleanup-bad { color:var(--failed); font-weight:600; }
 .kv { display:grid; grid-template-columns:140px 1fr; gap:2px 12px; margin-bottom:10px; }
 .kv > span:nth-child(odd) { color:var(--muted); }
@@ -115,6 +118,29 @@ SCRIPT = """
   window.addEventListener('beforeprint', function () { tests.forEach(function (d) { d.open = true; }); });
 })();
 """
+
+
+# (reason prefix, category, how to include these tests next time). Matches the runner's skip reasons.
+SKIP_CATEGORIES = [
+    ("test supports ", "Wrong platform for this target", "Run against a target with a supported operating system."),
+    ("risk ", "Risk above the maximum", "Raise runner.max_risk in the config or pass --max-risk (lab hosts only)."),
+    ("not marked prod_safe", "Not production-safe", "Run with --profile lab, on a lab host."),
+    ("manual test:", "Manual test", "Run with --include-manual to be guided through the steps."),
+    ("manual test skipped by the operator", "Skipped by the operator", "Run again and perform the manual steps."),
+    ("needs admin/root", "Needs admin or root", "Run elevated (an administrator session, or root/passwordless sudo)."),
+    ("needs tool", "Tool not available", "Allow downloads (--allow-internet), set deps.mirror, or drop --no-deps."),
+    ("dependency:", "Tool not available", "Pin the tool (simtest deps pin) or provide it through deps.mirror."),
+    ("prerequisite not met", "Prerequisite not met", "Set up the prerequisite named in each reason, or use --install-prereqs."),
+    ("dry run", "Dry run", "Run without --dry-run."),
+]
+
+
+def skip_category(reason: str) -> tuple[str, str]:
+    """Group a skip reason: (category, how to include the test next time)."""
+    for prefix, category, hint in SKIP_CATEGORIES:
+        if reason.startswith(prefix):
+            return category, hint
+    return "Could not run on the target", "Check the connection to the target and the reason shown."
 
 
 def _e(value: Any) -> str:
@@ -175,18 +201,34 @@ def _commands(cmds: dict[str, Any]) -> str:
     return "".join(parts)
 
 
+def _reason_label(outcome: str) -> str:
+    return {SKIPPED: "Why skipped", FAILED: "Why it failed", PREVENTED: "What blocked it"}.get(outcome, "Note")
+
+
+def _reason_detail(outcome: str, reason: str) -> str:
+    if not reason:
+        return "&ndash;"
+    if outcome != SKIPPED:
+        return _e(reason)
+    category, hint = skip_category(reason)
+    return f"{_e(reason)}<br><span class='note'>{_e(category)}. To include it: {_e(hint)}</span>"
+
+
 def _test_block(r: dict[str, Any]) -> str:
     outcome = r.get("outcome") or SKIPPED
     cleanup = str(r.get("cleanup", ""))
     cleanup_html = (f'<span class="cleanup-bad">{_e(cleanup)}</span>' if _cleanup_failed(r) else _e(cleanup))
     search = " ".join(str(r.get(k, "")) for k in ("technique", "technique_name", "test_name", "reason", "test_id"))
+    if outcome == SKIPPED and r.get("reason"):
+        search += " " + skip_category(r["reason"])[0]
     search += " " + " ".join(r.get("tactics") or [])
     kv = [
         ("Technique", f'{_tech_link(r["technique"])} {_e(r.get("technique_name", ""))}'),
         ("Tactics", _e(", ".join(r.get("tactics") or []))),
         ("Test ID", f"<code>{_e(r.get('test_id'))}</code>"),
         ("Risk", _e(r.get("risk", ""))),
-        ("Outcome", f"{_badge(outcome)} {_e(r.get('reason', ''))}"),
+        ("Outcome", _badge(outcome)),
+        (_reason_label(outcome), _reason_detail(outcome, r.get("reason") or "")),
         ("Exit code", _e(r.get("exit_code"))),
         ("Started", _e(r.get("start"))),
         ("Ended", _e(r.get("end"))),
@@ -202,7 +244,8 @@ def _test_block(r: dict[str, Any]) -> str:
         body += '<p class="note">A registry snapshot for this test is kept in report.json (registry_snapshot).</p>'
     reason = r.get("reason") or ""
     side = cleanup_html if cleanup and cleanup != "n/a" else ""
-    reason_html = f'<br><span class="reason">{_e(reason)}</span>' if reason else ""
+    reason_html = (f'<br><span class="why {OUTCOME_CLASS.get(outcome, "skipped")}"><b>{_reason_label(outcome)}:</b> '
+                   f"{_e(reason)}</span>" if reason else "")
     return (
         f'<details class="test" data-outcome="{_e(outcome)}" data-search="{_e(search.lower())}">'
         f"<summary>{_badge(outcome)}<span>{_e(r['technique'])}</span>"
@@ -248,6 +291,25 @@ def render_html(report: dict[str, Any]) -> str:
         items = "".join(f"<li>{_e(r['technique'])} {_e(r.get('test_name'))}: {_e(r.get('cleanup'))}</li>" for r in leftovers)
         warn = (f'<div class="warn"><b>Cleanup could not be confirmed for {len(leftovers)} test(s).</b> '
                 f"Check the target for leftover artifacts.<ul>{items}</ul></div>")
+
+    # Why tests were skipped, grouped, with the exact reasons and how to include them next time.
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in results:
+        if (r.get("outcome") or SKIPPED) == SKIPPED:
+            groups[skip_category(r.get("reason") or "")[0]].append(r)
+    skip_rows = ""
+    for category, rs in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        reasons = Counter(r.get("reason") or "(no reason recorded)" for r in rs)
+        shown = "".join(f"<li>{_e(reason)} <span class='note'>({n})</span></li>" for reason, n in reasons.most_common(6))
+        if len(reasons) > 6:
+            shown += f"<li class='note'>{len(reasons) - 6} more reasons: see each test below</li>"
+        hint = skip_category(rs[0].get("reason") or "")[1]
+        skip_rows += (f"<tr><td><b>{_e(category)}</b></td><td class='num'>{len(rs)}</td>"
+                      f"<td><ul class='reasons'>{shown}</ul></td><td>{_e(hint)}</td></tr>")
+    skipped_html = ""
+    if skip_rows:
+        skipped_html = (f"<h2>Why tests were skipped</h2><table><thead><tr><th>Reason</th><th class='num'>Tests</th>"
+                        f"<th>Details</th><th>To include them next time</th></tr></thead><tbody>{skip_rows}</tbody></table>")
 
     # By tactic: a test with several tactics counts under each of them.
     by_tactic: dict[str, Counter] = defaultdict(Counter)
@@ -308,6 +370,7 @@ def render_html(report: dict[str, Any]) -> str:
 <p class="note">{ran} of {total} tests ran, covering {techniques_run} of {len(by_tech)} techniques.
 Prevented: {prevented_rate} of the tests that ran.</p>
 {warn}
+{skipped_html}
 
 <h2>By tactic</h2>
 <table><thead><tr><th>Tactic</th>{head_cols}<th class="num">Tests</th></tr></thead><tbody>{tac_rows}</tbody></table>

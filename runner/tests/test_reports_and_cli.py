@@ -51,6 +51,21 @@ def test_html_report_escapes_output_and_flags_leftovers():
     assert page.index('data-outcome="FAILED"') < page.index('data-outcome="EXECUTED"') < page.index('data-outcome="SKIPPED"')
     assert "50 more characters in report.json" in page
     assert "1m 05s" in page and "https://attack.mitre.org/techniques/T1003/001/" in page
+    # Skip reasons: grouped near the top with how to include them, and labelled on each test.
+    assert "Why tests were skipped" in page and "Wrong platform for this target" in page
+    assert "Run against a target with a supported operating system." in page
+    assert "<b>Why skipped:</b> test supports windows; target is macos" in page
+    assert "<b>Why it failed:</b>" not in page  # the failed test here recorded no reason
+
+
+def test_skip_categories_cover_the_runner_reasons():
+    from simtest.htmlreport import skip_category
+    assert skip_category("risk high is above the maximum (medium); raise it")[0] == "Risk above the maximum"
+    assert skip_category("needs admin/root on the target")[0] == "Needs admin or root"
+    assert skip_category("prerequisite not met: Outlook installed")[0] == "Prerequisite not met"
+    assert skip_category("manual test: run with --include-manual")[0] == "Manual test"
+    assert skip_category("needs tool 'procdump' (run without --no-deps)")[0] == "Tool not available"
+    assert skip_category("WinRM connection refused")[0] == "Could not run on the target"
 
 
 def test_cli_report_rebuilds_html(repo_root, tmp_path, capsys):
