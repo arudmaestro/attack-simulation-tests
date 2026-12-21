@@ -16,6 +16,7 @@ from .executors import TargetError, get_target
 from .art import ImportError_
 from .coverage import CoverageError
 from .loader import SimulationError, filter_tests, lint, load_all, load_manifest, load_raw
+from .htmlreport import write_html
 from .reporters import (navigator_coverage, navigator_from_results, read_json, summary, write_csv, write_json,
                         write_navigator)
 
@@ -308,12 +309,16 @@ def cmd_run(args, root, cfg) -> int:
         "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "target": target.name,
         "host": target.hostname,
+        "os": target.os,
+        "max_risk": max_risk,
+        "profile": args.profile,
     }
     write_json(out_dir / "report.json", meta, results)
     write_csv(out_dir / "report.csv", results)
     write_navigator(out_dir / "navigator.json", navigator_from_results(results, run_id))
+    write_html(out_dir / "report.html", read_json(out_dir / "report.json"))
     print("\nResults:\n" + summary(results))
-    print(f"\nReports: {out_dir}  (report.json, report.csv, navigator.json)")
+    print(f"\nReports: {out_dir}  (report.html, report.json, report.csv, navigator.json)")
     if args.record_validation:
         _record_validations(root, tests, results, os_version, runner.resolver)
     if args.fail_on_failure and any(r["outcome"] == FAILED for r in results):
@@ -504,6 +509,18 @@ def cmd_promote(args, root, cfg) -> int:
     return 0
 
 
+def cmd_report(args, root, cfg) -> int:
+    src = Path(args.run)
+    src = src / "report.json" if src.is_dir() else src
+    if not src.is_file():
+        print(f"No report.json at {src}")
+        return 1
+    out = Path(args.output) if args.output else src.with_name("report.html")
+    write_html(out, read_json(src))
+    print(f"Wrote {out}")
+    return 0
+
+
 def cmd_navigator(args, root, cfg) -> int:
     if args.report:
         report = read_json(Path(args.report))
@@ -629,6 +646,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("promote", help="move reviewed draft tests into simulations/ (refused unless they pass every rule)")
     s.add_argument("test_id", nargs="+", help="draft test id or its first characters")
     s.set_defaults(func=cmd_promote)
+
+    s = sub.add_parser("report", help="write report.html for an earlier run from its report.json")
+    s.add_argument("run", help="a run's results folder (results/<run_id>) or its report.json")
+    s.add_argument("-o", "--output", help="where to write the HTML (default: report.html next to report.json)")
+    s.set_defaults(func=cmd_report)
 
     s = sub.add_parser("navigator", help="write an ATT&CK Navigator layer")
     _add_filters(s)

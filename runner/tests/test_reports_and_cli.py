@@ -4,7 +4,8 @@ import csv
 import json
 
 from simtest.cli import main
-from simtest.reporters import navigator_from_results, summary, write_csv
+from simtest.htmlreport import MAX_OUTPUT, render_html
+from simtest.reporters import navigator_from_results, summary, write_csv, write_json
 
 
 def _r(technique, name, outcome, **extra):
@@ -28,6 +29,37 @@ def test_csv_and_summary(tmp_path):
     assert [r["outcome"] for r in rows] == ["EXECUTED", "FAILED"] and rows[0]["tactics"] == "discovery"
     text = summary(results)
     assert text.index("FAILED") < text.index("EXECUTED") and "WARNING: cleanup verification failed" in text
+
+
+def test_html_report_escapes_output_and_flags_leftovers():
+    results = [
+        _r("T1082", "<b>bold</b> name", "EXECUTED", stdout="<script>alert(1)</script>", stderr="",
+           commands={"execute": "echo '<img src=x onerror=alert(1)>'"}, start="2026-01-01T00:00:00+00:00",
+           end="2026-01-01T00:01:05+00:00"),
+        _r("T1003.001", "a", "FAILED", cleanup="VERIFY FAILED: artifacts may remain", stdout="x" * (MAX_OUTPUT + 50)),
+        _r("T1003.001", "b", "PREVENTED", tactics=["credential-access"]),
+        _r("T1016", "c", "SKIPPED", reason="test supports windows; target is macos"),
+    ]
+    page = render_html({"run_id": "r1", "target": "local", "host": "h", "results": results})
+    # Nothing a test printed or ran can become markup or script.
+    assert "<script>alert" not in page and "&lt;script&gt;alert(1)&lt;/script&gt;" in page
+    assert "<img src=x" not in page and "<b>bold</b>" not in page
+    assert "default-src 'none'" in page
+    # Summary, leftovers, failures first, long output cut with a pointer to report.json.
+    assert "Cleanup could not be confirmed for 1 test(s)" in page
+    assert "3 of 4 tests ran, covering 2 of 3 techniques" in page and "Prevented: 33% of the tests that ran" in page
+    assert page.index('data-outcome="FAILED"') < page.index('data-outcome="EXECUTED"') < page.index('data-outcome="SKIPPED"')
+    assert "50 more characters in report.json" in page
+    assert "1m 05s" in page and "https://attack.mitre.org/techniques/T1003/001/" in page
+
+
+def test_cli_report_rebuilds_html(repo_root, tmp_path, capsys):
+    run_dir = tmp_path / "simtest-r1"
+    run_dir.mkdir()
+    write_json(run_dir / "report.json", {"run_id": "r1", "target": "local", "host": "h"}, [_r("T1082", "c", "EXECUTED")])
+    assert main(["--root", str(repo_root), "report", str(run_dir)]) == 0
+    assert "SimTest run report" in (run_dir / "report.html").read_text()
+    assert main(["--root", str(repo_root), "report", str(tmp_path / "missing")]) == 1
 
 
 def test_cli_validate_and_coverage(repo_root, tmp_path):

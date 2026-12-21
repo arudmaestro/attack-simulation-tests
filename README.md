@@ -8,7 +8,7 @@ Like Atomic Red Team, SimTest is a library of small tests, one YAML file per ATT
 - **Prerequisites:** checks them first, and skips the test with a clear reason when they aren't met.
 - **Execution:** runs the test locally or on remote Windows (WinRM) and Linux/macOS (SSH) hosts.
 - **Cleanup:** removes what the test created, then proves it with a verify command.
-- **Reports:** writes JSON, CSV and an ATT&CK Navigator layer for every run.
+- **Reports:** writes an HTML report, JSON, CSV and an ATT&CK Navigator layer for every run.
 
 Each test ends in one of these outcomes:
 
@@ -68,7 +68,16 @@ export SIMTEST_WINRM_USER='LAB\purple' SIMTEST_WINRM_PASS='...'
 simtest run --target win10-lab --tactic credential-access
 ```
 
-Each run writes `results/<run_id>/report.json`, `report.csv` and `navigator.json`. Open `navigator.json` in the [ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/) to see which techniques ran. `simtest navigator -o coverage.json` shows which techniques the library covers.
+Each run writes four files to `results/<run_id>/`:
+
+| File | What it's for |
+|---|---|
+| `report.html` | The report to read or share. One self-contained file with the run details, outcome totals, results by tactic and technique, and every test's commands, output and cleanup result. It loads nothing from the network and works offline. |
+| `report.json` | The full machine-readable record, including untruncated output |
+| `report.csv` | One row per test, for spreadsheets or importing into other tools |
+| `navigator.json` | Open it in the [ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/) to see the results on the ATT&CK matrix |
+
+`simtest report results/<run_id>` rebuilds `report.html` from an earlier run's `report.json`. `simtest navigator -o coverage.json` shows which techniques the library covers.
 
 ## How a run works
 
@@ -190,4 +199,3 @@ SimTest is released under the [MIT License](LICENSE). Third-party tools in `deps
 
 - [ ] More Windows and Linux techniques
 - [ ] Threat actor tags and packs (`--actor G0016`)
-- [ ] HTML report
