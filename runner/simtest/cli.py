@@ -418,13 +418,17 @@ def cmd_status(args, root, cfg) -> int:
 def cmd_coverage(args, root, cfg) -> int:
     import json as _json
 
-    from .coverage import coverage_layer, coverage_markdown
+    from . import attack_coverage
+    from .coverage import coverage_layer, coverage_markdown, load_catalog
 
     status, meta = _status(root)
     outputs = {
         root / "COVERAGE.md": coverage_markdown(status, meta),
         root / "coverage" / "navigator-status.json": _json.dumps(coverage_layer(status, meta), indent=1) + "\n",
     }
+    for path, content in attack_coverage.build(root, load_all(root), load_catalog(root), status, meta,
+                                               slug=args.repo, branch=args.branch).items():
+        outputs[path] = content if isinstance(content, str) else _json.dumps(content, indent=1) + "\n"
     stale = [p for p, text in outputs.items() if not p.is_file() or p.read_text(encoding="utf-8") != text]
     if args.check:
         if stale:
@@ -627,8 +631,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--next", type=int, metavar="N", help="suggest the next N techniques to curate")
     s.set_defaults(func=cmd_status)
 
-    s = sub.add_parser("coverage", help="write COVERAGE.md and the coverage Navigator layer")
+    s = sub.add_parser("coverage", help="write COVERAGE.md, coverage/README.md and the ATT&CK Navigator coverage layers")
     s.add_argument("--check", action="store_true", help="exit 1 if they are out of date (for CI)")
+    s.add_argument("--repo", default="arudmaestro/attack-simulation-tests",
+                   help="GitHub OWNER/NAME the layers and links point to (for forks)")
+    s.add_argument("--branch", default="main", help="branch the layers and links point to")
     s.set_defaults(func=cmd_coverage)
 
     s = sub.add_parser("import-art", help="import ART tests as drafts (drafts/<T>/<T>.yaml) for review")
