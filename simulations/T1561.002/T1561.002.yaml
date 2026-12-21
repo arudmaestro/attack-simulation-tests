@@ -1,0 +1,200 @@
+attack_technique: T1561.002
+display_name: 'Disk Wipe: Disk Structure Wipe'
+tactics:
+  - impact
+description: Adversaries corrupt or wipe the structures that make a disk usable (MBR, GPT, partition tables, boot
+  records) so systems can't boot and volumes disappear.
+defenses:
+  - Offline, immutable backups and tested reimaging.
+  - EDR rules blocking raw disk writes by untrusted processes.
+tests:
+  - id: 577fcc40-3974-5ebc-8b81-d278518a5161
+    name: Partitions of a test virtual disk wiped with Clear-Disk (Windows)
+    description: Creates a 64 MB virtual disk with a GPT partition and NTFS volume, attaches it, then removes its
+      partition table and data with Clear-Disk -RemoveData -RemoveOEM, the structure wipe that makes a disk unbootable
+      and its volumes disappear. The test checks the attached disk is its own virtual disk (file-backed, its path,
+      under 128 MB) before touching it.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Get-Command Mount-DiskImage -ErrorAction SilentlyContinue) -and (Get-Command Clear-Disk -ErrorAction
+          SilentlyContinue)) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The Storage module (Mount-DiskImage, Clear-Disk) is available
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1561.002"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        $vhd = "$d\disk.vhdx"
+        "create vdisk file=`"$vhd`" maximum=64 type=expandable" | Set-Content "$d\create.txt" -Encoding ASCII
+        diskpart /s "$d\create.txt" | Out-Null
+        if (-not (Test-Path $vhd)) { Write-Error "could not create the test disk image"; exit 1 }
+        Mount-DiskImage -ImagePath $vhd -NoDriveLetter | Out-Null
+        $disk = Get-DiskImage -ImagePath $vhd | Get-Disk
+        if (-not $disk -or $disk.BusType -ne "File Backed Virtual" -or $disk.Size -gt 128MB -or $disk.Location -ne $vhd) { Write-Error "the attached disk is not the test image; stopping"; exit 1 }
+        $n = $disk.Number
+        Write-Output "working only on disk $n ($($disk.Location), $([int]($disk.Size / 1MB)) MB)"
+        Initialize-Disk -Number $n -PartitionStyle GPT
+        $part = New-Partition -DiskNumber $n -UseMaximumSize -AssignDriveLetter
+        Format-Volume -Partition $part -FileSystem NTFS -NewFileSystemLabel SIMTESTWIPE -Confirm:$false | Out-Null
+        $part = Get-Partition -DiskNumber $n -PartitionNumber $part.PartitionNumber
+
+        Write-Output "before: partition style $((Get-Disk -Number $n).PartitionStyle), $(@(Get-Partition -DiskNumber $n).Count) partition(s)"
+        Clear-Disk -Number $n -RemoveData -RemoveOEM -Confirm:$false
+        $after = Get-Disk -Number $n
+        Write-Output "after: partition style $($after.PartitionStyle), $(@(Get-Partition -DiskNumber $n -ErrorAction SilentlyContinue).Count) partition(s)"
+        if ($after.PartitionStyle -ne "RAW") { exit 1 }
+        exit 0
+      timeout_seconds: 300
+    success_criteria: After Clear-Disk, the test disk has no partition table (RAW).
+    cleanup:
+      shell: powershell
+      command: |
+        $vhd = "$env:TEMP\simtest-T1561.002\disk.vhdx"
+        if (Test-Path $vhd) { Dismount-DiskImage -ImagePath $vhd -ErrorAction SilentlyContinue | Out-Null }
+        Start-Sleep -Seconds 1
+        Remove-Item "$env:TEMP\simtest-T1561.002" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "$env:TEMP\simtest-T1561.002") { exit 1 }
+        if (Get-Disk | Where-Object { $_.Location -like "*simtest-T1561.002*" }) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: Raw writes to disk devices (\\.\PhysicalDriveN, /dev/sdX, /dev/rdiskN) by anything other than disk
+        tools, dd or shred against block devices, Clear-Disk, diskpart clean, Format-Volume -Full or mkfs on mounted
+        systems, and many volumes losing their file systems at once. Wipers (WhisperGate, HermeticWiper, AcidRain)
+        overwrite the partition table and then the content.
+      false_positives: Disk tools and reimaging write raw sectors; scripts or unknown processes doing it are the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1561/002/
+  - id: 759b7032-d500-5db9-a7cb-843d36c28ff1
+    name: Partition table of a test disk image wiped (Linux)
+    description: Creates a 64 MB disk image with a GPT partition table, attaches it as a loop device, then overwrites
+      the primary and backup partition tables with zeros, the structure wipe that leaves a disk unbootable and its
+      partitions gone. The test checks the loop device is backed by its own image before writing anything.
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v losetup >/dev/null 2>&1 && command -v sfdisk >/dev/null 2>&1 && command -v mkfs.ext4 >/dev/null
+          2>&1 && command -v blkid >/dev/null 2>&1
+        shell: sh
+        description: losetup, sfdisk, mkfs.ext4 and blkid are available
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1561.002
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        truncate -s 64M "$d/disk.img" || exit 1
+
+        printf 'label: gpt\n,,L\n' | sfdisk -q "$d/disk.img" || exit 1
+        dev=$(losetup --find --show --partscan "$d/disk.img") || exit 1
+
+        case "$dev" in /dev/loop[0-9]*) ;; *) echo "unexpected device '$dev'"; exit 1 ;; esac
+        echo "$dev" > "$d/loopdev"
+        [ "$(losetup -n -O BACK-FILE "$dev" | sed 's/ (deleted)$//')" = "$d/disk.img" ] || { echo "$dev is not backed by the test image; stopping"; exit 1; }
+        echo "working only on $dev, backed by $d/disk.img"
+
+        echo "before:"; sfdisk -d "$dev" | grep -E "^label|start="
+        sectors=$(blockdev --getsz "$dev")
+        dd if=/dev/zero of="$dev" bs=512 count=34 conv=fsync status=none
+        dd if=/dev/zero of="$dev" bs=512 seek=$((sectors - 33)) count=33 conv=fsync status=none
+        blockdev --rereadpt "$dev" 2>/dev/null
+        if sfdisk -d "$dev" > /dev/null 2>&1; then echo "a partition table is still readable"; exit 1; fi
+        echo "after: no partition table on $dev"
+    success_criteria: After the overwrite, no partition table is readable on the test image's device.
+    cleanup:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1561.002
+        umount "$d/mnt" 2>/dev/null
+        [ -f "$d/loopdev" ] && losetup -d "$(cat "$d/loopdev")" 2>/dev/null
+        rm -rf "$d"
+      verify: '[ ! -e /tmp/simtest-T1561.002 ] && ! losetup -a | grep -q "simtest-T1561.002/disk.img"'
+    analyst_notes:
+      triage: Raw writes to disk devices (\\.\PhysicalDriveN, /dev/sdX, /dev/rdiskN) by anything other than disk
+        tools, dd or shred against block devices, Clear-Disk, diskpart clean, Format-Volume -Full or mkfs on mounted
+        systems, and many volumes losing their file systems at once. Wipers (WhisperGate, HermeticWiper, AcidRain)
+        overwrite the partition table and then the content.
+      false_positives: Disk tools and reimaging write raw sectors; scripts or unknown processes doing it are the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1561/002/
+  - id: 507dc980-2b1f-57ef-a199-c42f02c2b16a
+    name: Partition map of a test disk image wiped (macOS)
+    description: Creates a 32 MB GPT disk image with hdiutil, attaches it without mounting, then overwrites its
+      first megabyte (protective MBR and primary GPT) on the raw device with zeros, the structure wipe macOS wipers
+      use. The test checks with hdiutil that the device belongs to its own image before writing anything.
+    source:
+      type: original
+    platforms:
+      - macos
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: true
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v hdiutil >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1
+        shell: sh
+        description: hdiutil and python3 are available
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1561.002
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        hdiutil create -quiet -size 32m -layout GPTSPUD -fs HFS+ -volname SIMTESTWIPE "$d/disk.dmg" || exit 1
+        dev=$(hdiutil attach -nomount -plist "$d/disk.dmg" | python3 -c "import plistlib,sys; e=plistlib.loads(sys.stdin.buffer.read())['system-entities']; print(min(x['dev-entry'] for x in e))") || exit 1
+        case "$dev" in /dev/disk[0-9]*) ;; *) echo "unexpected device '$dev'"; exit 1 ;; esac
+        echo "$dev" > "$d/dev"
+        owner=$(hdiutil info -plist | python3 -c "import plistlib,sys; d=sys.argv[1]
+        for i in plistlib.loads(sys.stdin.buffer.read()).get('images', []):
+            if any(e.get('dev-entry') == d for e in i.get('system-entities', [])): print(i.get('image-path'))" "$dev")
+        [ "$owner" = "$d/disk.dmg" ] || [ "$owner" = "/private$d/disk.dmg" ] || { echo "$dev is not the test image; stopping"; exit 1; }
+        echo "working only on $dev ($owner)"
+        echo "before:"; diskutil list "$dev" | tail -n +2
+        dd if=/dev/zero of="/dev/r${dev#/dev/}" bs=1m count=1 2>/dev/null || exit 1
+        if diskutil list "$dev" | grep -q "GUID_partition_scheme"; then echo "the partition map is still there"; exit 1; fi
+        echo "after:"; diskutil list "$dev" | tail -n +2
+    success_criteria: After the overwrite, the test image's device has no partition map.
+    cleanup:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1561.002
+        for dev in $(hdiutil info | awk '/simtest-T1561.002\/disk.dmg/{f=1; next} /^image-path/{f=0} f && /^\/dev\/disk/{print $1}' | sort -u); do hdiutil detach -force "$dev" > /dev/null 2>&1; done
+        [ -f "$d/dev" ] && hdiutil detach -force "$(cat "$d/dev")" > /dev/null 2>&1
+        rm -rf "$d"
+      verify: '[ ! -e /tmp/simtest-T1561.002 ] && ! hdiutil info | grep -q "simtest-T1561.002/disk.dmg"'
+    analyst_notes:
+      triage: Raw writes to disk devices (\\.\PhysicalDriveN, /dev/sdX, /dev/rdiskN) by anything other than disk
+        tools, dd or shred against block devices, Clear-Disk, diskpart clean, Format-Volume -Full or mkfs on mounted
+        systems, and many volumes losing their file systems at once. Wipers (WhisperGate, HermeticWiper, AcidRain)
+        overwrite the partition table and then the content.
+      false_positives: Disk tools and reimaging write raw sectors; scripts or unknown processes doing it are the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1561/002/

@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 423 |
+| Curated | 432 |
 | In progress | 0 |
 | Drafted | 0 |
 | Not started | 0 |
-| No ART coverage | 283 |
+| No ART coverage | 274 |
 | ART tests ported or excluded | 1950 / 1950 |
-| Original tests (beyond ART) | 129 |
-| Tests lab validated | 0 / 2047 |
+| Original tests (beyond ART) | 145 |
+| Tests lab validated | 0 / 2063 |
 
 ## By tactic
 
@@ -23,19 +23,19 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|---|---|
 | reconnaissance | 46 | 2 | 0 |
 | resource-development | 51 | 0 | 0 |
-| initial-access | 22 | 11 | 0 |
+| initial-access | 22 | 12 | 0 |
 | execution | 66 | 50 | 0 |
-| persistence | 113 | 82 | 0 |
+| persistence | 113 | 83 | 0 |
 | privilege-escalation | 96 | 78 | 0 |
 | stealth | 151 | 112 | 0 |
 | defense-impairment | 57 | 34 | 0 |
-| credential-access | 68 | 47 | 0 |
-| discovery | 49 | 42 | 0 |
-| lateral-movement | 23 | 13 | 0 |
-| collection | 41 | 22 | 0 |
+| credential-access | 68 | 48 | 0 |
+| discovery | 49 | 43 | 0 |
+| lateral-movement | 23 | 14 | 0 |
+| collection | 41 | 25 | 0 |
 | command-and-control | 45 | 33 | 0 |
 | exfiltration | 20 | 12 | 0 |
-| impact | 33 | 9 | 0 |
+| impact | 33 | 11 | 0 |
 
 ## Techniques
 
@@ -206,7 +206,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1087 | Account Discovery | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1087.001](simulations/T1087.001/T1087.001.md) | Account Discovery: Local Account | Curated | 11 | 11 | 0 | 0 | 0 | 0/11 |
 | [T1087.002](simulations/T1087.002/T1087.002.md) | Account Discovery: Domain Account | Curated | 25 | 25 | 0 | 0 | 0 | 0/25 |
-| T1087.003 | Account Discovery: Email Account | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1087.003](simulations/T1087.003/T1087.003.md) | Account Discovery: Email Account | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | [T1087.004](simulations/T1087.004/T1087.004.md) | Account Discovery: Cloud Account | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | T1090 | Proxy | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1090.001](simulations/T1090.001/T1090.001.md) | Proxy: Internal Proxy | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
@@ -280,10 +280,10 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1176](simulations/T1176/T1176.md) | Software Extensions | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | [T1176.001](simulations/T1176.001/T1176.001.md) | Software Extensions: Browser Extensions | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1176.002](simulations/T1176.002/T1176.002.md) | Software Extensions: IDE Extensions | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
-| T1185 | Browser Session Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1185](simulations/T1185/T1185.md) | Browser Session Hijacking | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | [T1187](simulations/T1187/T1187.md) | Forced Authentication | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | T1189 | Drive-by Compromise | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1190 | Exploit Public-Facing Application | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1190](simulations/T1190/T1190.md) | Exploit Public-Facing Application | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1195](simulations/T1195/T1195.md) | Supply Chain Compromise | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1195.001](simulations/T1195.001/T1195.001.md) | Supply Chain Compromise: Compromise Software Dependencies and Development Tools | Curated | 0 | 0 | 0 | 0 | 4 | 0/4 |
 | [T1195.002](simulations/T1195.002/T1195.002.md) | Supply Chain Compromise: Compromise Software Supply Chain | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
@@ -313,7 +313,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1213.003 | Data from Information Repositories: Code Repositories | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1213.004 | Data from Information Repositories: Customer Relationship Management Software | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1213.005 | Data from Information Repositories: Messaging Applications | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1213.006 | Data from Information Repositories: Databases | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1213.006](simulations/T1213.006/T1213.006.md) | Data from Information Repositories: Databases | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1216](simulations/T1216/T1216.md) | System Script Proxy Execution | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1216.001](simulations/T1216.001/T1216.001.md) | System Script Proxy Execution: PubPrn | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1216.002](simulations/T1216.002/T1216.002.md) | System Script Proxy Execution: SyncAppvPublishingServer | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
@@ -376,7 +376,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1499.003 | Endpoint Denial of Service: Application Exhaustion Flood | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1499.004 | Endpoint Denial of Service: Application or System Exploitation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1505 | Server Software Component | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1505.001 | Server Software Component: SQL Stored Procedures | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1505.001](simulations/T1505.001/T1505.001.md) | Server Software Component: SQL Stored Procedures | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1505.002](simulations/T1505.002/T1505.002.md) | Server Software Component: Transport Agent | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1505.003](simulations/T1505.003/T1505.003.md) | Server Software Component: Web Shell | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1505.004](simulations/T1505.004/T1505.004.md) | Server Software Component: IIS Components | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
@@ -391,7 +391,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1529](simulations/T1529/T1529.md) | System Shutdown/Reboot | Curated | 16 | 16 | 0 | 0 | 0 | 0/16 |
 | [T1530](simulations/T1530/T1530.md) | Data from Cloud Storage | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1531](simulations/T1531/T1531.md) | Account Access Removal | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
-| T1534 | Internal Spearphishing | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1534](simulations/T1534/T1534.md) | Internal Spearphishing | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | T1535 | Unused/Unsupported Cloud Regions | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1537 | Transfer Data to Cloud Account | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1538 | Cloud Service Dashboard | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -490,7 +490,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1556.009 | Modify Authentication Process: Conditional Access Policies | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1557 | Adversary-in-the-Middle | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1557.001](simulations/T1557.001/T1557.001.md) | Adversary-in-the-Middle: Name Resolution Poisoning and SMB Relay | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
-| T1557.002 | Adversary-in-the-Middle: ARP Cache Poisoning | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1557.002](simulations/T1557.002/T1557.002.md) | Adversary-in-the-Middle: ARP Cache Poisoning | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | T1557.003 | Adversary-in-the-Middle: DHCP Spoofing | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1557.004 | Adversary-in-the-Middle: Evil Twin | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1558 | Steal or Forge Kerberos Tickets | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -508,8 +508,8 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1560.002](simulations/T1560.002/T1560.002.md) | Archive Collected Data: Archive via Library | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | [T1560.003](simulations/T1560.003/T1560.003.md) | Archive Collected Data: Archive via Custom Method | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | T1561 | Disk Wipe | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1561.001 | Disk Wipe: Disk Content Wipe | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1561.002 | Disk Wipe: Disk Structure Wipe | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1561.001](simulations/T1561.001/T1561.001.md) | Disk Wipe: Disk Content Wipe | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
+| [T1561.002](simulations/T1561.002/T1561.002.md) | Disk Wipe: Disk Structure Wipe | Curated | 0 | 0 | 0 | 0 | 3 | 0/3 |
 | T1563 | Remote Service Session Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1563.001](simulations/T1563.001/T1563.001.md) | Remote Service Session Hijacking: SSH Hijacking | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | [T1563.002](simulations/T1563.002/T1563.002.md) | Remote Service Session Hijacking: RDP Hijacking | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |

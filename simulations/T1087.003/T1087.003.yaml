@@ -1,0 +1,64 @@
+attack_technique: T1087.003
+display_name: 'Account Discovery: Email Account'
+tactics:
+  - discovery
+description: Adversaries list email addresses and accounts, for example from the Exchange Global Address List, to
+  find targets for phishing and to map the organisation.
+defenses:
+  - Limiting address book access for unusual clients; monitoring bulk GAL queries.
+tests:
+  - id: 0fc2d0d1-af68-5a17-aec4-1d139b5624b8
+    name: Global Address List read through a running Outlook
+    description: Uses the Outlook that is already running in the user's session (through its COM interface) to read
+      the Exchange Global Address List, counting the entries and listing the first few addresses, the way MailSniper
+      and intruders on a mailbox collect targets for internal phishing. The list is kept out of reports.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      max_entries:
+        description: How many addresses to list.
+        type: integer
+        default: 5
+    dependencies:
+      - check: if (Get-Process OUTLOOK -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Outlook is already running with an Exchange profile in this session (the test never starts or
+          closes it)
+    execute:
+      shell: powershell
+      command: |
+        $ol = New-Object -ComObject Outlook.Application
+        $gal = $ol.Session.GetGlobalAddressList()
+        if (-not $gal) { Write-Error "no Global Address List (the Outlook profile isn't an Exchange account)"; exit 1 }
+        $entries = $gal.AddressEntries
+        $n = $entries.Count
+        Write-Output "Global Address List entries: $n"
+        for ($i = 1; $i -le [Math]::Min($n, #{max_entries}); $i++) {
+          $e = $entries.Item($i); $u = $e.GetExchangeUser()
+          Write-Output ("{0} <{1}>" -f $e.Name, $(if ($u) { $u.PrimarySmtpAddress } else { $e.Address }))
+        }
+        if ($n -lt 1) { exit 1 }
+        exit 0
+      timeout_seconds: 120
+    sensitive_output: true
+    success_criteria: The Global Address List is read and its entries counted.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Outlook's COM object model used by scripts (PowerShell or wscript creating Outlook.Application) to walk
+        AddressEntries, Exchange address book (NSPI) or EWS ResolveNames/FindPeople queries in bulk, and Graph /users
+        or /people calls listing everyone.
+      false_positives: Mail add-ins and sync tools read the address book; scripts enumerating it in full are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1087/003/

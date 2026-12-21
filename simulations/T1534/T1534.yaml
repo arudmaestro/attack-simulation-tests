@@ -1,0 +1,165 @@
+attack_technique: T1534
+display_name: Internal Spearphishing
+tactics:
+  - lateral-movement
+description: Adversaries send phishing messages from accounts they already control inside an organisation, so recipients
+  trust the sender and mail filters treat it as internal.
+defenses:
+  - Alerting on mailbox sign-ins from new locations followed by mass internal sends.
+  - Link and attachment scanning on internal mail, not just inbound.
+tests:
+  - id: 92ee4436-ea1b-52c0-9fd1-45b186931a19
+    name: Phishing-style email sent to a colleague from a compromised mailbox via Graph (Windows)
+    description: Sends a phishing-style email with a link from a mailbox the test has a token for to an internal lab
+      recipient, through Microsoft Graph sendMail, the way intruders use a compromised mailbox to phish colleagues
+      who trust the sender. The token comes from SIMTEST_GRAPH_TOKEN (Mail.Send and Mail.ReadWrite); the link points
+      nowhere real. Needs confirm_send=yes; cleanup deletes the message from the sender's Sent Items (not from the
+      recipient's inbox).
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      recipient:
+        description: Internal lab mailbox that receives the message. Required.
+        type: string
+        default: ''
+      subject:
+        description: Subject line (the test appends its marker).
+        type: string
+        default: Updated Q3 report
+      link:
+        description: Link in the message (should go nowhere real).
+        type: url
+        default: https://example.invalid/q3-report
+      confirm_send:
+        description: Type yes to send the message.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: if ($env:SIMTEST_GRAPH_TOKEN -and "#{recipient}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: SIMTEST_GRAPH_TOKEN holds a Graph token for the lab sender and recipient names a lab mailbox
+    execute:
+      shell: powershell
+      command: |
+        if ("#{confirm_send}" -ne "yes") { Write-Error "set confirm_send=yes to send the message"; exit 1 }
+        $h = @{ Authorization = "Bearer $env:SIMTEST_GRAPH_TOKEN" }
+        $subject = "#{subject} [simtest-internal-phish]"
+        $msg = @{ message = @{ subject = $subject; body = @{ contentType = "HTML"; content = "Hi, please review the updated figures before Friday: <a href='#{link}'>Q3 report</a>" }; toRecipients = @(@{ emailAddress = @{ address = "#{recipient}" } }) }; saveToSentItems = $true } | ConvertTo-Json -Depth 6
+        try { Invoke-RestMethod -Method Post -Uri "https://graph.microsoft.com/v1.0/me/sendMail" -Headers $h -ContentType "application/json" -Body $msg } catch { Write-Error "sendMail failed: $_"; exit 1 }
+        Write-Output "sent '$subject' to #{recipient}"
+        $found = $null
+        foreach ($i in 1..12) {
+          Start-Sleep -Seconds 5
+          $r = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/me/mailFolders/sentitems/messages?`$top=25&`$select=id,subject" -Headers $h
+          $found = $r.value | Where-Object { $_.subject -like "*[simtest-internal-phish]*" }
+          if ($found) { break }
+        }
+        if (-not $found) { Write-Error "the message did not appear in Sent Items"; exit 1 }
+        Write-Output "message is in Sent Items"
+        exit 0
+    success_criteria: Graph accepts the message and it appears in the sender's Sent Items.
+    cleanup:
+      shell: powershell
+      command: |
+        $h = @{ Authorization = "Bearer $env:SIMTEST_GRAPH_TOKEN" }
+        $r = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/me/mailFolders/sentitems/messages?`$top=50&`$select=id,subject" -Headers $h -ErrorAction SilentlyContinue
+        $r.value | Where-Object { $_.subject -like "*[simtest-internal-phish]*" } | ForEach-Object { Invoke-RestMethod -Method Delete -Uri "https://graph.microsoft.com/v1.0/me/messages/$($_.id)" -Headers $h -ErrorAction SilentlyContinue }
+      verify: |
+        $h = @{ Authorization = "Bearer $env:SIMTEST_GRAPH_TOKEN" }
+        $r = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/me/mailFolders/sentitems/messages?`$top=50&`$select=id,subject" -Headers $h
+        if ($r.value | Where-Object { $_.subject -like "*[simtest-internal-phish]*" }) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Messages from internal accounts containing links or attachments sent to many colleagues, or shortly
+        after a suspicious sign-in to that account; mail sent through Graph or EWS from unusual apps or IPs (unified
+        audit log: Send, MailItemsAccessed).'
+      false_positives: People send links to colleagues all day; a burst after an anomalous sign-in, or from new client
+        apps, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1534/
+
+  - id: 32da7890-840b-5de6-b89e-d41271248629
+    name: Phishing-style email sent to a colleague from a compromised mailbox via Graph (Linux, macOS)
+    description: Sends a phishing-style email with a link from a mailbox the test has a token for to an internal lab
+      recipient, through Microsoft Graph sendMail, the way intruders use a compromised mailbox to phish colleagues
+      who trust the sender. The token comes from SIMTEST_GRAPH_TOKEN (Mail.Send and Mail.ReadWrite); the link points
+      nowhere real. Needs confirm_send=yes; cleanup deletes the message from the sender's Sent Items (not from the
+      recipient's inbox).
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      recipient:
+        description: Internal lab mailbox that receives the message. Required.
+        type: string
+        default: ''
+      subject:
+        description: Subject line (the test appends its marker).
+        type: string
+        default: Updated Q3 report
+      link:
+        description: Link in the message (should go nowhere real).
+        type: url
+        default: https://example.invalid/q3-report
+      confirm_send:
+        description: Type yes to send the message.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: '[ -n "$SIMTEST_GRAPH_TOKEN" ] && [ -n "#{recipient}" ] && command -v curl >/dev/null 2>&1 && command
+          -v python3 >/dev/null 2>&1'
+        shell: sh
+        description: SIMTEST_GRAPH_TOKEN holds a Graph token for the lab sender, recipient names a lab mailbox, and
+          curl and python3 are installed
+    execute:
+      shell: sh
+      command: |
+        [ "#{confirm_send}" = yes ] || { echo "set confirm_send=yes to send the message"; exit 1; }
+        body=$(python3 -c "import json,sys; print(json.dumps({'message': {'subject': sys.argv[1], 'body': {'contentType': 'HTML', 'content': 'Hi, please review the updated figures before Friday: <a href=\"%s\">Q3 report</a>' % sys.argv[2]}, 'toRecipients': [{'emailAddress': {'address': sys.argv[3]}}]}, 'saveToSentItems': True}))" "#{subject} [simtest-internal-phish]" "#{link}" "#{recipient}")
+        code=$(curl -sS -o /dev/null -w "%{http_code}" -X POST "https://graph.microsoft.com/v1.0/me/sendMail" -H "Authorization: Bearer $SIMTEST_GRAPH_TOKEN" -H "Content-Type: application/json" --data "$body")
+        echo "sendMail: HTTP $code"
+        [ "$code" = 202 ] || exit 1
+        i=0
+        while [ $i -lt 12 ]; do
+          sleep 5; i=$((i+1))
+          ids=$(curl -fsS "https://graph.microsoft.com/v1.0/me/mailFolders/sentitems/messages?\$top=25&\$select=id,subject" -H "Authorization: Bearer $SIMTEST_GRAPH_TOKEN" | python3 -c "import json,sys; print('\n'.join(m['id'] for m in json.load(sys.stdin).get('value', []) if '[simtest-internal-phish]' in m.get('subject', '')))")
+          [ -n "$ids" ] && { echo "message is in Sent Items"; exit 0; }
+        done
+        echo "the message did not appear in Sent Items"
+        exit 1
+    success_criteria: Graph accepts the message (HTTP 202) and it appears in the sender's Sent Items.
+    cleanup:
+      shell: sh
+      command: |
+        ids=$(curl -fsS "https://graph.microsoft.com/v1.0/me/mailFolders/sentitems/messages?\$top=50&\$select=id,subject" -H "Authorization: Bearer $SIMTEST_GRAPH_TOKEN" | python3 -c "import json,sys; print('\n'.join(m['id'] for m in json.load(sys.stdin).get('value', []) if '[simtest-internal-phish]' in m.get('subject', '')))")
+        for id in $ids; do curl -fsS -X DELETE "https://graph.microsoft.com/v1.0/me/messages/$id" -H "Authorization: Bearer $SIMTEST_GRAPH_TOKEN" > /dev/null; done
+      verify: |
+        ids=$(curl -fsS "https://graph.microsoft.com/v1.0/me/mailFolders/sentitems/messages?\$top=50&\$select=id,subject" -H "Authorization: Bearer $SIMTEST_GRAPH_TOKEN" | python3 -c "import json,sys; print('\n'.join(m['id'] for m in json.load(sys.stdin).get('value', []) if '[simtest-internal-phish]' in m.get('subject', '')))") || exit 1
+        [ -z "$ids" ]
+    analyst_notes:
+      triage: 'Messages from internal accounts containing links or attachments sent to many colleagues, or shortly
+        after a suspicious sign-in to that account; mail sent through Graph or EWS from unusual apps or IPs (unified
+        audit log: Send, MailItemsAccessed).'
+      false_positives: People send links to colleagues all day; a burst after an anomalous sign-in, or from new client
+        apps, is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1534/

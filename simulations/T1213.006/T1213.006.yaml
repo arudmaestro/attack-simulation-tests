@@ -1,0 +1,133 @@
+attack_technique: T1213.006
+display_name: 'Data from Information Repositories: Databases'
+tactics:
+  - collection
+description: Adversaries query and dump databases they can reach to collect customer, financial or credential data.
+defenses:
+  - Database activity monitoring and auditing of bulk reads.
+  - Least-privilege database accounts; no direct database access from user workstations.
+tests:
+  - id: cea112c0-8893-5505-a96d-270f90234b9d
+    name: Tables listed and one dumped from a lab SQL Server with sqlcmd
+    description: Lists the tables of a lab SQL Server database and dumps the first rows of one table to a CSV file
+      with sqlcmd, the collection intruders run against databases they reach. The dump is kept out of reports and
+      deleted afterwards.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      sql_server:
+        description: Lab SQL Server instance (sqlcmd -S).
+        type: string
+        default: localhost
+      database:
+        description: Lab database.
+        type: string
+        default: master
+      table:
+        description: Table to dump (schema.table). Required.
+        type: string
+        default: ''
+      max_rows:
+        description: Rows to dump.
+        type: integer
+        default: 100
+    dependencies:
+      - check: if ((Get-Command sqlcmd -ErrorAction SilentlyContinue) -and "#{table}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: sqlcmd is installed and table names a lab table to dump
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1213.006"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        $tables = sqlcmd -S "#{sql_server}" -E -b -d "#{database}" -h -1 -W -Q "SET NOCOUNT ON; SELECT TABLE_SCHEMA + '.' + TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE'"
+        if ($LASTEXITCODE -ne 0) { Write-Error "could not list tables"; exit 1 }
+        Write-Output "tables in #{database}: $(@($tables | Where-Object { $_ }).Count)"
+        sqlcmd -S "#{sql_server}" -E -b -d "#{database}" -W -s "," -Q "SET NOCOUNT ON; SELECT TOP (#{max_rows}) * FROM #{table}" -o "$d\dump.csv"
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$d\dump.csv")) { Write-Error "could not dump #{table}"; exit 1 }
+        $rows = @(Get-Content "$d\dump.csv").Count - 2
+        Write-Output "dumped $rows row(s) of #{table} to $d\dump.csv"
+        if ($rows -lt 1) { exit 1 }
+        exit 0
+    sensitive_output: true
+    success_criteria: The table list is read and rows of the chosen table are dumped to a file.
+    cleanup:
+      shell: powershell
+      command: Remove-Item "$env:TEMP\simtest-T1213.006" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1213.006") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Bulk reads of database tables by unusual clients or accounts (sqlcmd, bcp, pg_dump, mysqldump from workstations),
+        queries listing all tables (INFORMATION_SCHEMA), and large result sets written to files in temp folders; database
+        audit logs show the account and client host.
+      false_positives: DBAs and ETL jobs dump tables routinely; dumps from user workstations or with application accounts
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1213/006/
+
+  - id: e7715bbc-8e72-5dcf-96d1-fbc7d4cc2c31
+    name: Tables listed and one dumped from a lab PostgreSQL with pg_dump
+    description: Lists the tables of a lab PostgreSQL database and dumps one table's data with pg_dump, the collection
+      intruders run against databases they reach. The dump is kept out of reports and deleted afterwards.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      pg_conn:
+        description: libpq connection string for the lab database. Required.
+        type: string
+        default: ''
+      table:
+        description: Table to dump. Required.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v pg_dump >/dev/null 2>&1 && command -v psql >/dev/null 2>&1 && [ -n "#{pg_conn}" ] && [ -n
+          "#{table}" ]
+        shell: sh
+        description: pg_dump and psql are installed, and pg_conn and table name a lab database and table
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1213.006
+        umask 077; rm -rf "$d"; mkdir -p "$d" || exit 1
+        n=$(psql "#{pg_conn}" -At -c "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')") || exit 1
+        echo "tables visible: $n"
+        pg_dump "#{pg_conn}" --data-only --table "#{table}" -f "$d/dump.sql" || exit 1
+        rows=$(grep -cv '^\(--\|SET \|SELECT \|$\|COPY \|\\\.\)' "$d/dump.sql")
+        echo "dumped about $rows row(s) of #{table} to $d/dump.sql"
+        [ -s "$d/dump.sql" ] || exit 1
+    sensitive_output: true
+    success_criteria: The table list is read and the chosen table's data is dumped to a file.
+    cleanup:
+      shell: sh
+      command: rm -rf /tmp/simtest-T1213.006
+      verify: '[ ! -e /tmp/simtest-T1213.006 ]'
+    analyst_notes:
+      triage: Bulk reads of database tables by unusual clients or accounts (sqlcmd, bcp, pg_dump, mysqldump from workstations),
+        queries listing all tables (INFORMATION_SCHEMA), and large result sets written to files in temp folders; database
+        audit logs show the account and client host.
+      false_positives: DBAs and ETL jobs dump tables routinely; dumps from user workstations or with application accounts
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1213/006/
