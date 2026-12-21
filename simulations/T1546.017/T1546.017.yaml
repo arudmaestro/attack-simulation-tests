@@ -1,0 +1,74 @@
+attack_technique: T1546.017
+display_name: 'Event Triggered Execution: Udev Rules'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries add udev rules whose RUN key starts their code when a device event happens, giving root-level
+  persistence that survives reboots.
+defenses:
+  - File integrity monitoring on udev rule folders.
+  - Alerting on unusual children of systemd-udevd.
+tests:
+  - id: 2d29844f-893b-533b-b719-f5c051d53024
+    name: udev rule added that runs a command on a device event
+    description: 'Writes a udev rule that runs a command (logger, so the run shows in the journal) whenever the
+      loopback interface sends a ''change'' event, reloads udev and triggers that event, the persistence used by
+      Linux malware such as sedexp: udev runs the command as root every time the event happens again, including
+      at boot.'
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      rule_name:
+        description: File name of the rule under /etc/udev/rules.d.
+        type: string
+        default: 99-simtest-persistence.rules
+    dependencies:
+      - check: command -v udevadm >/dev/null 2>&1 && command -v journalctl >/dev/null 2>&1 && [ -x /usr/bin/logger
+          ]
+        shell: sh
+        description: udevadm, journalctl and /usr/bin/logger are available (systemd-udevd)
+    execute:
+      shell: sh
+      command: |
+        rule="/etc/udev/rules.d/#{rule_name}"
+        [ ! -e "$rule" ] || { echo "$rule already exists"; exit 1; }
+        cat > "$rule" <<'RULE'
+        ACTION=="change", SUBSYSTEM=="net", KERNEL=="lo", RUN+="/usr/bin/logger -t simtest-udev rule ran"
+        RULE
+        udevadm control --reload || exit 1
+        since=$(date '+%Y-%m-%d %H:%M:%S')
+        udevadm trigger --action=change --subsystem-match=net --sysname-match=lo || exit 1
+        udevadm settle --timeout=10
+        i=0
+        while [ $i -lt 10 ]; do
+          if journalctl -t simtest-udev --since "$since" --no-pager 2>/dev/null | grep -q "rule ran"; then echo "udev ran the rule's command:"; journalctl -t simtest-udev --since "$since" --no-pager | tail -n 3; exit 0; fi
+          sleep 1; i=$((i+1))
+        done
+        echo "the rule's command did not run"
+        exit 1
+    success_criteria: The journal shows the rule's command ran after the triggered event.
+    cleanup:
+      shell: sh
+      command: |
+        rm -f "/etc/udev/rules.d/#{rule_name}"
+        udevadm control --reload 2>/dev/null
+      verify: '[ ! -e "/etc/udev/rules.d/#{rule_name}" ]'
+    analyst_notes:
+      triage: New or changed files in /etc/udev/rules.d, /lib/udev/rules.d and /run/udev/rules.d, especially rules
+        with RUN+= pointing at scripts, shells or files outside system folders; udevadm control --reload and udevadm
+        trigger run by hand; processes whose parent is systemd-udevd that aren't normal udev helpers.
+      false_positives: Package installs and hardware vendors add udev rules; rules created outside package management,
+        or RUN+= to shells and temp folders, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/017/
+      - https://man7.org/linux/man-pages/man7/udev.7.html

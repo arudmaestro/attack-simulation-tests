@@ -1,0 +1,191 @@
+attack_technique: T1070.009
+display_name: 'Indicator Removal: Clear Persistence'
+tactics:
+  - stealth
+description: Adversaries remove the persistence they created (autostart entries, services, tasks, cron jobs, launch
+  agents) to hide their presence when they leave or move to other tools.
+defenses:
+  - Logging of persistence creation and deletion, so a removal still leaves a record.
+  - Alerting on persistence that exists only briefly.
+tests:
+  - id: 397ea6dc-9394-50ff-9809-cf828172c9ec
+    name: Run key and scheduled task persistence created and then removed
+    description: Creates two common persistence entries, a Run key value and a logon scheduled task, both pointing
+      at a harmless command, then removes them the way an intruder clears their tracks before leaving. The runner
+      saves and restores the Run value.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      entry_name:
+        description: Name of the Run value and scheduled task.
+        type: string
+        default: SimTestUpdater
+    registry:
+      - key: HKCU\Software\Microsoft\Windows\CurrentVersion\Run
+        value: '#{entry_name}'
+    execute:
+      shell: powershell
+      command: |
+        $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+        New-ItemProperty -Path $run -Name "#{entry_name}" -Value "cmd.exe /c echo simtest" -PropertyType String -Force | Out-Null
+        $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c echo simtest"
+        Register-ScheduledTask -TaskName "#{entry_name}" -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME") -Force | Out-Null
+        $made = (Get-ItemProperty -Path $run -Name "#{entry_name}" -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName "#{entry_name}" -ErrorAction SilentlyContinue)
+        Write-Output "persistence created: $([bool]$made)"
+        if (-not $made) { exit 1 }
+        Start-Sleep -Seconds 2
+        Remove-ItemProperty -Path $run -Name "#{entry_name}"
+        Unregister-ScheduledTask -TaskName "#{entry_name}" -Confirm:$false
+        $left = (Get-ItemProperty -Path $run -Name "#{entry_name}" -ErrorAction SilentlyContinue) -or (Get-ScheduledTask -TaskName "#{entry_name}" -ErrorAction SilentlyContinue)
+        Write-Output "persistence removed: $(-not $left)"
+        if ($left) { exit 1 }
+        exit 0
+    success_criteria: Both entries are created and then removed.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "#{entry_name}" -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName "#{entry_name}" -Confirm:$false -ErrorAction SilentlyContinue
+      verify: if ((Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "#{entry_name}"
+        -ErrorAction SilentlyContinue) -or (Get-ScheduledTask -TaskName "#{entry_name}" -ErrorAction SilentlyContinue))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Persistence removed shortly after it was created, or removed by the process that created it: Run keys
+        deleted (Sysmon 12/13), scheduled tasks deleted (Event 4699, TaskScheduler 141), crontab rewritten, launch
+        agents unloaded and deleted. Intruders clean up implants when they leave or switch tools; the deletion is
+        evidence that something was there.'
+      false_positives: Software uninstallers remove their own autostarts; removals by scripts or unknown processes
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1070/009/
+
+  - id: b4333cf8-04ed-5a06-b6b7-55469bf7a1c4
+    name: Cron job persistence added and then removed
+    description: Adds a harmless entry to the current user's crontab and then removes it the way an intruder clears
+      their tracks. The original crontab is saved first and put back byte for byte (or removed again if there was
+      none).
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      marker:
+        description: Comment that marks the test's cron entry.
+        type: string
+        default: simtest-persistence
+    dependencies:
+      - check: command -v crontab >/dev/null 2>&1
+        shell: sh
+        description: crontab is installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1070.009
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        if crontab -l > "$d/crontab.orig" 2>/dev/null; then touch "$d/had-crontab"; fi
+        { cat "$d/crontab.orig"; echo "*/30 * * * * /bin/true # #{marker}"; } | crontab - || exit 1
+        crontab -l | grep -q "#{marker}" || { echo "the cron entry was not added"; exit 1; }
+        echo "cron persistence added"
+        sleep 2
+        if [ -f "$d/had-crontab" ]; then crontab "$d/crontab.orig"; else crontab -r; fi
+        crontab -l 2>/dev/null | grep -q "#{marker}" && { echo "the cron entry is still there"; exit 1; }
+        echo "cron persistence removed"
+    success_criteria: The cron entry is added and then removed, leaving the crontab as it was.
+    cleanup:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1070.009
+        if crontab -l 2>/dev/null | grep -q "#{marker}"; then
+          if [ -f "$d/had-crontab" ]; then crontab "$d/crontab.orig"; else crontab -l | grep -v "#{marker}" | crontab -; fi
+        fi
+        rm -rf "$d"
+      verify: '! crontab -l 2>/dev/null | grep -q "#{marker}" && [ ! -e /tmp/simtest-T1070.009 ]'
+    analyst_notes:
+      triage: 'Persistence removed shortly after it was created, or removed by the process that created it: Run keys
+        deleted (Sysmon 12/13), scheduled tasks deleted (Event 4699, TaskScheduler 141), crontab rewritten, launch
+        agents unloaded and deleted. Intruders clean up implants when they leave or switch tools; the deletion is
+        evidence that something was there.'
+      false_positives: Software uninstallers remove their own autostarts; removals by scripts or unknown processes
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1070/009/
+
+  - id: b16b703a-a2fb-584d-86d8-ba697f1cec15
+    name: Launch agent persistence loaded and then removed
+    description: Writes a launch agent to ~/Library/LaunchAgents that runs a harmless command, loads it with launchctl,
+      then unloads and deletes it the way an intruder clears their tracks. macOS may show a 'Background Items Added'
+      notification.
+    source:
+      type: original
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      label:
+        description: Launch agent label (also the plist name).
+        type: string
+        default: com.simtest.updater
+    execute:
+      shell: sh
+      command: |
+        plist="$HOME/Library/LaunchAgents/#{label}.plist"
+        [ ! -e "$plist" ] || { echo "$plist already exists"; exit 1; }
+        mkdir -p "$HOME/Library/LaunchAgents"
+        cat > "$plist" <<PLIST
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+        <key>Label</key><string>#{label}</string>
+        <key>ProgramArguments</key><array><string>/usr/bin/true</string></array>
+        <key>RunAtLoad</key><true/>
+        </dict></plist>
+        PLIST
+        launchctl bootstrap "gui/$(id -u)" "$plist" || exit 1
+        launchctl print "gui/$(id -u)/#{label}" > /dev/null 2>&1 || { echo "the launch agent did not load"; exit 1; }
+        echo "launch agent persistence loaded"
+        sleep 2
+        launchctl bootout "gui/$(id -u)/#{label}" 2>/dev/null
+        rm -f "$plist"
+        if launchctl print "gui/$(id -u)/#{label}" > /dev/null 2>&1 || [ -e "$plist" ]; then echo "the launch agent is still there"; exit 1; fi
+        echo "launch agent persistence removed"
+    success_criteria: The launch agent is loaded and then unloaded and deleted.
+    cleanup:
+      shell: sh
+      command: |
+        launchctl bootout "gui/$(id -u)/#{label}" 2>/dev/null
+        rm -f "$HOME/Library/LaunchAgents/#{label}.plist"
+      verify: '[ ! -e "$HOME/Library/LaunchAgents/#{label}.plist" ] && ! launchctl print "gui/$(id -u)/#{label}" >
+        /dev/null 2>&1'
+    analyst_notes:
+      triage: 'Persistence removed shortly after it was created, or removed by the process that created it: Run keys
+        deleted (Sysmon 12/13), scheduled tasks deleted (Event 4699, TaskScheduler 141), crontab rewritten, launch
+        agents unloaded and deleted. Intruders clean up implants when they leave or switch tools; the deletion is
+        evidence that something was there.'
+      false_positives: Software uninstallers remove their own autostarts; removals by scripts or unknown processes
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1070/009/

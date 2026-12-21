@@ -1,0 +1,71 @@
+attack_technique: T1556.005
+display_name: 'Modify Authentication Process: Reversible Encryption'
+tactics:
+  - persistence
+  - credential-access
+  - defense-impairment
+description: Adversaries turn on reversible password encryption for accounts or domains so that passwords are stored
+  in a recoverable form and can be decrypted to cleartext later.
+defenses:
+  - Alerting on changes to the reversible-encryption flag and policy.
+  - Regular audits of accounts with ENCRYPTED_TEXT_PWD_ALLOWED set.
+tests:
+  - id: 50a16881-4c0e-5b5a-ac0c-242b19836fd5
+    name: Reversible password encryption turned on for a lab domain account
+    description: 'Turns on ''Store password using reversible encryption'' for a lab domain account you name with Set-ADUser,
+      so the next password set is stored in a form that can be decrypted to cleartext from the domain database: a
+      way intruders prepare to recover passwords later. Needs confirm_domain_change=yes; cleanup turns it off again.'
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: rare
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      lab_user:
+        description: Lab domain account to change (sAMAccountName). Required.
+        type: string
+        default: ''
+      confirm_domain_change:
+        description: Type yes to change the lab account in the domain.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: if ((Get-Module -ListAvailable ActiveDirectory) -and "#{lab_user}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The ActiveDirectory module is installed and lab_user is set
+      - check: Import-Module ActiveDirectory; if ((Get-ADUser -Identity "#{lab_user}" -Properties AllowReversiblePasswordEncryption).AllowReversiblePasswordEncryption)
+          { exit 1 } else { exit 0 }
+        shell: powershell
+        description: Reversible encryption is off for lab_user beforehand (so cleanup restores it)
+    execute:
+      shell: powershell
+      command: |
+        if ("#{confirm_domain_change}" -ne "yes") { Write-Error "set confirm_domain_change=yes to change the lab account"; exit 1 }
+        Import-Module ActiveDirectory -ErrorAction Stop
+        Set-ADUser -Identity "#{lab_user}" -AllowReversiblePasswordEncryption $true -ErrorAction Stop
+        $now = (Get-ADUser -Identity "#{lab_user}" -Properties AllowReversiblePasswordEncryption).AllowReversiblePasswordEncryption
+        Write-Output "#{lab_user}: AllowReversiblePasswordEncryption = $now"
+        if (-not $now) { exit 1 }
+        exit 0
+    success_criteria: The lab account's AllowReversiblePasswordEncryption flag is on.
+    cleanup:
+      shell: powershell
+      command: |
+        Import-Module ActiveDirectory -ErrorAction SilentlyContinue
+        Set-ADUser -Identity "#{lab_user}" -AllowReversiblePasswordEncryption $false -ErrorAction SilentlyContinue
+      verify: |
+        Import-Module ActiveDirectory
+        if ((Get-ADUser -Identity "#{lab_user}" -Properties AllowReversiblePasswordEncryption).AllowReversiblePasswordEncryption) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Changes to userAccountControl adding ENCRYPTED_TEXT_PWD_ALLOWED (0x80) on accounts (Event 4738, 5136),
+        and the 'Store passwords using reversible encryption' policy turned on in GPOs or local policy.
+      false_positives: A few legacy applications (CHAP, Digest) need it; any new account or GPO with it is worth checking.
+    references:
+      - https://attack.mitre.org/techniques/T1556/005/

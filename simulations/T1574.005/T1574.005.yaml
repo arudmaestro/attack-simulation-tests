@@ -1,0 +1,78 @@
+attack_technique: T1574.005
+display_name: 'Hijack Execution Flow: Executable Installer File Permissions Weakness'
+tactics:
+  - execution
+  - stealth
+description: Adversaries replace binaries or scripts that installers write to folders with weak permissions, so
+  the installer (often running as SYSTEM) executes their code.
+defenses:
+  - Correct ACLs on installer and program folders; tools like PrivescCheck in vulnerability scanning.
+  - Alerting on SYSTEM executing files written by unprivileged users.
+tests:
+  - id: 444f72fc-2c82-52ca-8c92-5f0de7110a10
+    name: Helper in an installer folder anyone can write replaced and run as SYSTEM
+    description: Creates an installer working folder under ProgramData that the Users group can modify (the weakness),
+      puts an installer helper script in it, replaces the helper as an attacker would, then lets the 'installer' (a
+      one-off SYSTEM scheduled task) run it, so the replacement runs as SYSTEM. The helper only records the account
+      it ran as.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      folder_name:
+        description: Folder under ProgramData that the test creates and removes.
+        type: string
+        default: SimTestInstaller
+      task_name:
+        description: Name of the one-off SYSTEM task that plays the installer.
+        type: string
+        default: SimTest-InstallerHelper
+    execute:
+      shell: powershell
+      command: |
+        $dir = "$env:ProgramData\#{folder_name}"
+        if (Test-Path $dir) { Write-Error "$dir already exists"; exit 1 }
+        New-Item -ItemType Directory $dir -Force | Out-Null
+        Set-Content "$dir\setup-helper.cmd" "@echo off`r`necho legitimate installer step" -Encoding ASCII
+        icacls $dir /grant "*S-1-5-32-545:(OI)(CI)M" | Out-Null
+        Write-Output "Users can now modify $dir (the weakness)"
+        Set-Content "$dir\setup-helper.cmd" "@echo off`r`nwhoami > $dir\ran-as.txt" -Encoding ASCII
+        Write-Output "setup-helper.cmd replaced"
+        schtasks.exe /Create /TN "#{task_name}" /TR "cmd.exe /c $dir\setup-helper.cmd" /SC ONCE /ST 23:59 /RU SYSTEM /F | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Error "could not create the installer task"; exit 1 }
+        schtasks.exe /Run /TN "#{task_name}" | Out-Null
+        foreach ($i in 1..20) { if (Test-Path "$dir\ran-as.txt") { break }; Start-Sleep -Seconds 1 }
+        schtasks.exe /Delete /TN "#{task_name}" /F | Out-Null
+        if (-not (Test-Path "$dir\ran-as.txt")) { Write-Error "the replaced helper did not run"; exit 1 }
+        $who = (Get-Content "$dir\ran-as.txt" -Raw).Trim()
+        Write-Output "the replaced helper ran as: $who"
+        if ($who -notmatch "system") { exit 1 }
+        exit 0
+    success_criteria: The replaced helper runs as NT AUTHORITY\SYSTEM.
+    cleanup:
+      shell: powershell
+      command: |
+        schtasks.exe /Delete /TN "#{task_name}" /F 2>$null | Out-Null
+        Remove-Item "$env:ProgramData\#{folder_name}" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        schtasks.exe /Query /TN "#{task_name}" 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { exit 1 }
+        if (Test-Path "$env:ProgramData\#{folder_name}") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: Files in program or installer folders (Program Files, ProgramData, installer temp folders) written by
+        non-admin users and later run by SYSTEM; folders whose ACL grants Users or Authenticated Users write access;
+        SYSTEM processes (msiexec, services, scheduled tasks) running files modified by a different user.
+      false_positives: Some badly packaged software ships writable folders; tools such as accesschk or PrivescCheck
+        find them. A write by a normal user followed by a SYSTEM execution is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1574/005/

@@ -1,0 +1,105 @@
+attack_technique: T1036.010
+display_name: 'Masquerading: Masquerade Account Name'
+tactics:
+  - stealth
+description: Adversaries give the accounts they create names that imitate legitimate built-in or service accounts,
+  so they are overlooked in account lists and logs.
+defenses:
+  - Alerting on account creation, with similarity checks against built-in account names.
+  - Regular review of local and service accounts.
+tests:
+  - id: 7780af56-d779-53c2-a970-a2e2ba18d9ea
+    name: Local account created with a name that imitates Administrator
+    description: Creates a local account named like the built-in Administrator (misspelled by default) and gives it
+      the built-in account's description, the way intruders hide backdoor accounts in plain sight. It gets a random
+      password that is never shown, joins no groups, and is deleted afterwards.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      account_name:
+        description: Look-alike account name.
+        type: string
+        default: Adminstrator
+    dependencies:
+      - check: if (Get-LocalUser -Name "#{account_name}" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: No local account with the test's name exists
+    execute:
+      shell: powershell
+      command: |
+        $pw = ConvertTo-SecureString (-join ((48..57) + (65..90) + (97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })) -AsPlainText -Force
+        New-LocalUser -Name "#{account_name}" -Password $pw -Description "Built-in account for administering the computer/domain" -ErrorAction Stop | Out-Null
+        $u = Get-LocalUser -Name "#{account_name}" -ErrorAction SilentlyContinue
+        if (-not $u) { exit 1 }
+        Write-Output "created '$($u.Name)': $($u.Description)"
+        Write-Output "real built-in administrator: $((Get-LocalUser | Where-Object { $_.SID -like '*-500' }).Name)"
+        exit 0
+    success_criteria: The look-alike account exists with the copied description.
+    cleanup:
+      shell: powershell
+      command: Remove-LocalUser -Name "#{account_name}" -ErrorAction SilentlyContinue
+      verify: if (Get-LocalUser -Name "#{account_name}" -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: New accounts whose names imitate built-in or service accounts (Adminstrator, Administrat0r, DefaultAccount1,
+        systemd-netword, _www2), or copy their descriptions; Event 4720 and useradd entries in auth logs. Compare
+        new account names against the real built-in ones with edit distance.
+      false_positives: Rare; naming conventions sometimes collide, but near-copies of built-in names should always
+        be checked.
+    references:
+      - https://attack.mitre.org/techniques/T1036/010/
+
+  - id: 71e5cea1-80a3-5a0d-ac02-712cf5a80868
+    name: System account created with a name that imitates a systemd service account
+    description: Creates a no-login system account named like a systemd service account (systemd-netword instead of
+      systemd-network) with a matching description, the way intruders hide backdoor accounts among service accounts.
+      It has no password or home folder and is deleted afterwards.
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      account_name:
+        description: Look-alike account name.
+        type: string
+        default: systemd-netword
+    dependencies:
+      - check: '! getent passwd "#{account_name}" > /dev/null && command -v useradd >/dev/null 2>&1'
+        shell: sh
+        description: No account with the test's name exists, and useradd is available
+    execute:
+      shell: sh
+      command: |
+        useradd -r -M -s /usr/sbin/nologin -c "systemd Network Management" "#{account_name}" || exit 1
+        getent passwd "#{account_name}" || exit 1
+        echo "real account it imitates: $(getent passwd systemd-network | cut -d: -f1,5)"
+    success_criteria: The look-alike account exists.
+    cleanup:
+      shell: sh
+      command: userdel "#{account_name}" 2>/dev/null
+      verify: '! getent passwd "#{account_name}" > /dev/null'
+    analyst_notes:
+      triage: New accounts whose names imitate built-in or service accounts (Adminstrator, Administrat0r, DefaultAccount1,
+        systemd-netword, _www2), or copy their descriptions; Event 4720 and useradd entries in auth logs. Compare
+        new account names against the real built-in ones with edit distance.
+      false_positives: Rare; naming conventions sometimes collide, but near-copies of built-in names should always
+        be checked.
+    references:
+      - https://attack.mitre.org/techniques/T1036/010/

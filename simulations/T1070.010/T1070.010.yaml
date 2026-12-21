@@ -1,0 +1,116 @@
+attack_technique: T1070.010
+display_name: 'Indicator Removal: Relocate Malware'
+tactics:
+  - stealth
+description: Adversaries move their files after delivery, often into folders and names that look like system components,
+  and delete the originals so the delivery artifact disappears.
+defenses:
+  - File-event telemetry kept long enough to link the dropped file to its relocated copy by hash.
+tests:
+  - id: b1874f3a-02e2-5b52-a1d6-e67c031625ab
+    name: Payload moved from Downloads to a system-looking AppData folder and run from there
+    description: Drops a harmless batch payload in Downloads, copies it to a folder under AppData\Roaming\Microsoft
+      with a system-looking name, deletes the original and runs the copy, the way malware relocates itself after the
+      first run so the file the user downloaded is gone.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      folder_name:
+        description: Folder under AppData\Roaming\Microsoft for the relocated payload.
+        type: string
+        default: Network Cache
+      new_name:
+        description: New file name for the payload.
+        type: string
+        default: svchost-helper.cmd
+    execute:
+      shell: powershell
+      command: |
+        $src = "$env:USERPROFILE\Downloads\invoice-viewer.cmd"
+        $destDir = "$env:APPDATA\Microsoft\#{folder_name}"
+        Set-Content $src "@echo off`r`necho simtest relocated payload ran from %~dp0 > `"%~dp0ran.txt`"" -Encoding ASCII
+        New-Item -ItemType Directory $destDir -Force | Out-Null
+        Copy-Item $src "$destDir\#{new_name}" -Force
+        Remove-Item $src -Force
+        & cmd.exe /c "$destDir\#{new_name}"
+        if ((Test-Path $src) -or -not (Test-Path "$destDir\ran.txt")) { Write-Error "the payload was not relocated and run"; exit 1 }
+        Get-Content "$destDir\ran.txt"
+        exit 0
+    success_criteria: The original is gone and the relocated copy runs from the new folder.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "$env:APPDATA\Microsoft\#{folder_name}" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:USERPROFILE\Downloads\invoice-viewer.cmd" -Force -ErrorAction SilentlyContinue
+      verify: if ((Test-Path "$env:APPDATA\Microsoft\#{folder_name}") -or (Test-Path "$env:USERPROFILE\Downloads\invoice-viewer.cmd"))
+        { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: A file written to Downloads or a temp folder, then copied to a user profile folder that mimics a vendor
+        or system name (AppData\Microsoft\..., ~/.local/share/.<hidden>), the original deleted and the copy run. File
+        creation plus deletion of the same hash in a short window is the pattern.
+      false_positives: Installers move their own files; scripts doing it with names that imitate system components
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1070/010/
+
+  - id: a16ed154-d70a-598e-bb41-aeddc4a532db
+    name: Payload moved from Downloads to a hidden data folder and run from there
+    description: Drops a harmless shell payload in ~/Downloads, copies it to a hidden folder under ~/.local/share
+      with a system-looking name, deletes the original and runs the copy, the way malware relocates itself after the
+      first run.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      folder_name:
+        description: Hidden folder under ~/.local/share for the relocated payload.
+        type: string
+        default: .dbus-cache
+      new_name:
+        description: New file name for the payload.
+        type: string
+        default: dbus-helper
+    execute:
+      shell: sh
+      command: |
+        src="$HOME/Downloads/invoice-viewer.sh"
+        dest="$HOME/.local/share/#{folder_name}"
+        mkdir -p "$HOME/Downloads" "$dest" || exit 1
+        printf '#!/bin/sh\necho "simtest relocated payload ran from $(dirname "$0")" > "$(dirname "$0")/ran.txt"\n' > "$src"
+        cp "$src" "$dest/#{new_name}" && chmod +x "$dest/#{new_name}" && rm -f "$src" || exit 1
+        "$dest/#{new_name}"
+        [ ! -e "$src" ] && [ -f "$dest/ran.txt" ] || { echo "the payload was not relocated and run"; exit 1; }
+        cat "$dest/ran.txt"
+    success_criteria: The original is gone and the relocated copy runs from the new folder.
+    cleanup:
+      shell: sh
+      command: rm -rf "$HOME/.local/share/#{folder_name}" "$HOME/Downloads/invoice-viewer.sh"
+      verify: '[ ! -e "$HOME/.local/share/#{folder_name}" ] && [ ! -e "$HOME/Downloads/invoice-viewer.sh" ]'
+    analyst_notes:
+      triage: A file written to Downloads or a temp folder, then copied to a user profile folder that mimics a vendor
+        or system name (AppData\Microsoft\..., ~/.local/share/.<hidden>), the original deleted and the copy run. File
+        creation plus deletion of the same hash in a short window is the pattern.
+      false_positives: Installers move their own files; scripts doing it with names that imitate system components
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1070/010/

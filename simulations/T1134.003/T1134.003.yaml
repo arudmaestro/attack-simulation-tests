@@ -1,0 +1,80 @@
+attack_technique: T1134.003
+display_name: 'Access Token Manipulation: Make and Impersonate Token'
+tactics:
+  - privilege-escalation
+  - stealth
+description: Adversaries create new logon sessions and tokens from credentials they hold (LogonUser) and impersonate
+  them, so their actions on other hosts run as that account.
+defenses:
+  - Alerting on type 9 logons and explicit-credential events from unusual processes.
+  - Credential Guard and tiered admin models that limit what stolen credentials reach.
+tests:
+  - id: 718d2e12-e50d-589e-aa61-e84f000aa6b2
+    name: Token made from supplied credentials with LogonUser (logon type 9) and impersonated
+    description: Creates a token with LogonUser and LOGON32_LOGON_NEW_CREDENTIALS (type 9, what Cobalt Strike's make_token
+      and runas /netonly use) for a made-up account and random password, impersonates it on the current thread and
+      tries to list a share with it, then reverts. Type 9 doesn't check the password locally, so the attempt to reach
+      the share is where the made-up credentials are used (and fail).
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      username:
+        description: Made-up account name for the token.
+        type: string
+        default: simtest-made-token
+      domain:
+        description: Domain name for the token (it needn't exist).
+        type: string
+        default: SIMTEST
+      target_host:
+        description: Host whose C$ share is tried with the token.
+        type: string
+        default: 127.0.0.1
+    execute:
+      shell: powershell
+      command: |
+        Add-Type -TypeDefinition @'
+        using System;
+        using System.Runtime.InteropServices;
+        public static class SimTestToken {
+          [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+          public static extern bool LogonUser(string user, string domain, string password, int logonType, int provider, out IntPtr token);
+          [DllImport("advapi32.dll", SetLastError = true)] public static extern bool ImpersonateLoggedOnUser(IntPtr token);
+          [DllImport("advapi32.dll", SetLastError = true)] public static extern bool RevertToSelf();
+          [DllImport("kernel32.dll", SetLastError = true)] public static extern bool CloseHandle(IntPtr handle);
+        }
+        '@
+        $pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 20 | ForEach-Object { [char]$_ })
+        $h = [IntPtr]::Zero
+        if (-not [SimTestToken]::LogonUser("#{username}", "#{domain}", $pw, 9, 3, [ref]$h)) { Write-Error "LogonUser failed: $([Runtime.InteropServices.Marshal]::GetLastWin32Error())"; exit 1 }
+        $pw = $null
+        Write-Output "made a logon type 9 token for #{domain}\#{username}"
+        if (-not [SimTestToken]::ImpersonateLoggedOnUser($h)) { [SimTestToken]::CloseHandle($h) | Out-Null; Write-Error "impersonation failed"; exit 1 }
+        Write-Output "impersonating; local identity stays $([Security.Principal.WindowsIdentity]::GetCurrent().Name) (network logons use the new credentials)"
+        $reach = Test-Path "\\#{target_host}\C$" -ErrorAction SilentlyContinue
+        Write-Output "\\#{target_host}\C$ with the made-up credentials: $(if ($reach) { 'reachable' } else { 'denied, as expected' })"
+        [SimTestToken]::RevertToSelf() | Out-Null
+        [SimTestToken]::CloseHandle($h) | Out-Null
+        exit 0
+    success_criteria: The type 9 token is created and impersonated, and the share access is attempted with it.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Event 4624 with logon type 9 (NewCredentials) and logon process seclogo or advapi from processes other
+        than runas, Event 4648 (explicit credentials) from unusual processes, and network logons whose account differs
+        from the process owner. Cobalt Strike's make_token and Mimikatz pth produce the same pattern.
+      false_positives: runas /netonly by admins produces type 9 logons; scripting engines and unknown processes doing
+        it are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1134/003/

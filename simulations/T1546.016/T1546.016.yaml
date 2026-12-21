@@ -1,0 +1,129 @@
+attack_technique: T1546.016
+display_name: 'Event Triggered Execution: Installer Packages'
+tactics:
+  - persistence
+  - privilege-escalation
+description: Adversaries put code in software installer packages (macOS .pkg scripts, Linux package maintainer scripts,
+  Windows MSI custom actions) so it runs, usually as root or SYSTEM, when the package is installed.
+defenses:
+  - Software deployment through a managed channel only; blocking user-initiated package installs.
+  - Alerting on install scripts that start shells or network tools.
+tests:
+  - id: fde29170-f885-5438-a98b-59de9eeddc7a
+    name: macOS package whose postinstall script runs at install
+    description: Builds a payload-free .pkg with pkgbuild whose postinstall script records the user it runs as,
+      and installs it with installer, the way macOS malware hides its setup in installer scripts that run as root.
+      The receipt is forgotten and the marker removed afterwards.
+    source:
+      type: original
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      identifier:
+        description: Package identifier (its receipt is forgotten afterwards).
+        type: string
+        default: com.simtest.update
+    dependencies:
+      - check: command -v pkgbuild >/dev/null 2>&1 && command -v installer >/dev/null 2>&1
+        shell: sh
+        description: pkgbuild and installer are available
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1546.016
+        rm -rf "$d"; mkdir -p "$d/scripts" || exit 1
+        printf '#!/bin/sh\nid -un > /private/tmp/simtest-pkg-postinstall-ran\nexit 0\n' > "$d/scripts/postinstall"
+        chmod +x "$d/scripts/postinstall"
+        pkgbuild --nopayload --scripts "$d/scripts" --identifier "#{identifier}" --version 1.0 "$d/SimTestUpdate.pkg" || exit 1
+        installer -pkg "$d/SimTestUpdate.pkg" -target / || exit 1
+        [ -f /private/tmp/simtest-pkg-postinstall-ran ] || { echo "the postinstall script did not run"; exit 1; }
+        echo "postinstall ran as: $(cat /private/tmp/simtest-pkg-postinstall-ran)"
+    success_criteria: installer runs the package's postinstall script (as root).
+    cleanup:
+      shell: sh
+      command: |
+        pkgutil --forget "#{identifier}" > /dev/null 2>&1
+        rm -f /private/tmp/simtest-pkg-postinstall-ran
+        rm -rf /tmp/simtest-T1546.016
+      verify: '[ ! -e /private/tmp/simtest-pkg-postinstall-ran ] && [ ! -e /tmp/simtest-T1546.016 ] && ! pkgutil
+        --pkg-info "#{identifier}" > /dev/null 2>&1'
+    analyst_notes:
+      triage: Packages installed outside software deployment (installer -pkg, dpkg -i, rpm -i, msiexec) whose install
+        scripts run shells, network tools or write persistence; postinstall or postinst scripts spawning children
+        of installer, dpkg or msiexec; packages built locally (pkgbuild, dpkg-deb).
+      false_positives: Admins install packages all the time; packages built on the endpoint, or with scripts doing
+        more than setup, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/016/
+  - id: c9c780b1-8842-5997-9c59-38005facd538
+    name: Debian package whose postinst script runs at install
+    description: Builds a .deb with dpkg-deb whose postinst script records the user it runs as, and installs it
+      with dpkg -i, the way Linux malware and trojanised packages run setup code as root. The package is purged
+      afterwards.
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      package_name:
+        description: Package name (purged afterwards).
+        type: string
+        default: simtest-update
+    dependencies:
+      - check: command -v dpkg-deb >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1
+        shell: sh
+        description: dpkg and dpkg-deb are available (Debian, Ubuntu and derivatives)
+      - check: '! dpkg -s "#{package_name}" > /dev/null 2>&1'
+        shell: sh
+        description: No package with the test's name is installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1546.016
+        rm -rf "$d"; mkdir -p "$d/pkg/DEBIAN" || exit 1
+        cat > "$d/pkg/DEBIAN/control" <<'CTL'
+        Package: #{package_name}
+        Version: 1.0
+        Architecture: all
+        Maintainer: SimTest <simtest@example.invalid>
+        Description: SimTest installer package test (does nothing but record its postinst)
+        CTL
+        printf '#!/bin/sh\nid -un > /run/simtest-deb-postinst-ran\nexit 0\n' > "$d/pkg/DEBIAN/postinst"
+        chmod 0755 "$d/pkg/DEBIAN/postinst"
+        dpkg-deb --build --root-owner-group "$d/pkg" "$d/#{package_name}.deb" > /dev/null || exit 1
+        dpkg -i "$d/#{package_name}.deb" || exit 1
+        [ -f /run/simtest-deb-postinst-ran ] || { echo "the postinst script did not run"; exit 1; }
+        echo "postinst ran as: $(cat /run/simtest-deb-postinst-ran)"
+    success_criteria: dpkg runs the package's postinst script (as root).
+    cleanup:
+      shell: sh
+      command: |
+        dpkg --purge "#{package_name}" > /dev/null 2>&1
+        rm -f /run/simtest-deb-postinst-ran
+        rm -rf /tmp/simtest-T1546.016
+      verify: '[ ! -e /run/simtest-deb-postinst-ran ] && [ ! -e /tmp/simtest-T1546.016 ] && ! dpkg -s "#{package_name}"
+        > /dev/null 2>&1'
+    analyst_notes:
+      triage: Packages installed outside software deployment (installer -pkg, dpkg -i, rpm -i, msiexec) whose install
+        scripts run shells, network tools or write persistence; postinstall or postinst scripts spawning children
+        of installer, dpkg or msiexec; packages built locally (pkgbuild, dpkg-deb).
+      false_positives: Admins install packages all the time; packages built on the endpoint, or with scripts doing
+        more than setup, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1546/016/

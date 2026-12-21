@@ -1,0 +1,129 @@
+attack_technique: T1176.001
+display_name: 'Software Extensions: Browser Extensions'
+tactics:
+  - persistence
+description: Adversaries install malicious browser extensions, often by force-install policy or side-loading, to
+  steal cookies and credentials, inject ads or proxy traffic, and persist in the browser.
+defenses:
+  - Browser extension allow-lists (ExtensionInstallAllowlist / blocklist) managed centrally.
+  - Alerting on browser policy changes made outside management tooling.
+tests:
+  - id: f15f67e5-c0d3-53f4-9b6f-5b58aeb871f6
+    name: Chrome extension force-installed through a user policy (Windows)
+    description: Adds an ExtensionInstallForcelist entry under the current user's Chrome policy key, the way malware
+      forces an extension into Chrome so the user can't remove it. Chrome installs the extension the next time it
+      starts; the default is a harmless Google extension. The runner saves and restores the policy value.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      extension_id:
+        description: 'Chrome Web Store ID of the extension to force-install (default: Google Docs Offline, a Google
+          extension).'
+        type: string
+        default: ghbmnnjooekpmoecnnnilnnbdlolhkhi
+      update_url:
+        description: Update URL that serves the extension.
+        type: url
+        default: https://clients2.google.com/service/update2/crx
+      slot:
+        description: Value name in the force-install list.
+        type: string
+        default: '99'
+    registry:
+      - key: HKCU\Software\Policies\Google\Chrome\ExtensionInstallForcelist
+        value: '#{slot}'
+    execute:
+      shell: powershell
+      command: |
+        $k = "HKCU:\Software\Policies\Google\Chrome\ExtensionInstallForcelist"
+        New-Item -Path $k -Force | Out-Null
+        New-ItemProperty -Path $k -Name "#{slot}" -Value "#{extension_id};#{update_url}" -PropertyType String -Force | Out-Null
+        $v = (Get-ItemProperty -Path $k -Name "#{slot}").'#{slot}'
+        Write-Output "Chrome force-install policy: $v"
+        if ($v -notlike "#{extension_id};*") { exit 1 }
+        exit 0
+    success_criteria: The force-install policy entry is present.
+    cleanup:
+      shell: powershell
+      command: Remove-ItemProperty -Path "HKCU:\Software\Policies\Google\Chrome\ExtensionInstallForcelist" -Name
+        "#{slot}" -ErrorAction SilentlyContinue
+      verify: if ((Get-ItemProperty -Path "HKCU:\Software\Policies\Google\Chrome\ExtensionInstallForcelist" -ErrorAction
+        SilentlyContinue).'#{slot}' -like "#{extension_id};*") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: ExtensionInstallForcelist (or ExtensionSettings with force_installed) added under the browser's policy
+        registry keys or managed policy folders outside your management tooling, and extensions that appear in browser
+        profiles without the user installing them from the store. ChromeLoader-style and info-stealing extensions
+        use force-install policies so users can't remove them.
+      false_positives: MDM and Group Policy force-install approved extensions; policies written by scripts or unknown
+        processes are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1176/001/
+  - id: f34db69f-5977-5205-8c20-0ca0861ecc07
+    name: Chrome extension force-installed through a managed policy file (Linux)
+    description: Writes a managed Chrome policy file with ExtensionInstallForcelist under /etc/opt/chrome/policies/managed,
+      the way malware forces an extension into Chrome on Linux. Chrome installs the extension the next time it starts;
+      the default is a harmless Google extension. The file, and any folder the test created, are removed.
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      extension_id:
+        description: 'Chrome Web Store ID of the extension to force-install (default: Google Docs Offline, a Google
+          extension).'
+        type: string
+        default: ghbmnnjooekpmoecnnnilnnbdlolhkhi
+      update_url:
+        description: Update URL that serves the extension.
+        type: url
+        default: https://clients2.google.com/service/update2/crx
+      policy_file:
+        description: Policy file name.
+        type: string
+        default: simtest-forcelist.json
+    execute:
+      shell: sh
+      command: |
+        dir=/etc/opt/chrome/policies/managed
+        [ -d /etc/opt/chrome ] || touch /run/simtest-T1176.001-created-tree
+        mkdir -p "$dir" || exit 1
+        f="$dir/#{policy_file}"
+        [ ! -e "$f" ] || { echo "$f already exists"; exit 1; }
+        printf '{"ExtensionInstallForcelist": ["%s;%s"]}\n' "#{extension_id}" "#{update_url}" > "$f"
+        python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$f" 2>/dev/null || grep -q "#{extension_id}" "$f" || exit 1
+        echo "wrote $f:"; cat "$f"
+    success_criteria: The managed policy file with the force-install entry is in place.
+    cleanup:
+      shell: sh
+      command: |
+        rm -f "/etc/opt/chrome/policies/managed/#{policy_file}"
+        if [ -f /run/simtest-T1176.001-created-tree ]; then rmdir /etc/opt/chrome/policies/managed /etc/opt/chrome/policies /etc/opt/chrome 2>/dev/null; rm -f /run/simtest-T1176.001-created-tree; fi
+      verify: '[ ! -e "/etc/opt/chrome/policies/managed/#{policy_file}" ] && [ ! -e /run/simtest-T1176.001-created-tree
+        ]'
+    analyst_notes:
+      triage: ExtensionInstallForcelist (or ExtensionSettings with force_installed) added under the browser's policy
+        registry keys or managed policy folders outside your management tooling, and extensions that appear in browser
+        profiles without the user installing them from the store. ChromeLoader-style and info-stealing extensions
+        use force-install policies so users can't remove them.
+      false_positives: MDM and Group Policy force-install approved extensions; policies written by scripts or unknown
+        processes are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1176/001/
