@@ -1,0 +1,136 @@
+attack_technique: T1074.002
+display_name: 'Data Staged: Remote Data Staging'
+tactics:
+  - collection
+description: Adversaries gather collected data on one internal system (often a server or a host with good connectivity)
+  before exfiltrating it, reducing the number of hosts that talk to the outside.
+defenses:
+  - Restricting admin shares and SSH between workstations.
+  - Alerting on many files copied to one internal host's temp or hidden folders.
+tests:
+  - id: 52188190-70f8-5913-910a-568d77a8ee59
+    name: Decoy files staged on another host's admin share
+    description: Copies decoy files to a staging folder on another host's C$ admin share (by default this host's
+      own, through \\localhost\C$), the way intruders gather data on one internal machine before sending it out.
+      Needs administrator rights on the staging host; the folder is removed afterwards.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      staging_host:
+        description: Host whose C$ share is used for staging.
+        type: string
+        default: localhost
+      staging_folder:
+        description: Staging folder under C:\Windows\Temp on that host.
+        type: string
+        default: simtest-staging
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1560.003"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        New-Item -ItemType Directory "$d\data" -Force | Out-Null
+        1..3 | ForEach-Object { Set-Content "$d\data\simtest-decoy-$_.txt" "SimTest decoy document $_ - no real data" }
+
+        $stage = "\\#{staging_host}\C$\Windows\Temp\#{staging_folder}"
+        New-Item -ItemType Directory $stage -Force -ErrorAction Stop | Out-Null
+        Copy-Item "$d\data\*" $stage -Force -ErrorAction Stop
+        $n = @(Get-ChildItem $stage -Filter simtest-decoy-*.txt).Count
+        Write-Output "staged $n file(s) in $stage"
+        if ($n -ne 3) { exit 1 }
+        exit 0
+    success_criteria: The three decoy files are in the staging folder on the remote share.
+    cleanup:
+      shell: powershell
+      command: |
+        Remove-Item "\\#{staging_host}\C$\Windows\Temp\#{staging_folder}" -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1074.002" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Test-Path "\\#{staging_host}\C$\Windows\Temp\#{staging_folder}") { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1074.002") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: Many files copied over SMB (admin shares such as C$ or ADMIN$) or SSH to one internal host that isn't
+        a file server, especially into temp or hidden folders, before a large outbound transfer.
+      false_positives: Software deployment and backup copy files between hosts; staging on a workstation or unusual
+        server is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1074/002/
+  - id: 9dc2c623-7d83-5475-a500-72d2ee876499
+    name: Decoy files staged on another host over SSH
+    description: Copies decoy files with scp to a staging folder on a lab host you name, the way intruders gather
+      data on one internal machine before sending it out. The folder is removed afterwards.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      staging_target:
+        description: Lab SSH login used for staging, user@host. Required.
+        type: string
+        default: ''
+      key_file:
+        description: Private key for that login.
+        type: path
+        default: ~/.ssh/id_ed25519
+      staging_folder:
+        description: Staging folder under /tmp on that host.
+        type: string
+        default: simtest-staging
+    dependencies:
+      - check: '[ -n "#{staging_target}" ] && [ -f "$(eval echo "#{key_file}")" ] && command -v scp >/dev/null 2>&1'
+        shell: sh
+        description: staging_target names a lab SSH login, key_file exists, and scp is installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1074.002
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        mkdir -p "$d/data"
+        for n in 1 2 3; do printf 'SimTest decoy document %s - no real data\n' "$n" > "$d/data/simtest-decoy-$n.txt"; done
+
+        key=$(eval echo "#{key_file}")
+        opts='-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15'
+        ssh -i "$key" $opts -o UserKnownHostsFile="$d/known_hosts" "#{staging_target}" "mkdir -p /tmp/#{staging_folder}" || exit 1
+        scp -i "$key" $opts -o UserKnownHostsFile="$d/known_hosts" "$d"/data/*.txt "#{staging_target}:/tmp/#{staging_folder}/" || exit 1
+        n=$(ssh -i "$key" $opts -o UserKnownHostsFile="$d/known_hosts" "#{staging_target}" "ls /tmp/#{staging_folder} | grep -c simtest-decoy")
+        echo "staged $n file(s) in #{staging_target}:/tmp/#{staging_folder}"
+        [ "$n" -eq 3 ] || exit 1
+    success_criteria: The three decoy files are in the staging folder on the remote host.
+    cleanup:
+      shell: sh
+      command: |
+        key=$(eval echo "#{key_file}")
+        ssh -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 "#{staging_target}" "rm -rf /tmp/#{staging_folder}" 2>/dev/null
+        rm -rf /tmp/simtest-T1074.002
+      verify: |
+        key=$(eval echo "#{key_file}")
+        [ ! -e /tmp/simtest-T1074.002 ] || exit 1
+        ssh -i "$key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=15 "#{staging_target}" "[ ! -e /tmp/#{staging_folder} ]"
+    analyst_notes:
+      triage: Many files copied over SMB (admin shares such as C$ or ADMIN$) or SSH to one internal host that isn't
+        a file server, especially into temp or hidden folders, before a large outbound transfer.
+      false_positives: Software deployment and backup copy files between hosts; staging on a workstation or unusual
+        server is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1074/002/

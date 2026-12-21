@@ -1,0 +1,115 @@
+attack_technique: T1090.004
+display_name: 'Proxy: Domain Fronting'
+tactics:
+  - command-and-control
+description: Adversaries hide C2 behind a high-reputation CDN by putting the CDN's name in the TLS SNI and their
+  own site in the HTTP Host header, so the connection looks like traffic to the CDN.
+defenses:
+  - TLS inspection that compares the SNI with the Host header.
+  - CDN providers' own fronting protections (most now reject mismatches).
+tests:
+  - id: f6800441-2934-55d0-87e1-e166e0c02607
+    name: HTTPS request with a CDN name in SNI and a different Host header (Windows)
+    description: 'Sends an HTTPS request whose TLS server name (SNI) is a CDN domain while its HTTP Host header
+      names a different, hidden site: the domain-fronting trick that hides the real C2 behind a reputable CDN. Most
+      CDNs now refuse fronted requests and answer with an error; the mismatched request is still made, and that
+      mismatch is what TLS-inspecting proxies can detect.'
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      front_domain:
+        description: Reputable CDN host name used for TLS (the SNI).
+        type: string
+        default: cdnjs.cloudflare.com
+      hidden_host:
+        description: Host header naming the hidden site.
+        type: string
+        default: simtest-hidden.example.com
+    execute:
+      shell: powershell
+      command: |
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $req = [Net.HttpWebRequest]::Create("https://#{front_domain}/")
+        $req.Host = "#{hidden_host}"
+        $req.Timeout = 20000
+        $code = $null
+        try { $resp = $req.GetResponse(); $code = [int]$resp.StatusCode; $resp.Close() }
+        catch {
+          $e = $_.Exception
+          while ($e -and -not ($e -is [Net.WebException])) { $e = $e.InnerException }
+          if ($e -and $e.Response) { $code = [int]$e.Response.StatusCode } else { Write-Error "no HTTP answer from #{front_domain}: $_"; exit 1 }
+        }
+        Write-Output "SNI #{front_domain}, Host #{hidden_host}: HTTP $code (an error status means the CDN refused the fronted request)"
+        exit 0
+    success_criteria: The fronted request reaches the CDN and gets an HTTP answer (any status).
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: TLS-inspecting proxies or network sensors seeing an HTTP Host header that differs from the TLS SNI
+        (or from the CONNECT target), and processes setting the Host header explicitly (curl -H 'Host:', HttpWebRequest.Host)
+        when talking to CDNs.
+      false_positives: Some load-balancer health checks set Host headers explicitly; a Host unrelated to the SNI's
+        domain is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1090/004/
+  - id: 9ca92525-195b-5a72-a456-904420514872
+    name: HTTPS request with a CDN name in SNI and a different Host header (Linux, macOS)
+    description: 'Sends an HTTPS request whose TLS server name (SNI) is a CDN domain while its HTTP Host header
+      names a different, hidden site: the domain-fronting trick that hides the real C2 behind a reputable CDN. Most
+      CDNs now refuse fronted requests and answer with an error; the mismatched request is still made, and that
+      mismatch is what TLS-inspecting proxies can detect.'
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      front_domain:
+        description: Reputable CDN host name used for TLS (the SNI).
+        type: string
+        default: cdnjs.cloudflare.com
+      hidden_host:
+        description: Host header naming the hidden site.
+        type: string
+        default: simtest-hidden.example.com
+    dependencies:
+      - check: command -v curl >/dev/null 2>&1
+        shell: sh
+        description: curl is installed
+    execute:
+      shell: sh
+      command: |
+        code=$(curl -sS --max-time 20 -o /dev/null -w "%{http_code}" -H "Host: #{hidden_host}" "https://#{front_domain}/") || { echo "no HTTP answer from #{front_domain}"; exit 1; }
+        echo "SNI #{front_domain}, Host #{hidden_host}: HTTP $code (an error status means the CDN refused the fronted request)"
+        [ "$code" != "000" ] || exit 1
+    success_criteria: The fronted request reaches the CDN and gets an HTTP answer (any status).
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: TLS-inspecting proxies or network sensors seeing an HTTP Host header that differs from the TLS SNI
+        (or from the CONNECT target), and processes setting the Host header explicitly (curl -H 'Host:', HttpWebRequest.Host)
+        when talking to CDNs.
+      false_positives: Some load-balancer health checks set Host headers explicitly; a Host unrelated to the SNI's
+        domain is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1090/004/

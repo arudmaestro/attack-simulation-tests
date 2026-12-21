@@ -136,6 +136,8 @@ def _count_in(obj: Any, needle: str) -> int:
 URL_RE = re.compile(r"https?://", re.IGNORECASE)
 # XML namespace declarations (xmlns="http://...") name a schema; nothing is downloaded.
 XMLNS_RE = re.compile(r"""\bxmlns(:\w+)?\s*=\s*["'][^"']*["']""", re.IGNORECASE)
+# A listener the test itself runs on the loopback address is not a download source.
+LOOPBACK_URL_RE = re.compile(r"https?://(127\.0\.0\.1|localhost|\[::1\])(?=[:/\s\"']|$)", re.IGNORECASE)
 ARG_REF = re.compile(r"#\{([A-Za-z0-9_]+)\}")
 TOOL_REF = re.compile(r"#\{tool:([a-z0-9_.-]+)\}")
 BUILTIN_ARGS = {"run_id", "tools_dir"}
@@ -188,7 +190,7 @@ def quality_problems(t: TestCase, ctx: dict[str, Any]) -> list[str]:
         texts[f"dependency {i + 1} check"] = dep.get("check", "")
         texts[f"dependency {i + 1} install"] = dep.get("install", "")
     for label, text in texts.items():
-        if URL_RE.search(XMLNS_RE.sub("", text or "")) and safety.get("network_activity") != "internet":
+        if URL_RE.search(LOOPBACK_URL_RE.sub("", XMLNS_RE.sub("", text or ""))) and safety.get("network_activity") != "internet":
             out.append(f"{where}: {label} contains a URL; fetch tools through deps/manifest.yaml instead")
         if "pathtoatomicsfolder" in (text or "").lower():
             out.append(f"{where}: {label} still uses ART's PathToAtomicsFolder")

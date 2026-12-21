@@ -1,0 +1,143 @@
+attack_technique: T1560.003
+display_name: 'Archive Collected Data: Archive via Custom Method'
+tactics:
+  - collection
+description: Adversaries archive collected data with their own format or encoding (custom headers, XOR, home-made
+  compression) instead of standard tools, so it can't be opened or recognised by DLP.
+defenses:
+  - Detections on collection behaviour (many files read, one blob written) rather than archive formats.
+tests:
+  - id: 4b98352e-b026-5088-905d-9f3e4f76c8ba
+    name: Decoy files packed into an XOR-encoded custom archive (Windows)
+    description: Packs three decoy files into one blob with a home-made format (a magic header, each file's name
+      and length, and the contents XOR-encoded with a key), the custom archiving malware uses instead of zip or
+      rar so DLP and archive scanners can't open it. The test then unpacks the blob and checks every file came back
+      intact.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      xor_key:
+        description: XOR key for the archive contents.
+        type: string
+        default: simtest-key
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1560.003"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        New-Item -ItemType Directory "$d\data" -Force | Out-Null
+        1..3 | ForEach-Object { Set-Content "$d\data\simtest-decoy-$_.txt" "SimTest decoy document $_ - no real data" }
+
+        $key = [Text.Encoding]::ASCII.GetBytes("#{xor_key}")
+        function X([byte[]]$b) { $o = New-Object byte[] $b.Length; for ($i = 0; $i -lt $b.Length; $i++) { $o[$i] = $b[$i] -bxor $key[$i % $key.Length] }; return ,$o }
+        function BE([long]$v, [int]$n) { $b = [BitConverter]::GetBytes($v)[0..($n - 1)]; [Array]::Reverse($b); return ,[byte[]]$b }
+        $files = Get-ChildItem "$d\data" | Sort-Object Name
+        $ms = New-Object IO.MemoryStream
+        $w = { param($b) $ms.Write($b, 0, $b.Length) }
+        & $w ([Text.Encoding]::ASCII.GetBytes("SIMTPK01")); & $w (BE $files.Count 2)
+        foreach ($f in $files) {
+          $nb = [Text.Encoding]::UTF8.GetBytes($f.Name); $data = [IO.File]::ReadAllBytes($f.FullName)
+          & $w (BE $nb.Length 2); & $w (X $nb); & $w (BE $data.Length 4); & $w (X $data)
+        }
+        [IO.File]::WriteAllBytes("$d\update.dat", $ms.ToArray())
+        $blob = [IO.File]::ReadAllBytes("$d\update.dat")
+        if ([Text.Encoding]::ASCII.GetString($blob, 0, 8) -ne "SIMTPK01") { exit 1 }
+        $count = $blob[8] * 256 + $blob[9]; $pos = 10; $ok = 0
+        for ($k = 0; $k -lt $count; $k++) {
+          $nl = $blob[$pos] * 256 + $blob[$pos + 1]; $name = [Text.Encoding]::UTF8.GetString((X $blob[($pos + 2)..($pos + 1 + $nl)])); $pos += 2 + $nl
+          $dl = (($blob[$pos] * 256 + $blob[$pos + 1]) * 256 + $blob[$pos + 2]) * 256 + $blob[$pos + 3]
+          $data = X $blob[($pos + 4)..($pos + 3 + $dl)]; $pos += 4 + $dl
+          if ([Convert]::ToBase64String($data) -eq [Convert]::ToBase64String([IO.File]::ReadAllBytes("$d\data\$name"))) { $ok++ }
+        }
+        Write-Output "packed $($files.Count) files into $d\update.dat ($($blob.Length) bytes); $ok unpacked intact"
+        if ($ok -ne 3) { exit 1 }
+        exit 0
+    success_criteria: The custom archive is written and all three files unpack intact.
+    cleanup:
+      shell: powershell
+      command: Remove-Item "$env:TEMP\simtest-T1560.003" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1560.003") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Scripts reading many files and writing one high-entropy file with an unknown format in temp or staging
+        folders, often followed by an upload. Byte-wise XOR loops in PowerShell or Python over collected documents.
+      false_positives: Backup and packaging tools write custom formats, but from known installers and paths.
+    references:
+      - https://attack.mitre.org/techniques/T1560/003/
+  - id: 7be2f1a4-9201-5165-bd0e-9a41ec3bf090
+    name: Decoy files packed into an XOR-encoded custom archive (Linux, macOS)
+    description: Packs three decoy files into one blob with a home-made format (a magic header, each file's name
+      and length, and the contents XOR-encoded with a key), the custom archiving malware uses instead of zip or
+      rar so DLP and archive scanners can't open it. The test then unpacks the blob and checks every file came back
+      intact.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      xor_key:
+        description: XOR key for the archive contents.
+        type: string
+        default: simtest-key
+    dependencies:
+      - check: command -v python3 >/dev/null 2>&1
+        shell: sh
+        description: python3 is installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1560.003
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        mkdir -p "$d/data"
+        for n in 1 2 3; do printf 'SimTest decoy document %s - no real data\n' "$n" > "$d/data/simtest-decoy-$n.txt"; done
+
+        python3 - "$d" "#{xor_key}" <<'PYEOF' || exit 1
+        import os, struct, sys
+        d, key = sys.argv[1], sys.argv[2].encode()
+        x = lambda b: bytes(c ^ key[i % len(key)] for i, c in enumerate(b))
+        names = sorted(os.listdir(os.path.join(d, "data")))
+        with open(os.path.join(d, "update.dat"), "wb") as out:
+            out.write(b"SIMTPK01" + struct.pack(">H", len(names)))
+            for n in names:
+                data = open(os.path.join(d, "data", n), "rb").read()
+                out.write(struct.pack(">H", len(n)) + x(n.encode()) + struct.pack(">I", len(data)) + x(data))
+        blob = open(os.path.join(d, "update.dat"), "rb").read()
+        assert blob[:8] == b"SIMTPK01"
+        count, pos, ok = struct.unpack(">H", blob[8:10])[0], 10, 0
+        for _ in range(count):
+            nl = struct.unpack(">H", blob[pos:pos + 2])[0]; name = x(blob[pos + 2:pos + 2 + nl]).decode(); pos += 2 + nl
+            dl = struct.unpack(">I", blob[pos:pos + 4])[0]; data = x(blob[pos + 4:pos + 4 + dl]); pos += 4 + dl
+            ok += data == open(os.path.join(d, "data", name), "rb").read()
+        print("packed %d files into %s (%d bytes); %d unpacked intact" % (len(names), os.path.join(d, "update.dat"), len(blob), ok))
+        sys.exit(0 if ok == len(names) == 3 else 1)
+        PYEOF
+    success_criteria: The custom archive is written and all three files unpack intact.
+    cleanup:
+      shell: sh
+      command: rm -rf /tmp/simtest-T1560.003
+      verify: '[ ! -e /tmp/simtest-T1560.003 ]'
+    analyst_notes:
+      triage: Scripts reading many files and writing one high-entropy file with an unknown format in temp or staging
+        folders, often followed by an upload. Byte-wise XOR loops in PowerShell or Python over collected documents.
+      false_positives: Backup and packaging tools write custom formats, but from known installers and paths.
+    references:
+      - https://attack.mitre.org/techniques/T1560/003/

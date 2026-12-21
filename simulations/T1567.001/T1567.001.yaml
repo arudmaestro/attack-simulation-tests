@@ -1,0 +1,155 @@
+attack_technique: T1567.001
+display_name: 'Exfiltration Over Web Service: Exfiltration to Code Repository'
+tactics:
+  - exfiltration
+description: Adversaries exfiltrate data to code repositories (GitHub, GitLab, Bitbucket) over their normal HTTPS
+  and Git interfaces, which proxies usually allow.
+defenses:
+  - Restricting pushes to the organisation's own repositories (tenant restrictions, egress rules).
+  - Alerting on git pushes from hosts or users that don't develop software.
+tests:
+  - id: 5d4dd0cb-9cb1-5751-9c65-ebeefc240422
+    name: Decoy files pushed to a branch of a lab Git repository (Windows)
+    description: Commits three decoy files to a new branch and pushes it to a lab Git repository you name (GitHub,
+      GitLab or similar), the way intruders exfiltrate through code-hosting services that are allowed through the
+      proxy. The token comes from SIMTEST_GIT_TOKEN and is passed in an environment variable, not on the command
+      line; cleanup deletes the remote branch.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      repo_url:
+        description: HTTPS URL of a lab repository the token can push to, such as https://github.com/your-org/simtest-exfil-lab.git.
+          Required.
+        type: url
+        default: ''
+      branch:
+        description: Branch the decoy files are pushed to (deleted afterwards).
+        type: string
+        default: simtest-exfil-decoy
+    dependencies:
+      - check: if ("#{repo_url}" -and $env:SIMTEST_GIT_TOKEN -and (Get-Command git -ErrorAction SilentlyContinue))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: repo_url names a lab repository, SIMTEST_GIT_TOKEN can push to it, and git is installed
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1567.001"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        New-Item -ItemType Directory "$d\data" -Force | Out-Null
+        1..3 | ForEach-Object { Set-Content "$d\data\simtest-decoy-$_.txt" "SimTest decoy document $_ - no real data" }
+        $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:SIMTEST_GIT_TOKEN"))
+        $env:GIT_CONFIG_COUNT = "1"; $env:GIT_CONFIG_KEY_0 = "http.extraHeader"; $env:GIT_CONFIG_VALUE_0 = "Authorization: Basic $auth"; $env:GIT_TERMINAL_PROMPT = "0"
+
+        git init -q "$d\repo"
+        Copy-Item "$d\data\*" "$d\repo\"
+        Push-Location "$d\repo"
+        git checkout -q -b "#{branch}"; git add .; git -c user.name=simtest -c user.email=simtest@example.invalid commit -q -m "update docs"
+        git push -q "#{repo_url}" "#{branch}"
+        $pushed = $LASTEXITCODE -eq 0
+        $remote = git ls-remote "#{repo_url}" "refs/heads/#{branch}"
+        Pop-Location
+        if (-not $pushed -or "$remote" -notmatch "#{branch}") { Write-Error "push failed"; exit 1 }
+        Write-Output "pushed 3 decoy files to branch #{branch}"
+        exit 0
+    success_criteria: The branch with the decoy files shows up in the remote repository.
+    cleanup:
+      shell: powershell
+      command: |
+        $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:SIMTEST_GIT_TOKEN"))
+        $env:GIT_CONFIG_COUNT = "1"; $env:GIT_CONFIG_KEY_0 = "http.extraHeader"; $env:GIT_CONFIG_VALUE_0 = "Authorization: Basic $auth"; $env:GIT_TERMINAL_PROMPT = "0"
+        git push -q "#{repo_url}" --delete "#{branch}" 2>$null
+        Remove-Item "$env:TEMP\simtest-T1567.001" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:SIMTEST_GIT_TOKEN"))
+        $env:GIT_CONFIG_COUNT = "1"; $env:GIT_CONFIG_KEY_0 = "http.extraHeader"; $env:GIT_CONFIG_VALUE_0 = "Authorization: Basic $auth"; $env:GIT_TERMINAL_PROMPT = "0"
+        if (Test-Path "$env:TEMP\simtest-T1567.001") { exit 1 }
+        if ("$(git ls-remote "#{repo_url}" "refs/heads/#{branch}")" -match "#{branch}") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: git push, gh or API uploads to code-hosting services from hosts and users that don't develop software,
+        pushes of new repositories or branches containing archives or documents, and git run from temp folders.
+      false_positives: Developers push code all day; pushes from servers, non-developers or temp folders are the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1567/001/
+  - id: 5a8ef285-32ca-5195-8adf-e0a71265ce3a
+    name: Decoy files pushed to a branch of a lab Git repository (Linux, macOS)
+    description: Commits three decoy files to a new branch and pushes it to a lab Git repository you name (GitHub,
+      GitLab or similar), the way intruders exfiltrate through code-hosting services that are allowed through the
+      proxy. The token comes from SIMTEST_GIT_TOKEN and is passed in an environment variable, not on the command
+      line; cleanup deletes the remote branch.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      repo_url:
+        description: HTTPS URL of a lab repository the token can push to, such as https://github.com/your-org/simtest-exfil-lab.git.
+          Required.
+        type: url
+        default: ''
+      branch:
+        description: Branch the decoy files are pushed to (deleted afterwards).
+        type: string
+        default: simtest-exfil-decoy
+    dependencies:
+      - check: '[ -n "#{repo_url}" ] && [ -n "$SIMTEST_GIT_TOKEN" ] && command -v git >/dev/null 2>&1'
+        shell: sh
+        description: repo_url names a lab repository, SIMTEST_GIT_TOKEN can push to it, and git is installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1567.001
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        mkdir -p "$d/data"
+        for n in 1 2 3; do printf 'SimTest decoy document %s - no real data\n' "$n" > "$d/data/simtest-decoy-$n.txt"; done
+        auth=$(printf 'x-access-token:%s' "$SIMTEST_GIT_TOKEN" | base64 | tr -d '\n')
+        export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $auth" GIT_TERMINAL_PROMPT=0
+
+        git init -q "$d/repo" || exit 1
+        cp "$d"/data/* "$d/repo/"
+        cd "$d/repo" && git checkout -q -b "#{branch}" && git add . && git -c user.name=simtest -c user.email=simtest@example.invalid commit -q -m "update docs" || exit 1
+        git push -q "#{repo_url}" "#{branch}" || { echo "push failed"; exit 1; }
+        git ls-remote "#{repo_url}" "refs/heads/#{branch}" | grep -q "#{branch}" || exit 1
+        echo "pushed 3 decoy files to branch #{branch}"
+    success_criteria: The branch with the decoy files shows up in the remote repository.
+    cleanup:
+      shell: sh
+      command: |
+        auth=$(printf 'x-access-token:%s' "$SIMTEST_GIT_TOKEN" | base64 | tr -d '\n')
+        export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $auth" GIT_TERMINAL_PROMPT=0
+        git push -q "#{repo_url}" --delete "#{branch}" 2>/dev/null
+        rm -rf /tmp/simtest-T1567.001
+      verify: |
+        auth=$(printf 'x-access-token:%s' "$SIMTEST_GIT_TOKEN" | base64 | tr -d '\n')
+        export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $auth" GIT_TERMINAL_PROMPT=0
+        [ ! -e /tmp/simtest-T1567.001 ] || exit 1
+        ! git ls-remote "#{repo_url}" "refs/heads/#{branch}" | grep -q "#{branch}"
+    analyst_notes:
+      triage: git push, gh or API uploads to code-hosting services from hosts and users that don't develop software,
+        pushes of new repositories or branches containing archives or documents, and git run from temp folders.
+      false_positives: Developers push code all day; pushes from servers, non-developers or temp folders are the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1567/001/

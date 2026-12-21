@@ -1,0 +1,109 @@
+attack_technique: T1090.002
+display_name: 'Proxy: External Proxy'
+tactics:
+  - command-and-control
+description: Adversaries route traffic through proxies they control outside the victim's network, so defenders see
+  the proxy rather than the real C2 or exfiltration destination.
+defenses:
+  - Egress filtering that only allows web traffic through the organisation's proxy.
+  - Alerting on proxy settings and CONNECT or SOCKS traffic to unknown internet hosts.
+tests:
+  - id: c27f7643-8cd8-53fd-a9e9-f8add606385f
+    name: Web request sent through an external proxy (Windows)
+    description: Sends a web request through an external proxy you name (for example a lab VPS running Squid or
+      a SOCKS proxy), the way intruders route C2 and exfiltration through a server they control so the real destination
+      is hidden from the victim's network.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      proxy:
+        description: External HTTP proxy to use, such as http://203.0.113.10:3128. Required.
+        type: url
+        default: ''
+      test_url:
+        description: Address to fetch through the proxy.
+        type: url
+        default: https://example.com/
+    dependencies:
+      - check: if ("#{proxy}") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The proxy input names an external HTTP proxy you control
+    execute:
+      shell: powershell
+      command: |
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        try { $r = Invoke-WebRequest -Uri "#{test_url}" -Proxy "#{proxy}" -UseBasicParsing -TimeoutSec 30 } catch { Write-Error "the request through the proxy failed: $_"; exit 1 }
+        Write-Output "HTTP $($r.StatusCode) from #{test_url} through #{proxy}"
+        exit 0
+    success_criteria: The request through the proxy succeeds.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Hosts or processes sending traffic to proxy servers that aren''t the organisation''s proxy: CONNECT
+        requests or SOCKS handshakes to internet hosts, proxy settings passed on command lines (curl -x, -Proxy),
+        and tools such as proxychains.'
+      false_positives: Developers and testers use personal proxies; servers doing it, or scripts on user endpoints,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1090/002/
+  - id: 7bd217fb-4e59-5e6c-b791-b99d195c6ef6
+    name: Web request sent through an external proxy (Linux, macOS)
+    description: Sends a web request through an external proxy you name (for example a lab VPS running Squid or
+      a SOCKS proxy), the way intruders route C2 and exfiltration through a server they control so the real destination
+      is hidden from the victim's network.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      proxy:
+        description: External proxy to use, such as http://203.0.113.10:3128 (Linux and macOS also take socks5h://).
+          Required.
+        type: url
+        default: ''
+      test_url:
+        description: Address to fetch through the proxy.
+        type: url
+        default: https://example.com/
+    dependencies:
+      - check: '[ -n "#{proxy}" ] && command -v curl >/dev/null 2>&1'
+        shell: sh
+        description: The proxy input names an external proxy you control, and curl is installed
+    execute:
+      shell: sh
+      command: |
+        code=$(curl -sS --max-time 30 -x "#{proxy}" -o /dev/null -w "%{http_code}" "#{test_url}") || { echo "the request through the proxy failed"; exit 1; }
+        echo "HTTP $code from #{test_url} through #{proxy}"
+        case "$code" in 2*|3*) exit 0 ;; *) exit 1 ;; esac
+    success_criteria: The request through the proxy gets a 2xx or 3xx answer.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Hosts or processes sending traffic to proxy servers that aren''t the organisation''s proxy: CONNECT
+        requests or SOCKS handshakes to internet hosts, proxy settings passed on command lines (curl -x, -Proxy),
+        and tools such as proxychains.'
+      false_positives: Developers and testers use personal proxies; servers doing it, or scripts on user endpoints,
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1090/002/

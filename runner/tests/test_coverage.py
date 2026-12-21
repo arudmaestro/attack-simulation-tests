@@ -183,6 +183,17 @@ def test_lint_flags_wrong_tactic_name_and_platform(repo):
     assert "display_name should be ATT&CK's" in problems
 
 
+def test_lint_allows_loopback_urls_only(repo):
+    # A test's own listener on 127.0.0.1 is not a download source; any other URL still needs network_activity
+    # internet (and downloads go through the manifest).
+    path = repo / "simulations" / "T1008" / "T1008.yaml"
+    assert not [p for p in lint(repo) if "T1008" in p and "contains a URL" in p]
+    data = yaml.safe_load(path.read_text())
+    data["tests"][0]["execute"]["command"] += "\n# http://127.0.0.1.attacker.example/next\n"
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    assert any("T1008" in p and "execute contains a URL" in p for p in lint(repo))
+
+
 def test_lint_lets_pre_techniques_run_on_operator_platforms(repo):
     # ATT&CK lists only "PRE" for reconnaissance; the operator's Windows, Linux or macOS host stands in for the
     # attacker's infrastructure, but a cloud control plane does not.

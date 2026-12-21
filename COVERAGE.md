@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 378 |
+| Curated | 397 |
 | In progress | 0 |
 | Drafted | 0 |
 | Not started | 0 |
-| No ART coverage | 328 |
+| No ART coverage | 309 |
 | ART tests ported or excluded | 1950 / 1950 |
-| Original tests (beyond ART) | 54 |
-| Tests lab validated | 0 / 1972 |
+| Original tests (beyond ART) | 92 |
+| Tests lab validated | 0 / 2010 |
 
 ## By tactic
 
@@ -32,9 +32,9 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | credential-access | 68 | 44 | 0 |
 | discovery | 49 | 42 | 0 |
 | lateral-movement | 23 | 12 | 0 |
-| collection | 41 | 20 | 0 |
-| command-and-control | 45 | 19 | 0 |
-| exfiltration | 20 | 9 | 0 |
+| collection | 41 | 22 | 0 |
+| command-and-control | 45 | 33 | 0 |
+| exfiltration | 20 | 12 | 0 |
 | impact | 33 | 9 | 0 |
 
 ## Techniques
@@ -42,9 +42,9 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | Technique | Name | State | ART | Ported | Excluded | Drafted | Extras | Validated |
 |---|---|---|---|---|---|---|---|---|
 | T1001 | Data Obfuscation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1001.001 | Data Obfuscation: Junk Data | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1001.001](simulations/T1001.001/T1001.001.md) | Data Obfuscation: Junk Data | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1001.002](simulations/T1001.002/T1001.002.md) | Data Obfuscation: Steganography | Curated | 3 | 2 | 1 | 0 | 0 | 0/2 |
-| T1001.003 | Data Obfuscation: Protocol or Service Impersonation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1001.003](simulations/T1001.003/T1001.003.md) | Data Obfuscation: Protocol or Service Impersonation | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1003](simulations/T1003/T1003.md) | OS Credential Dumping | Curated | 7 | 7 | 0 | 0 | 0 | 0/7 |
 | [T1003.001](simulations/T1003.001/T1003.001.md) | OS Credential Dumping: LSASS Memory | Curated | 14 | 14 | 0 | 0 | 0 | 0/14 |
 | [T1003.002](simulations/T1003.002/T1003.002.md) | OS Credential Dumping: Security Account Manager | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
@@ -57,7 +57,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1005](simulations/T1005/T1005.md) | Data from Local System | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | [T1006](simulations/T1006/T1006.md) | Direct Volume Access | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1007](simulations/T1007/T1007.md) | System Service Discovery | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
-| T1008 | Fallback Channels | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1008](simulations/T1008/T1008.md) | Fallback Channels | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1010](simulations/T1010/T1010.md) | Application Window Discovery | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1011 | Exfiltration Over Other Network Medium | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1011.001 | Exfiltration Over Other Network Medium: Exfiltration Over Bluetooth | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -98,7 +98,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1027.016 | Obfuscated Files or Information: Junk Code Insertion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1027.017](simulations/T1027.017/T1027.017.md) | Obfuscated Files or Information: SVG Smuggling | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | [T1027.018](simulations/T1027.018/T1027.018.md) | Obfuscated Files or Information: Invisible Unicode | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
-| T1029 | Scheduled Transfer | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1029](simulations/T1029/T1029.md) | Scheduled Transfer | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1030](simulations/T1030/T1030.md) | Data Transfer Size Limits | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1033](simulations/T1033/T1033.md) | System Owner/User Discovery | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | [T1036](simulations/T1036/T1036.md) | Masquerading | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
@@ -126,7 +126,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1046](simulations/T1046/T1046.md) | Network Service Discovery | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
 | [T1047](simulations/T1047/T1047.md) | Windows Management Instrumentation | Curated | 12 | 12 | 0 | 0 | 0 | 0/12 |
 | [T1048](simulations/T1048/T1048.md) | Exfiltration Over Alternative Protocol | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
-| T1048.001 | Exfiltration Over Alternative Protocol: Exfiltration Over Symmetric Encrypted Non-C2 Protocol | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1048.001](simulations/T1048.001/T1048.001.md) | Exfiltration Over Alternative Protocol: Exfiltration Over Symmetric Encrypted Non-C2 Protocol | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1048.002](simulations/T1048.002/T1048.002.md) | Exfiltration Over Alternative Protocol: Exfiltration Over Asymmetric Encrypted Non-C2 Protocol | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | [T1048.003](simulations/T1048.003/T1048.003.md) | Exfiltration Over Alternative Protocol: Exfiltration Over Unencrypted Non-C2 Protocol | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | [T1049](simulations/T1049/T1049.md) | System Network Connections Discovery | Curated | 7 | 7 | 0 | 0 | 0 | 0/7 |
@@ -187,14 +187,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1070.010 | Indicator Removal: Relocate Malware | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1071](simulations/T1071/T1071.md) | Application Layer Protocol | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1071.001](simulations/T1071.001/T1071.001.md) | Application Layer Protocol: Web Protocols | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
-| T1071.002 | Application Layer Protocol: File Transfer Protocols | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1071.003 | Application Layer Protocol: Mail Protocols | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1071.002](simulations/T1071.002/T1071.002.md) | Application Layer Protocol: File Transfer Protocols | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
+| [T1071.003](simulations/T1071.003/T1071.003.md) | Application Layer Protocol: Mail Protocols | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1071.004](simulations/T1071.004/T1071.004.md) | Application Layer Protocol: DNS | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1071.005 | Application Layer Protocol: Publish/Subscribe Protocols | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1072](simulations/T1072/T1072.md) | Software Deployment Tools | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | T1074 | Data Staged | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1074.001](simulations/T1074.001/T1074.001.md) | Data Staged: Local Data Staging | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
-| T1074.002 | Data Staged: Remote Data Staging | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1074.002](simulations/T1074.002/T1074.002.md) | Data Staged: Remote Data Staging | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | T1078 | Valid Accounts | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1078.001](simulations/T1078.001/T1078.001.md) | Valid Accounts: Default Accounts | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | T1078.002 | Valid Accounts: Domain Accounts | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -210,9 +210,9 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1087.004](simulations/T1087.004/T1087.004.md) | Account Discovery: Cloud Account | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | T1090 | Proxy | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1090.001](simulations/T1090.001/T1090.001.md) | Proxy: Internal Proxy | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
-| T1090.002 | Proxy: External Proxy | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1090.002](simulations/T1090.002/T1090.002.md) | Proxy: External Proxy | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1090.003](simulations/T1090.003/T1090.003.md) | Proxy: Multi-hop Proxy | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
-| T1090.004 | Proxy: Domain Fronting | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1090.004](simulations/T1090.004/T1090.004.md) | Proxy: Domain Fronting | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1091](simulations/T1091/T1091.md) | Replication Through Removable Media | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1092 | Communication Through Removable Media | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1095](simulations/T1095/T1095.md) | Non-Application Layer Protocol | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
@@ -225,10 +225,10 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1098.006 | Account Manipulation: Additional Container Cluster Roles | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1098.007](simulations/T1098.007/T1098.007.md) | Account Manipulation: Additional Local or Domain Groups | Curated | 0 | 0 | 0 | 0 | 3 | 0/3 |
 | T1102 | Web Service | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1102.001 | Web Service: Dead Drop Resolver | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1102.001](simulations/T1102.001/T1102.001.md) | Web Service: Dead Drop Resolver | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1102.002](simulations/T1102.002/T1102.002.md) | Web Service: Bidirectional Communication | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
-| T1102.003 | Web Service: One-Way Communication | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1104 | Multi-Stage Channels | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1102.003](simulations/T1102.003/T1102.003.md) | Web Service: One-Way Communication | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
+| [T1104](simulations/T1104/T1104.md) | Multi-Stage Channels | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1105](simulations/T1105/T1105.md) | Ingress Tool Transfer | Curated | 39 | 39 | 0 | 0 | 0 | 0/39 |
 | [T1106](simulations/T1106/T1106.md) | Native API | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1110 | Brute Force | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -256,7 +256,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1129](simulations/T1129/T1129.md) | Shared Modules | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1132 | Data Encoding | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1132.001](simulations/T1132.001/T1132.001.md) | Data Encoding: Standard Encoding | Curated | 3 | 2 | 1 | 0 | 0 | 0/2 |
-| T1132.002 | Data Encoding: Non-Standard Encoding | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1132.002](simulations/T1132.002/T1132.002.md) | Data Encoding: Non-Standard Encoding | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1133](simulations/T1133/T1133.md) | External Remote Services | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1134 | Access Token Manipulation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1134.001](simulations/T1134.001/T1134.001.md) | Access Token Manipulation: Token Impersonation/Theft | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
@@ -506,7 +506,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1560](simulations/T1560/T1560.md) | Archive Collected Data | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1560.001](simulations/T1560.001/T1560.001.md) | Archive Collected Data: Archive via Utility | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
 | [T1560.002](simulations/T1560.002/T1560.002.md) | Archive Collected Data: Archive via Library | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
-| T1560.003 | Archive Collected Data: Archive via Custom Method | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1560.003](simulations/T1560.003/T1560.003.md) | Archive Collected Data: Archive via Custom Method | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | T1561 | Disk Wipe | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1561.001 | Disk Wipe: Disk Content Wipe | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1561.002 | Disk Wipe: Disk Structure Wipe | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -538,14 +538,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1566.003 | Phishing: Spearphishing via Service | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1566.004 | Phishing: Spearphishing Voice | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1567 | Exfiltration Over Web Service | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1567.001 | Exfiltration Over Web Service: Exfiltration to Code Repository | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1567.001](simulations/T1567.001/T1567.001.md) | Exfiltration Over Web Service: Exfiltration to Code Repository | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1567.002](simulations/T1567.002/T1567.002.md) | Exfiltration Over Web Service: Exfiltration to Cloud Storage | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1567.003](simulations/T1567.003/T1567.003.md) | Exfiltration Over Web Service: Exfiltration to Text Storage Sites | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1567.004](simulations/T1567.004/T1567.004.md) | Exfiltration Over Web Service: Exfiltration Over Webhook | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1568 | Dynamic Resolution | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1568.001 | Dynamic Resolution: Fast Flux DNS | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1568.002](simulations/T1568.002/T1568.002.md) | Dynamic Resolution: Domain Generation Algorithms | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
-| T1568.003 | Dynamic Resolution: DNS Calculation | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1568.003](simulations/T1568.003/T1568.003.md) | Dynamic Resolution: DNS Calculation | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | T1569 | System Services | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1569.001](simulations/T1569.001/T1569.001.md) | System Services: Launchctl | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1569.002](simulations/T1569.002/T1569.002.md) | System Services: Service Execution | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
@@ -554,8 +554,8 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1571](simulations/T1571/T1571.md) | Non-Standard Port | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1572](simulations/T1572/T1572.md) | Protocol Tunneling | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
 | [T1573](simulations/T1573/T1573.md) | Encrypted Channel | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
-| T1573.001 | Encrypted Channel: Symmetric Cryptography | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1573.002 | Encrypted Channel: Asymmetric Cryptography | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1573.001](simulations/T1573.001/T1573.001.md) | Encrypted Channel: Symmetric Cryptography | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
+| [T1573.002](simulations/T1573.002/T1573.002.md) | Encrypted Channel: Asymmetric Cryptography | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | T1574 | Hijack Execution Flow | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1574.001](simulations/T1574.001/T1574.001.md) | Hijack Execution Flow: DLL | Curated | 7 | 7 | 0 | 0 | 0 | 0/7 |
 | T1574.004 | Hijack Execution Flow: Dylib Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |

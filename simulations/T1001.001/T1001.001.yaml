@@ -1,0 +1,204 @@
+attack_technique: T1001.001
+display_name: 'Data Obfuscation: Junk Data'
+tactics:
+  - command-and-control
+description: Adversaries add junk data to C2 traffic so its size and content vary and signatures don't match.
+defenses:
+  - Network detections on beacon timing and destinations rather than content.
+  - Alerting on scripting engines posting large high-entropy bodies to rare hosts.
+tests:
+  - id: e556ef8c-c938-5ddc-884e-758272e330b1
+    name: Check-in padded with random junk data posted to a C2 listener (Windows)
+    description: Posts a check-in buried between random amounts of random junk to the test's own listener on 127.0.0.1,
+      three times, the padding implants add so beacon size and content never repeat.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      port:
+        description: Port on 127.0.0.1 for the test's own listener (nothing else should use it).
+        type: integer
+        default: 18213
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1001.001"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Set-Content "$d\listener.ps1" @'
+        param([int]$Port, [string]$Out)
+        New-Item -ItemType Directory $Out -Force | Out-Null
+        $map = @{}
+        $rf = Join-Path (Split-Path $Out) "responses.json"
+        if (Test-Path $rf) { (Get-Content $rf -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $map[$_.Name] = [string]$_.Value } }
+        $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, $Port)
+        $l.Start()
+        Set-Content (Join-Path $Out "ready") ""
+        $n = 0
+        while ($true) {
+          $c = $l.AcceptTcpClient()
+          try {
+            $s = $c.GetStream(); $s.ReadTimeout = 5000
+            $buf = New-Object byte[] 65536; $ms = New-Object IO.MemoryStream; $hdrEnd = -1
+            while ($hdrEnd -lt 0) {
+              $r = $s.Read($buf, 0, $buf.Length); if ($r -le 0) { break }; $ms.Write($buf, 0, $r)
+              $hdrEnd = [Text.Encoding]::ASCII.GetString($ms.ToArray()).IndexOf("`r`n`r`n")
+            }
+            if ($hdrEnd -lt 0) { $c.Close(); continue }
+            $head = [Text.Encoding]::ASCII.GetString($ms.ToArray(), 0, $hdrEnd)
+            $cl = 0; if ($head -match "(?im)^Content-Length:\s*(\d+)") { $cl = [int]$Matches[1] }
+            while ($ms.Length -lt $hdrEnd + 4 + $cl) { $r = $s.Read($buf, 0, $buf.Length); if ($r -le 0) { break }; $ms.Write($buf, 0, $r) }
+            $all = $ms.ToArray(); $n++
+            $lines = $head -split "`r`n"
+            $info = ($lines | Where-Object { $_ -match "^(Host|User-Agent):" }) -join " | "
+            Add-Content (Join-Path $Out "requests.log") "$($lines[0]) | $info | body $($all.Length - $hdrEnd - 4) bytes"
+            $bodyLen = $all.Length - $hdrEnd - 4
+            $body = New-Object byte[] $bodyLen
+            if ($bodyLen -gt 0) { [Array]::Copy($all, $hdrEnd + 4, $body, 0, $bodyLen) }
+            [IO.File]::WriteAllBytes((Join-Path $Out "body-$n.bin"), $body)
+            $path = ($lines[0] -split " ")[1] -replace "\?.*$", ""
+            $reply = if ($map.ContainsKey($path)) { $map[$path] } else { "ok" }
+            $rb = [Text.Encoding]::ASCII.GetBytes($reply)
+            $hb = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: text/plain`r`nContent-Length: $($rb.Length)`r`nConnection: close`r`n`r`n")
+            $s.Write($hb, 0, $hb.Length); $s.Write($rb, 0, $rb.Length)
+          } catch { } finally { $c.Close() }
+        }
+        '@
+        $lp = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$d\listener.ps1`" -Port #{port} -Out `"$d\rx`"" -PassThru -WindowStyle Hidden
+        Set-Content "$d\listener.pid" $lp.Id
+        foreach ($i in 1..40) { if (Test-Path "$d\rx\ready") { break }; Start-Sleep -Milliseconds 250 }
+        if (-not (Test-Path "$d\rx\ready")) { Write-Error "the test listener did not start"; exit 1 }
+
+        foreach ($i in 1..3) {
+          $j1 = New-Object byte[] (2000 + $i * 700); $j2 = New-Object byte[] (500 + $i * 300)
+          $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($j1); $rng.GetBytes($j2)
+          $body = [Convert]::ToBase64String($j1) + "|simtest-beacon:${env:COMPUTERNAME}:$i|" + [Convert]::ToBase64String($j2)
+          try { Invoke-WebRequest -Uri "http://127.0.0.1:#{port}/api/v2/update" -Method Post -Body $body -UseBasicParsing -TimeoutSec 10 | Out-Null } catch { Write-Error "post $i failed: $_"; exit 1 }
+        }
+        Stop-Process -Id (Get-Content "$d\listener.pid") -Force -ErrorAction SilentlyContinue
+
+        Get-Content "$d\rx\requests.log"
+        $n = @(Select-String -Path "$d\rx\body-*.bin" -SimpleMatch "simtest-beacon").Count
+        Write-Output "check-ins found inside the padding: $n"
+        if ($n -ne 3) { exit 1 }
+        exit 0
+    success_criteria: All three padded check-ins reach the listener.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1001.001"
+        Get-ChildItem $d -Filter *.pid -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id (Get-Content $_.FullName) -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 1
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        $d = "$env:TEMP\simtest-T1001.001"
+        if (Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*$d*" }) { exit 1 }
+        if (Test-Path $d) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: Requests whose bodies or parameters are mostly random padding around a small payload, sizes that vary
+        randomly between beacons, and scripting engines posting high-entropy data to rare hosts.
+      false_positives: Update checkers, monitoring agents and developer tools poll services too. Scripting engines
+        doing it on a schedule, to hosts nobody else contacts, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1001/001/
+  - id: cb353959-357b-5d97-b529-fd9c802294e7
+    name: Check-in padded with random junk data posted to a C2 listener (Linux, macOS)
+    description: Posts a check-in buried between random amounts of random junk to the test's own listener on 127.0.0.1,
+      three times, the padding implants add so beacon size and content never repeat.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      port:
+        description: Port on 127.0.0.1 for the test's own listener (nothing else should use it).
+        type: integer
+        default: 18213
+    dependencies:
+      - check: command -v python3 >/dev/null 2>&1 && command -v curl >/dev/null 2>&1
+        shell: sh
+        description: python3 (for the test's local listener) and curl are installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1001.001
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        cat > "$d/listener.py" <<'PYEOF'
+        import http.server, json, os, sys
+        port, out = int(sys.argv[1]), sys.argv[2]
+        os.makedirs(out, exist_ok=True)
+        resp_file = os.path.join(os.path.dirname(out), "responses.json")
+        responses = json.load(open(resp_file)) if os.path.exists(resp_file) else {}
+        count = [0]
+        class H(http.server.BaseHTTPRequestHandler):
+            def _handle(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(n) if n else b""
+                count[0] += 1
+                with open(os.path.join(out, "requests.log"), "a") as f:
+                    f.write("%s %s | Host: %s | User-Agent: %s | body %d bytes\n" % (
+                        self.command, self.path, self.headers.get("Host"), self.headers.get("User-Agent"), len(body)))
+                with open(os.path.join(out, "body-%d.bin" % count[0]), "wb") as f:
+                    f.write(body)
+                reply = str(responses.get(self.path.split("?")[0], "ok")).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(reply)))
+                self.end_headers()
+                self.wfile.write(reply)
+            do_GET = do_POST = do_PUT = _handle
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", port), H)
+        open(os.path.join(out, "ready"), "w").close()
+        server.serve_forever()
+        PYEOF
+        ( python3 "$d/listener.py" "#{port}" "$d/rx" > "$d/rx.log" 2>&1 < /dev/null & echo $! > "$d/listener.pid" )
+        i=0; while [ ! -f "$d/rx/ready" ] && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
+        [ -f "$d/rx/ready" ] || { echo "the test listener did not start"; cat "$d/rx.log"; exit 1; }
+
+        for i in 1 2 3; do
+          j1=$(head -c $((2000 + i * 700)) /dev/urandom | base64 | tr -d '\n'); j2=$(head -c $((500 + i * 300)) /dev/urandom | base64 | tr -d '\n')
+          printf '%s|simtest-beacon:%s:%s|%s' "$j1" "$(hostname)" "$i" "$j2" > "$d/body.txt"
+          curl -fsS --max-time 10 --data-binary @"$d/body.txt" "http://127.0.0.1:#{port}/api/v2/update" > /dev/null || exit 1
+        done
+        kill "$(cat "$d/listener.pid")" 2>/dev/null
+
+        cat "$d/rx/requests.log"
+        n=$(grep -l "simtest-beacon" "$d"/rx/body-*.bin | wc -l | tr -d ' '); echo "check-ins found inside the padding: $n"
+        [ "$n" -eq 3 ] || exit 1
+    success_criteria: All three padded check-ins reach the listener.
+    cleanup:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1001.001
+        for f in "$d"/*.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
+        sleep 1
+        rm -rf "$d"
+      verify: '[ ! -e /tmp/simtest-T1001.001 ]'
+    analyst_notes:
+      triage: Requests whose bodies or parameters are mostly random padding around a small payload, sizes that vary
+        randomly between beacons, and scripting engines posting high-entropy data to rare hosts.
+      false_positives: Update checkers, monitoring agents and developer tools poll services too. Scripting engines
+        doing it on a schedule, to hosts nobody else contacts, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1001/001/

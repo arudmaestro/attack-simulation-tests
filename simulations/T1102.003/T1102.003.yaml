@@ -1,0 +1,221 @@
+attack_technique: T1102.003
+display_name: 'Web Service: One-Way Communication'
+tactics:
+  - command-and-control
+description: Adversaries have implants take commands from a web service without sending results back over that channel,
+  so the traffic to the service looks like ordinary reading.
+defenses:
+  - Proxy logging and alerting on scripting engines polling the same page at fixed intervals.
+tests:
+  - id: 6e1859d8-81bf-53de-aae8-d9919e6f4ffc
+    name: Commands polled from a web page and run, with nothing sent back (Windows)
+    description: Polls a web page for a command three times and runs it, but never sends anything back, the one-way
+      pattern of implants that take orders from a web service and report elsewhere or not at all. The page is served
+      by the test's own listener on 127.0.0.1 and its command is a harmless identity check.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      port:
+        description: Port on 127.0.0.1 for the test's own listener (nothing else should use it).
+        type: integer
+        default: 18202
+      interval:
+        description: Seconds between polls.
+        type: integer
+        default: 2
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1102.003"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Set-Content "$d\listener.ps1" @'
+        param([int]$Port, [string]$Out)
+        New-Item -ItemType Directory $Out -Force | Out-Null
+        $map = @{}
+        $rf = Join-Path (Split-Path $Out) "responses.json"
+        if (Test-Path $rf) { (Get-Content $rf -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $map[$_.Name] = [string]$_.Value } }
+        $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, $Port)
+        $l.Start()
+        Set-Content (Join-Path $Out "ready") ""
+        $n = 0
+        while ($true) {
+          $c = $l.AcceptTcpClient()
+          try {
+            $s = $c.GetStream(); $s.ReadTimeout = 5000
+            $buf = New-Object byte[] 65536; $ms = New-Object IO.MemoryStream; $hdrEnd = -1
+            while ($hdrEnd -lt 0) {
+              $r = $s.Read($buf, 0, $buf.Length); if ($r -le 0) { break }; $ms.Write($buf, 0, $r)
+              $hdrEnd = [Text.Encoding]::ASCII.GetString($ms.ToArray()).IndexOf("`r`n`r`n")
+            }
+            if ($hdrEnd -lt 0) { $c.Close(); continue }
+            $head = [Text.Encoding]::ASCII.GetString($ms.ToArray(), 0, $hdrEnd)
+            $cl = 0; if ($head -match "(?im)^Content-Length:\s*(\d+)") { $cl = [int]$Matches[1] }
+            while ($ms.Length -lt $hdrEnd + 4 + $cl) { $r = $s.Read($buf, 0, $buf.Length); if ($r -le 0) { break }; $ms.Write($buf, 0, $r) }
+            $all = $ms.ToArray(); $n++
+            $lines = $head -split "`r`n"
+            $info = ($lines | Where-Object { $_ -match "^(Host|User-Agent):" }) -join " | "
+            Add-Content (Join-Path $Out "requests.log") "$($lines[0]) | $info | body $($all.Length - $hdrEnd - 4) bytes"
+            $bodyLen = $all.Length - $hdrEnd - 4
+            $body = New-Object byte[] $bodyLen
+            if ($bodyLen -gt 0) { [Array]::Copy($all, $hdrEnd + 4, $body, 0, $bodyLen) }
+            [IO.File]::WriteAllBytes((Join-Path $Out "body-$n.bin"), $body)
+            $path = ($lines[0] -split " ")[1] -replace "\?.*$", ""
+            $reply = if ($map.ContainsKey($path)) { $map[$path] } else { "ok" }
+            $rb = [Text.Encoding]::ASCII.GetBytes($reply)
+            $hb = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: text/plain`r`nContent-Length: $($rb.Length)`r`nConnection: close`r`n`r`n")
+            $s.Write($hb, 0, $hb.Length); $s.Write($rb, 0, $rb.Length)
+          } catch { } finally { $c.Close() }
+        }
+        '@
+        Set-Content "$d\responses.json" '{"/tasks": "whoami"}'
+        $lp = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$d\listener.ps1`" -Port #{port} -Out `"$d\rx`"" -PassThru -WindowStyle Hidden
+        Set-Content "$d\listener.pid" $lp.Id
+        foreach ($i in 1..40) { if (Test-Path "$d\rx\ready") { break }; Start-Sleep -Milliseconds 250 }
+        if (-not (Test-Path "$d\rx\ready")) { Write-Error "the test listener did not start"; exit 1 }
+
+        $ran = 0
+        foreach ($i in 1..3) {
+          try { $cmd = (Invoke-WebRequest -Uri "http://127.0.0.1:#{port}/tasks" -UseBasicParsing -TimeoutSec 10).Content.Trim() } catch { break }
+          if (@("whoami", "hostname") -contains $cmd) { Write-Output "task ${i}: $cmd -> $(& $cmd)"; $ran++ } else { Write-Output "unexpected task '$cmd' not run" }
+          Start-Sleep -Seconds #{interval}
+        }
+        Stop-Process -Id (Get-Content "$d\listener.pid") -Force -ErrorAction SilentlyContinue
+
+        Get-Content "$d\rx\requests.log"
+        if ($ran -ne 3) { exit 1 }
+        if (Select-String -Path "$d\rx\requests.log" -Pattern "^POST" -Quiet) { Write-Error "something was sent back"; exit 1 }
+        exit 0
+    success_criteria: Three polls fetch and run the command, and no request carries data back.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1102.003"
+        Get-ChildItem $d -Filter *.pid -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id (Get-Content $_.FullName) -Force -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 1
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        $d = "$env:TEMP\simtest-T1102.003"
+        if (Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*$d*" }) { exit 1 }
+        if (Test-Path $d) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: 'Scripts and unusual processes (PowerShell, python, curl, sh) making regular HTTP requests to one
+        host, fetching instructions and acting on them, especially with odd user agents, fixed intervals or encoded
+        parameters. On the network: beacon timing, small regular requests and data in URLs or bodies that doesn''t
+        fit the claimed application.'
+      false_positives: Update checkers, monitoring agents and developer tools poll services too. Scripting engines
+        doing it on a schedule, to hosts nobody else contacts, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1102/003/
+  - id: 85906a8d-62e0-5c3b-8ae4-afca4b9ed353
+    name: Commands polled from a web page and run, with nothing sent back (Linux, macOS)
+    description: Polls a web page for a command three times and runs it, but never sends anything back, the one-way
+      pattern of implants that take orders from a web service and report elsewhere or not at all. The page is served
+      by the test's own listener on 127.0.0.1 and its command is a harmless identity check.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      port:
+        description: Port on 127.0.0.1 for the test's own listener (nothing else should use it).
+        type: integer
+        default: 18202
+      interval:
+        description: Seconds between polls.
+        type: integer
+        default: 2
+    dependencies:
+      - check: command -v python3 >/dev/null 2>&1 && command -v curl >/dev/null 2>&1
+        shell: sh
+        description: python3 (for the test's local listener) and curl are installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1102.003
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        cat > "$d/listener.py" <<'PYEOF'
+        import http.server, json, os, sys
+        port, out = int(sys.argv[1]), sys.argv[2]
+        os.makedirs(out, exist_ok=True)
+        resp_file = os.path.join(os.path.dirname(out), "responses.json")
+        responses = json.load(open(resp_file)) if os.path.exists(resp_file) else {}
+        count = [0]
+        class H(http.server.BaseHTTPRequestHandler):
+            def _handle(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(n) if n else b""
+                count[0] += 1
+                with open(os.path.join(out, "requests.log"), "a") as f:
+                    f.write("%s %s | Host: %s | User-Agent: %s | body %d bytes\n" % (
+                        self.command, self.path, self.headers.get("Host"), self.headers.get("User-Agent"), len(body)))
+                with open(os.path.join(out, "body-%d.bin" % count[0]), "wb") as f:
+                    f.write(body)
+                reply = str(responses.get(self.path.split("?")[0], "ok")).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(reply)))
+                self.end_headers()
+                self.wfile.write(reply)
+            do_GET = do_POST = do_PUT = _handle
+            def log_message(self, *args):
+                pass
+        server = http.server.HTTPServer(("127.0.0.1", port), H)
+        open(os.path.join(out, "ready"), "w").close()
+        server.serve_forever()
+        PYEOF
+        printf '%s' '{"/tasks": "id"}' > "$d/responses.json"
+        ( python3 "$d/listener.py" "#{port}" "$d/rx" > "$d/rx.log" 2>&1 < /dev/null & echo $! > "$d/listener.pid" )
+        i=0; while [ ! -f "$d/rx/ready" ] && [ $i -lt 40 ]; do sleep 0.25; i=$((i+1)); done
+        [ -f "$d/rx/ready" ] || { echo "the test listener did not start"; cat "$d/rx.log"; exit 1; }
+
+        ran=0
+        for i in 1 2 3; do
+          cmd=$(curl -fsS --max-time 10 "http://127.0.0.1:#{port}/tasks") || break
+          case "$cmd" in id|whoami|hostname) echo "task $i: $cmd -> $($cmd)"; ran=$((ran+1)) ;; *) echo "unexpected task '$cmd' not run" ;; esac
+          sleep #{interval}
+        done
+        kill "$(cat "$d/listener.pid")" 2>/dev/null
+
+        cat "$d/rx/requests.log"
+        [ "$ran" -eq 3 ] || exit 1
+        grep -q POST "$d/rx/requests.log" && { echo "something was sent back"; exit 1; }
+        exit 0
+    success_criteria: Three polls fetch and run the command, and no request carries data back.
+    cleanup:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1102.003
+        for f in "$d"/*.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
+        sleep 1
+        rm -rf "$d"
+      verify: '[ ! -e /tmp/simtest-T1102.003 ]'
+    analyst_notes:
+      triage: 'Scripts and unusual processes (PowerShell, python, curl, sh) making regular HTTP requests to one
+        host, fetching instructions and acting on them, especially with odd user agents, fixed intervals or encoded
+        parameters. On the network: beacon timing, small regular requests and data in URLs or bodies that doesn''t
+        fit the claimed application.'
+      false_positives: Update checkers, monitoring agents and developer tools poll services too. Scripting engines
+        doing it on a schedule, to hosts nobody else contacts, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1102/003/
