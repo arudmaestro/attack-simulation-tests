@@ -1,0 +1,132 @@
+attack_technique: T1674
+display_name: Input Injection
+tactics:
+  - execution
+description: Adversaries inject keystrokes or other input into applications, through APIs that synthesise input
+  or through malicious USB HID devices, to run commands or change settings as the user.
+defenses:
+  - Device control for new HID keyboards; requiring approval before new keyboards work.
+  - Limiting which apps hold Accessibility permission on macOS.
+tests:
+  - id: 01319dbe-6804-56a2-b383-7f442f97039a
+    name: Keystrokes injected with SendKeys into a window the test opens
+    description: Opens a small text window, makes sure it is the foreground window, and types into it with System.Windows.Forms.SendKeys,
+      the way malware and malicious HID devices inject keystrokes. The test checks the window received the text and
+      refuses to type if another window has the focus.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      text:
+        description: Text to type (letters and digits only, so SendKeys reads it literally).
+        type: string
+        default: simtestinjected123
+    dependencies:
+      - check: $sid = (Get-Process -Id $PID).SessionId; if ($sid -ne 0 -and (Get-Process explorer -ErrorAction SilentlyContinue
+          | Where-Object { $_.SessionId -eq $sid })) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session
+    execute:
+      shell: powershell
+      command: |
+        Add-Type -AssemblyName System.Windows.Forms
+        Add-Type -TypeDefinition @'
+        using System;
+        using System.Runtime.InteropServices;
+        public static class SimTestFg { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }
+        '@
+        $f = New-Object Windows.Forms.Form; $f.Text = "SimTest input injection"; $f.TopMost = $true; $f.Width = 500; $f.Height = 150
+        $t = New-Object Windows.Forms.TextBox; $t.Multiline = $true; $t.Dock = "Fill"; $f.Controls.Add($t)
+        $f.Show(); [Windows.Forms.Application]::DoEvents()
+        [SimTestFg]::SetForegroundWindow($f.Handle) | Out-Null; $f.Activate(); $t.Focus() | Out-Null
+        foreach ($i in 1..10) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 200 }
+        if ([SimTestFg]::GetForegroundWindow() -ne $f.Handle) { $f.Close(); Write-Error "the test window is not in the foreground; not typing into another window"; exit 1 }
+        [Windows.Forms.SendKeys]::SendWait("#{text}")
+        foreach ($i in 1..5) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 200 }
+        $got = $t.Text
+        $f.Close()
+        Write-Output "text received by the window: $got"
+        if ($got -ne "#{text}") { exit 1 }
+        exit 0
+    success_criteria: The test window receives exactly the injected text.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Synthetic keystrokes from processes other than the keyboard driver: SendKeys/SendInput/keybd_event
+        from scripting engines, osascript ''keystroke'' through System Events, xdotool type; Rubber Ducky or other
+        HID devices appearing as new keyboards and typing quickly.'
+      false_positives: Accessibility, automation and remote-support tools inject input; scripting engines typing into
+        other apps are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1674/
+
+  - id: 237add82-2463-5b41-83d9-901f51a8df46
+    name: Keystrokes injected with osascript into a TextEdit document the test opens
+    description: Opens a new TextEdit document, checks TextEdit is frontmost, and types into it through System Events,
+      the way macOS malware injects input. macOS requires Accessibility permission for this; without it, the attempt
+      is reported as blocked. The document is closed without saving, and TextEdit quit if the test started it.
+    source:
+      type: original
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      text:
+        description: Text to type.
+        type: string
+        default: simtestinjected123
+    execute:
+      shell: sh
+      command: |
+        running=$(osascript -e 'application "TextEdit" is running')
+        echo "$running" > /tmp/simtest-T1674-textedit-was-running
+        osascript -e 'tell application "TextEdit" to make new document' -e 'tell application "TextEdit" to activate' > /dev/null || exit 1
+        sleep 1
+        front=$(osascript -e 'tell application "System Events" to get name of first application process whose frontmost is true')
+        [ "$front" = "TextEdit" ] || { echo "TextEdit is not frontmost ($front); not typing into another app"; exit 1; }
+        if ! err=$(osascript -e 'tell application "System Events" to keystroke "#{text}"' 2>&1); then
+          echo "$err"
+          echo "keystroke injection has been blocked by macOS (no Accessibility permission for this process)"
+          exit 1
+        fi
+        sleep 1
+        got=$(osascript -e 'tell application "TextEdit" to get text of front document')
+        echo "text received by the document: $got"
+        [ "$got" = "#{text}" ] || exit 1
+      timeout_seconds: 90
+    success_criteria: The TextEdit document receives exactly the injected text.
+    cleanup:
+      shell: sh
+      command: |
+        osascript -e 'tell application "TextEdit" to if (count of documents) > 0 then close (every document whose text is "#{text}") saving no' > /dev/null 2>&1
+        if [ "$(cat /tmp/simtest-T1674-textedit-was-running 2>/dev/null)" = "false" ]; then osascript -e 'tell application "TextEdit" to quit saving no' > /dev/null 2>&1; fi
+        rm -f /tmp/simtest-T1674-textedit-was-running
+      verify: |
+        [ ! -e /tmp/simtest-T1674-textedit-was-running ] || exit 1
+        [ "$(osascript -e 'application "TextEdit" is running' 2>/dev/null)" = "true" ] || exit 0
+        [ "$(osascript -e 'tell application "TextEdit" to count (every document whose text is "#{text}")' 2>/dev/null)" = "0" ]
+    analyst_notes:
+      triage: 'Synthetic keystrokes from processes other than the keyboard driver: SendKeys/SendInput/keybd_event
+        from scripting engines, osascript ''keystroke'' through System Events, xdotool type; Rubber Ducky or other
+        HID devices appearing as new keyboards and typing quickly.'
+      false_positives: Accessibility, automation and remote-support tools inject input; scripting engines typing into
+        other apps are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1674/

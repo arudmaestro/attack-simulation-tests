@@ -1,0 +1,72 @@
+attack_technique: T1563.001
+display_name: 'Remote Service Session Hijacking: SSH Hijacking'
+tactics:
+  - lateral-movement
+description: Adversaries hijack another user's SSH session or agent, for example by using their SSH agent socket,
+  to reach other hosts with that user's keys.
+defenses:
+  - No agent forwarding to untrusted hosts; ssh-add -c to confirm each use of a key.
+  - Restricting root access on jump hosts, where agent sockets of many admins live.
+tests:
+  - id: e1e9c830-f625-5173-849b-31f3c4f1db42
+    name: Another session's SSH agent socket found and used to list its keys
+    description: 'Starts an SSH agent holding a throwaway key to play the victim''s session, then, as the attacker,
+      looks for agent sockets (counting the ones under /tmp) and uses the victim''s socket through SSH_AUTH_SOCK to
+      list and use its keys without ever reading the key file: the agent hijacking that lets intruders reach every
+      host the victim''s key opens. Only the test''s own agent is used; set target to try a lab host with it.'
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      target:
+        description: Optional lab host (user@host) to try logging in to with the hijacked agent.
+        type: string
+        default: ''
+    dependencies:
+      - check: command -v ssh-agent >/dev/null 2>&1 && command -v ssh-add >/dev/null 2>&1 && command -v ssh-keygen
+          >/dev/null 2>&1
+        shell: sh
+        description: The OpenSSH client tools are installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1563.001
+        rm -rf "$d"; mkdir -p "$d" && chmod 700 "$d" || exit 1
+        ssh-keygen -q -t ed25519 -N "" -C "simtest-victim-key" -f "$d/victim_key" || exit 1
+        ssh-agent -a "$d/agent.sock" > "$d/agent.env" || exit 1
+        sed -n 's/.*SSH_AGENT_PID=\([0-9]*\).*/\1/p' "$d/agent.env" > "$d/agent.pid"
+        SSH_AUTH_SOCK="$d/agent.sock" ssh-add "$d/victim_key" 2> /dev/null || exit 1
+        rm -f "$d/victim_key"
+        echo "victim agent is holding a key; the key file is gone"
+        echo "agent sockets visible under /tmp: $(find /tmp /private/tmp -maxdepth 3 -type s \( -name 'agent.*' -o -name '*.sock' \) 2>/dev/null | wc -l | tr -d ' ')"
+        keys=$(SSH_AUTH_SOCK="$d/agent.sock" ssh-add -l) || { echo "could not use the agent socket"; exit 1; }
+        echo "keys usable through the hijacked socket: $keys"
+        echo "$keys" | grep -q simtest-victim-key || exit 1
+        if [ -n "#{target}" ]; then
+          SSH_AUTH_SOCK="$d/agent.sock" ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$d/known_hosts" -o ConnectTimeout=10 "#{target}" true && echo "logged in to #{target} with the hijacked agent" || echo "#{target} did not accept the victim key (expected unless you added it there)"
+        fi
+    success_criteria: The victim agent's key is listed and usable through its socket.
+    cleanup:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1563.001
+        [ -f "$d/agent.pid" ] && kill "$(cat "$d/agent.pid")" 2>/dev/null
+        rm -rf "$d"
+      verify: '[ ! -e /tmp/simtest-T1563.001 ]'
+    analyst_notes:
+      triage: Processes setting SSH_AUTH_SOCK to another user's agent socket (root or other users reading /tmp/ssh-*/agent.*
+        or the macOS launchd agent socket), ssh-add -l run against sockets the process doesn't own, and SSH logons
+        from a host using a key whose owner wasn't logged on there.
+      false_positives: Admins sometimes use sudo with agent forwarding; access to another user's socket is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1563/001/

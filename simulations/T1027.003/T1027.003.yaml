@@ -1,0 +1,123 @@
+attack_technique: T1027.003
+display_name: 'Obfuscated Files or Information: Steganography'
+tactics:
+  - stealth
+description: Adversaries hide code or data in images and other media (pixel bits, data after the end marker, metadata)
+  so it passes content filters, and extract it at run time.
+defenses:
+  - Detections on scripts that decode media and execute the result.
+  - Content disarm and reconstruction for images from the internet.
+tests:
+  - id: c9bd6b02-6fc1-5b2a-b669-c67913a73d3f
+    name: PowerShell script hidden in an image's pixel bits and run
+    description: Hides a short PowerShell script in the least significant bits of a generated PNG's blue channel with
+      System.Drawing, then reads it back out of the pixels and runs it with Invoke-Expression, the technique Invoke-PSImage
+      and stego loaders use. The hidden script only prints a marker and runs whoami.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        Add-Type -AssemblyName System.Drawing
+        $d = "$env:TEMP\simtest-T1027.003"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        $payload = [Text.Encoding]::UTF8.GetBytes("Write-Output 'simtest-stego-payload'; whoami")
+        $data = [BitConverter]::GetBytes([int]$payload.Length) + $payload
+        $bmp = New-Object Drawing.Bitmap 64, 64
+        $rnd = New-Object Random 7
+        $bit = 0; $total = $data.Length * 8
+        for ($y = 0; $y -lt 64; $y++) { for ($x = 0; $x -lt 64; $x++) {
+          $r = $rnd.Next(256); $g = $rnd.Next(256); $b = $rnd.Next(256)
+          if ($bit -lt $total) { $v = ($data[[int][Math]::Floor($bit / 8)] -shr ($bit % 8)) -band 1; $b = ($b -band 0xFE) -bor $v; $bit++ }
+          $bmp.SetPixel($x, $y, [Drawing.Color]::FromArgb($r, $g, $b))
+        } }
+        $bmp.Save("$d\holiday.png", [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+        $img = New-Object Drawing.Bitmap "$d\holiday.png"
+        $bits = New-Object Collections.Generic.List[int]
+        for ($y = 0; $y -lt 64; $y++) { for ($x = 0; $x -lt 64; $x++) { $bits.Add($img.GetPixel($x, $y).B -band 1) } }
+        $img.Dispose()
+        $bytes = New-Object byte[] ([Math]::Floor($bits.Count / 8))
+        for ($i = 0; $i -lt $bytes.Length; $i++) { $v = 0; for ($k = 0; $k -lt 8; $k++) { $v = $v -bor ($bits[$i * 8 + $k] -shl $k) }; $bytes[$i] = $v }
+        $len = [BitConverter]::ToInt32($bytes, 0)
+        $script = [Text.Encoding]::UTF8.GetString($bytes, 4, $len)
+        $out = Invoke-Expression $script | Out-String
+        $out
+        if ($out -notmatch "simtest-stego-payload") { exit 1 }
+        exit 0
+    success_criteria: The script decoded from the image's pixels runs and prints simtest-stego-payload.
+    cleanup:
+      shell: powershell
+      command: Remove-Item "$env:TEMP\simtest-T1027.003" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1027.003") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Images with data appended after the PNG IEND or JPEG EOI marker, unusual chunk sizes, scripts that read
+        image pixels (System.Drawing GetPixel, PIL) and then run what they decode (Invoke-Expression, sh). Invoke-PSImage
+        and many loaders hide PowerShell in pixel bits.
+      false_positives: Some image tools append metadata; decoding pixels and executing the result is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/003/
+
+  - id: cfd5fda0-2943-5788-825d-c787372d3d59
+    name: Shell script hidden after a PNG's end marker and run
+    description: Generates a valid PNG, appends a base64 shell payload after its IEND chunk (image viewers ignore
+      it), then carves the payload back out of the image and runs it, the way loaders hide their next stage in pictures.
+      The hidden script only prints a marker and runs id.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v python3 >/dev/null 2>&1
+        shell: sh
+        description: python3 is installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1027.003
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        python3 - "$d/holiday.png" <<'PYEOF' || exit 1
+        import base64, random, struct, sys, zlib
+        def chunk(t, data): return struct.pack(">I", len(data)) + t + data + struct.pack(">I", zlib.crc32(t + data) & 0xffffffff)
+        random.seed(7); w = h = 32
+        raw = b"".join(b"\x00" + bytes(random.randrange(256) for _ in range(w * 3)) for _ in range(h))
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+        payload = base64.b64encode(b"echo simtest-stego-payload; id\n")
+        open(sys.argv[1], "wb").write(png + b"SIMSTEG" + payload)
+        PYEOF
+        file "$d/holiday.png" 2>/dev/null
+        python3 -c "import sys; b=open(sys.argv[1],'rb').read(); print(b[b.index(b'IEND')+8:].split(b'SIMSTEG',1)[1].decode())" "$d/holiday.png" > "$d/carved.b64" || exit 1
+        out=$( (base64 -d < "$d/carved.b64" 2>/dev/null || base64 -D < "$d/carved.b64") | sh)
+        echo "$out"
+        echo "$out" | grep -q simtest-stego-payload || exit 1
+    success_criteria: The payload carved from the image runs and prints simtest-stego-payload.
+    cleanup:
+      shell: sh
+      command: rm -rf /tmp/simtest-T1027.003
+      verify: '[ ! -e /tmp/simtest-T1027.003 ]'
+    analyst_notes:
+      triage: Images with data appended after the PNG IEND or JPEG EOI marker, unusual chunk sizes, scripts that read
+        image pixels (System.Drawing GetPixel, PIL) and then run what they decode (Invoke-Expression, sh). Invoke-PSImage
+        and many loaders hide PowerShell in pixel bits.
+      false_positives: Some image tools append metadata; decoding pixels and executing the result is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1027/003/

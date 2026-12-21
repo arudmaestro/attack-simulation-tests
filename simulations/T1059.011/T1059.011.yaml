@@ -1,0 +1,50 @@
+attack_technique: T1059.011
+display_name: 'Command and Scripting Interpreter: Lua'
+tactics:
+  - execution
+description: Adversaries run Lua scripts, through standalone interpreters or Lua engines embedded in other software,
+  to execute commands and implant logic.
+defenses:
+  - Application control for interpreters that aren't needed on a host.
+tests:
+  - id: d571c1e8-6c54-5a95-bd3c-0d5af5f52662
+    name: Commands run from a Lua one-liner
+    description: Runs a Lua interpreter (lua, lua5.x or luajit) with a script that starts a shell command through
+      io.popen and prints its output, the way Lua-based malware and implants embedded in other software execute commands.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: for c in lua lua5.4 lua5.3 lua5.2 lua5.1 luajit; do command -v "$c" >/dev/null 2>&1 && exit 0; done;
+          exit 1
+        shell: sh
+        description: A Lua interpreter is installed
+    execute:
+      shell: sh
+      command: |
+        for c in lua lua5.4 lua5.3 lua5.2 lua5.1 luajit; do if command -v "$c" >/dev/null 2>&1; then l="$c"; break; fi; done
+        [ -n "$l" ] || { echo "no Lua interpreter found"; exit 1; }
+        out=$("$l" -e 'local h = io.popen("id"); local r = h:read("*a"); h:close(); print("simtest-lua " .. _VERSION .. " ran: " .. r)' 2>&1)
+        echo "$out"
+        echo "$out" | grep -q simtest-lua || exit 1
+    success_criteria: The Lua interpreter runs id through io.popen and prints simtest-lua.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Lua interpreters (lua, luajit) started by unusual parents or with -e scripts, and Lua engines embedded
+        in other software (games, network devices, Nmap NSE, Neovim) spawning shells through os.execute or io.popen.
+      false_positives: Developers, Neovim and some games run Lua; shells spawned from Lua outside those contexts are
+        the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1059/011/

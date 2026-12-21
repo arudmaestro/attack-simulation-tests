@@ -1,0 +1,52 @@
+attack_technique: T1564.009
+display_name: 'Hide Artifacts: Resource Forking'
+tactics:
+  - stealth
+description: Adversaries hide code in resource forks of files on macOS, which most tools and users never look at,
+  and extract it when needed.
+defenses:
+  - Scanning extended attributes and resource forks, not just data forks.
+  - Alerting on execution of files freshly written from ..namedfork/rsrc reads.
+tests:
+  - id: 7b0f8d1d-6359-598a-bc17-341717405399
+    name: Payload hidden in a file's resource fork and run from there
+    description: 'Writes a small shell payload into the resource fork of an innocent-looking text file (file/..namedfork/rsrc,
+      stored as the com.apple.ResourceFork attribute), deletes the original, then pulls the payload back out and runs
+      it: the way macOS malware such as Bundlore hides code where Finder and most tools don''t look.'
+    source:
+      type: original
+    platforms:
+      - macos
+    privilege: user
+    prevalence: rare
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1564.009
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        echo "Quarterly figures" > "$d/report.txt"
+        printf '#!/bin/sh\necho simtest-resource-fork-payload "$(id -un)"\n' > "$d/payload.sh"
+        cat "$d/payload.sh" > "$d/report.txt/..namedfork/rsrc" || exit 1
+        rm -f "$d/payload.sh"
+        echo "data fork: $(cat "$d/report.txt") | resource fork bytes: $(wc -c < "$d/report.txt/..namedfork/rsrc" | tr -d ' ')"
+        xattr -l "$d/report.txt" | head -n 3
+        cat "$d/report.txt/..namedfork/rsrc" > "$d/.helper" && chmod +x "$d/.helper" || exit 1
+        "$d/.helper" | grep simtest-resource-fork-payload || exit 1
+    success_criteria: The payload is stored in the resource fork, extracted and run.
+    cleanup:
+      shell: sh
+      command: rm -rf /tmp/simtest-T1564.009
+      verify: '[ ! -e /tmp/simtest-T1564.009 ]'
+    analyst_notes:
+      triage: Files carrying com.apple.ResourceFork attributes with executable content (xattr -l, ls -l@), reads of
+        ..namedfork/rsrc paths, and scripts writing extracted forks to hidden files and running them.
+      false_positives: Some legacy macOS files have resource forks (fonts, old documents); executable content in them
+        is the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/009/

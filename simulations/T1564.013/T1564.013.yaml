@@ -1,0 +1,58 @@
+attack_technique: T1564.013
+display_name: 'Hide Artifacts: Bind Mounts'
+tactics:
+  - stealth
+description: Adversaries use bind mounts to hide files, folders or processes (by mounting over /proc entries), so
+  normal listings don't show them.
+defenses:
+  - Monitoring mount syscalls and bind mounts outside container runtimes.
+  - Integrity checks that read the filesystem below the mount layer.
+tests:
+  - id: a61d59b9-e7cc-5cbd-904c-d56cc65b42a1
+    name: Folder contents hidden by bind-mounting an empty folder over them
+    description: 'Puts a payload in a folder and bind-mounts an empty folder over it, so ls, find and file scanners
+      walking the tree see nothing, while the payload stays on disk underneath: the way Linux malware hides its files.
+      The mount is listed in /proc/self/mountinfo, which is how defenders find it; cleanup unmounts and deletes.'
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v mount >/dev/null 2>&1 && [ -r /proc/self/mountinfo ]
+        shell: sh
+        description: mount and /proc are available
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1564.013
+        rm -rf "$d"; mkdir -p "$d/hidden" "$d/empty" || exit 1
+        printf '#!/bin/sh\n# simtest hidden payload\n' > "$d/hidden/.update-helper"
+        mount --bind "$d/empty" "$d/hidden" || exit 1
+        seen=$(ls -A "$d/hidden" | wc -l | tr -d ' ')
+        echo "entries visible in $d/hidden after the bind mount: $seen"
+        grep " $d/hidden " /proc/self/mountinfo
+        [ "$seen" -eq 0 ] && grep -q " $d/hidden " /proc/self/mountinfo || exit 1
+    success_criteria: The folder looks empty while the bind mount is in place.
+    cleanup:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1564.013
+        umount "$d/hidden" 2>/dev/null
+        rm -rf "$d"
+      verify: '! grep -q " /tmp/simtest-T1564.013/" /proc/self/mountinfo && [ ! -e /tmp/simtest-T1564.013 ]'
+    analyst_notes:
+      triage: mount --bind or mount -o bind run by hand, especially over /proc/<pid>, system folders or folders with
+        executables; bind mounts in /proc/self/mountinfo whose source is a temp or empty folder; tools such as unhide
+        or comparing directory listings with raw disk reads.
+      false_positives: Containers and chroots use bind mounts heavily; bind mounts on hosts outside container runtimes
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/013/

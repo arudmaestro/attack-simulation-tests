@@ -271,7 +271,7 @@ class Runner:
 
             # Tests that print credentials (Mimikatz, pypykatz, lsassy...) never have their output stored.
             if t.data.get("sensitive_output"):
-                res["stdout"] = f"[not stored: this test prints credential material ({len(out.stdout)} characters)]"
+                res["stdout"] = f"[not stored: this test prints secrets or private data ({len(out.stdout)} characters)]"
                 res["stderr"] = f"[not stored: {len(out.stderr)} characters]" if out.stderr else ""
 
         # Cleanup -----------------------------------------------------------

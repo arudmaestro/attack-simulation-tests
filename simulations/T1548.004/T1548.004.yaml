@@ -1,0 +1,49 @@
+attack_technique: T1548.004
+display_name: 'Abuse Elevation Control Mechanism: Elevated Execution with Prompt'
+tactics:
+  - privilege-escalation
+description: Adversaries call macOS authorization APIs (AuthorizationExecuteWithPrivileges, osascript 'with administrator
+  privileges') to show a legitimate-looking password prompt and run their code as root once the user approves.
+defenses:
+  - User training on unexpected password prompts; MDM-managed privilege elevation instead of local admin.
+  - Alerting on osascript elevation with custom prompt text.
+tests:
+  - id: 07b2b491-bc0c-54af-9300-f121f1dd51de
+    name: Fake installer prompt that asks for an administrator password (guided)
+    description: Shows the macOS administrator password prompt from osascript with a custom message, as malware does
+      to get the user to approve root execution ('do shell script ... with administrator privileges', the modern form
+      of AuthorizationExecuteWithPrivileges). The command that runs as root only records its user. A person has to
+      enter the password, so this is a guided test.
+    source:
+      type: original
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: manual
+      command: |
+        1. In Terminal, run:
+           osascript -e 'do shell script "id -un > /private/tmp/simtest-elevated-prompt.txt" with administrator privileges with prompt "SimTest Updater needs to install a helper tool."'
+        2. Note that the prompt names osascript or Terminal, not the application it claims to be.
+        3. Enter an administrator's password and click OK.
+        4. Run: cat /private/tmp/simtest-elevated-prompt.txt
+    success_criteria: 'The file contains root: the command ran with administrator privileges after the prompt.'
+    cleanup:
+      shell: sh
+      command: rm -f /private/tmp/simtest-elevated-prompt.txt 2>/dev/null || sudo -n rm -f /private/tmp/simtest-elevated-prompt.txt
+      verify: '[ ! -e /private/tmp/simtest-elevated-prompt.txt ]'
+    analyst_notes:
+      triage: osascript with 'with administrator privileges' and a custom 'with prompt' text, security_authtrampoline
+        running commands, and authorization prompts started by scripts or apps from Downloads or temp folders. Infostealers
+        (Atomic, Cuckoo) use this to get the password and root at once.
+      false_positives: Some installers and admin scripts use it; prompts from unsigned apps or scripts outside managed
+        tooling are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1548/004/

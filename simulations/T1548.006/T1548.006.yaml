@@ -1,0 +1,57 @@
+attack_technique: T1548.006
+display_name: 'Abuse Elevation Control Mechanism: TCC Manipulation'
+tactics:
+  - privilege-escalation
+description: Adversaries manipulate or abuse macOS Transparency, Consent and Control (TCC) to gain privacy permissions
+  (Full Disk Access, camera, screen recording) without the user granting them.
+defenses:
+  - Keeping SIP on, which protects the system TCC database.
+  - Limiting which apps hold Full Disk Access; alerting on TCC.db access by shells and scripts.
+tests:
+  - id: 5a46e19e-5a5c-532c-b9c3-72282fb02af5
+    name: User TCC database read to see which apps hold privacy permissions
+    description: Queries the current user's TCC database (~/Library/Application Support/com.apple.TCC/TCC.db) with
+      sqlite3 to list which apps have been granted privacy permissions, the first step of TCC abuse (finding an app
+      with Full Disk Access or camera rights to piggy-back on, or a database to tamper with when protections are off).
+      macOS only allows this with Full Disk Access; when it refuses, the test reports the read as blocked by TCC.
+      The permission list is not stored in reports.
+    source:
+      type: original
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v sqlite3 >/dev/null 2>&1
+        shell: sh
+        description: sqlite3 is available
+    execute:
+      shell: sh
+      command: |
+        db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+        [ -e "$db" ] || { echo "no user TCC database found"; exit 1; }
+        if ! out=$(sqlite3 -readonly "$db" "SELECT service, client, auth_value FROM access ORDER BY service LIMIT 50;" 2>&1); then
+          echo "$out"
+          echo "reading the TCC database has been blocked by TCC (this process lacks Full Disk Access)"
+          exit 1
+        fi
+        echo "$out"
+        echo "permission entries read: $(echo "$out" | grep -c '|')"
+    sensitive_output: true
+    success_criteria: The TCC database is read and its permission entries listed.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Processes other than tccd opening TCC.db (user or /Library/Application Support/com.apple.TCC), sqlite3
+        run against it, tccutil reset by scripts, and apps gaining permissions without a user prompt.
+      false_positives: Security and MDM tools read TCC databases with Full Disk Access; shells and scripts doing it
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1548/006/

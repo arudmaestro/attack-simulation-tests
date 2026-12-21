@@ -1,0 +1,102 @@
+attack_technique: T1678
+display_name: Delay Execution
+tactics:
+  - stealth
+description: Adversaries delay execution (sleeps, timers, waiting on events) so their payload runs after automated
+  analysis has finished.
+defenses:
+  - Sandboxes that accelerate or hook sleeps; endpoint detection that doesn't depend on short observation windows.
+tests:
+  - id: 07ac88af-4d24-5d74-bdd7-b3900ef69b0c
+    name: Payload run after delays with waitfor and Start-Sleep
+    description: Waits with waitfor.exe /t (a signal that never comes) and then with Start-Sleep in a child PowerShell
+      before running a harmless command, two delay methods malware uses to outlast sandbox analysis. The test checks
+      the delays actually happened.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      seconds:
+        description: Length of each delay in seconds.
+        type: integer
+        default: 5
+    execute:
+      shell: powershell
+      command: |
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        waitfor.exe /t #{seconds} simtest-never-signalled 2>$null | Out-Null
+        $t1 = $sw.Elapsed.TotalSeconds
+        $out = powershell.exe -NoProfile -Command "Start-Sleep -Seconds #{seconds}; whoami" | Out-String
+        $t2 = $sw.Elapsed.TotalSeconds
+        Write-Output ("waitfor delay: {0:N1}s; then Start-Sleep and payload: {1:N1}s; payload output: {2}" -f $t1, ($t2 - $t1), $out.Trim())
+        if ($t1 -lt #{seconds} - 1 -or ($t2 - $t1) -lt #{seconds} - 1 -or -not $out.Trim()) { exit 1 }
+        exit 0
+    success_criteria: Both delays last at least the requested time and the payload runs after them.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Commands that wait before acting: waitfor /t, timeout, ping -n with a large count, Start-Sleep or sleep
+        with long values in scripts launched by documents or scheduled tasks, then a payload. Sandboxes with short
+        run times miss what happens after the delay.'
+      false_positives: Scripts legitimately wait for services; waits right before payload execution from unusual parents
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1678/
+
+  - id: e522a7a5-7b63-512b-a7f5-794a43994588
+    name: Payload run after a delay with sleep in a detached shell
+    description: Starts a detached shell that sleeps before running a harmless command, the way droppers delay their
+      next stage to outlast sandbox analysis, and checks the command ran only after the delay.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      seconds:
+        description: Length of the delay in seconds.
+        type: integer
+        default: 5
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1678
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        start=$(date +%s)
+        ( nohup sh -c "sleep #{seconds}; id > '$d/ran.txt'; date +%s > '$d/ran-at.txt'" > /dev/null 2>&1 < /dev/null & )
+        i=0; while [ ! -s "$d/ran-at.txt" ] && [ $i -lt $(( #{seconds} + 20 )) ]; do sleep 1; i=$((i+1)); done
+        [ -s "$d/ran-at.txt" ] || { echo "the delayed payload did not run"; exit 1; }
+        waited=$(( $(cat "$d/ran-at.txt") - start ))
+        echo "payload ran after ${waited}s: $(cat "$d/ran.txt")"
+        [ "$waited" -ge #{seconds} ] || exit 1
+    success_criteria: The payload runs only after the delay.
+    cleanup:
+      shell: sh
+      command: rm -rf /tmp/simtest-T1678
+      verify: '[ ! -e /tmp/simtest-T1678 ]'
+    analyst_notes:
+      triage: 'Commands that wait before acting: waitfor /t, timeout, ping -n with a large count, Start-Sleep or sleep
+        with long values in scripts launched by documents or scheduled tasks, then a payload. Sandboxes with short
+        run times miss what happens after the delay.'
+      false_positives: Scripts legitimately wait for services; waits right before payload execution from unusual parents
+        are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1678/

@@ -1,0 +1,108 @@
+attack_technique: T1480.001
+display_name: 'Execution Guardrails: Environmental Keying'
+tactics:
+  - stealth
+description: Adversaries encrypt payloads with keys derived from the target environment (host name, domain, user,
+  hardware IDs) so they only run on the intended victims and reveal nothing in sandboxes.
+defenses:
+  - Analysing samples in environments that mirror the target (detonation with real domain names).
+  - Endpoint detections on decrypt-then-execute behaviour rather than payload content.
+tests:
+  - id: ccdbff4a-71d4-5e72-84c9-38ddf50c9321
+    name: PowerShell payload that decrypts only with a key derived from this host and domain
+    description: 'Encrypts a small PowerShell payload with AES under a key derived from this computer''s name and
+      domain, then runs the keyed loader twice: with the real environment it decrypts and runs the payload, with a
+      different computer name it can''t, which is how keyed malware stays inert in sandboxes.'
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        function KeyFor($c, $dom) { (New-Object Security.Cryptography.SHA256Managed).ComputeHash([Text.Encoding]::UTF8.GetBytes("$c|$dom")) }
+        $iv = (New-Object Byte[] 16); (New-Object Random 7).NextBytes($iv)
+        $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = KeyFor $env:COMPUTERNAME $env:USERDOMAIN; $aes.IV = $iv
+        $p = [Text.Encoding]::UTF8.GetBytes("Write-Output 'simtest-keyed-payload ran on $env:COMPUTERNAME'")
+        $blob = $aes.CreateEncryptor().TransformFinalBlock($p, 0, $p.Length)
+        function Loader($c, $dom) {
+          $a = [Security.Cryptography.Aes]::Create(); $a.Key = KeyFor $c $dom; $a.IV = $iv
+          try { [Text.Encoding]::UTF8.GetString($a.CreateDecryptor().TransformFinalBlock($blob, 0, $blob.Length)) } catch { $null }
+        }
+        $wrong = Loader "SANDBOX-HOST-01" $env:USERDOMAIN
+        if ($wrong -and $wrong -match "simtest-keyed-payload") { Write-Error "the payload decrypted on the wrong host"; exit 1 }
+        Write-Output "with computer name SANDBOX-HOST-01: payload stays encrypted"
+        $out = Invoke-Expression (Loader $env:COMPUTERNAME $env:USERDOMAIN) | Out-String
+        Write-Output "with the real computer name: $out"
+        if ($out -notmatch "simtest-keyed-payload") { exit 1 }
+        exit 0
+    success_criteria: The payload decrypts and runs only with the real host's values.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Scripts that hash host-specific values (hostname, domain, username, volume serial) and use the result
+        as a decryption key before running code; sandboxes see payloads that do nothing. The decryption-then-execute
+        pattern on the endpoint is the detection point.
+      false_positives: Licensing code ties software to hosts in similar ways; decrypt-and-execute in scripts is the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1480/001/
+
+  - id: ab7ed927-786e-589b-9d1a-a6350774be22
+    name: Payload that decrypts only with a key derived from this host's name and user
+    description: 'Encrypts a small payload with AES under a key derived from this host''s name and user, then runs
+      the keyed loader twice: with the real environment it decrypts and runs the payload, with a different host name
+      it can''t, which is how keyed malware stays inert in sandboxes and on hosts it wasn''t built for.'
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v openssl >/dev/null 2>&1
+        shell: sh
+        description: openssl is installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1480.001
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        h() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -c1-64; else shasum -a 256 | cut -c1-64; fi; }
+        key=$(printf '%s|%s' "$(hostname)" "$(id -un)" | h); iv=$(printf 'simtest-iv' | h | cut -c1-32)
+        printf 'echo simtest-keyed-payload ran on %s\n' "$(hostname)" | openssl enc -aes-256-cbc -K "$key" -iv "$iv" > "$d/payload.bin" || exit 1
+        loader() { k=$(printf '%s|%s' "$1" "$2" | h); openssl enc -d -aes-256-cbc -K "$k" -iv "$iv" < "$d/payload.bin" 2>/dev/null; }
+        if loader "sandbox-host-01" "$(id -un)" | grep -q simtest-keyed-payload; then echo "the payload decrypted on the wrong host"; exit 1; fi
+        echo "with host name sandbox-host-01: payload stays encrypted"
+        out=$(loader "$(hostname)" "$(id -un)" | sh)
+        echo "with the real host name: $out"
+        echo "$out" | grep -q simtest-keyed-payload || exit 1
+    success_criteria: The payload decrypts and runs only with the real host's values.
+    cleanup:
+      shell: sh
+      command: rm -rf /tmp/simtest-T1480.001
+      verify: '[ ! -e /tmp/simtest-T1480.001 ]'
+    analyst_notes:
+      triage: Scripts that hash host-specific values (hostname, domain, username, volume serial) and use the result
+        as a decryption key before running code; sandboxes see payloads that do nothing. The decryption-then-execute
+        pattern on the endpoint is the detection point.
+      false_positives: Licensing code ties software to hosts in similar ways; decrypt-and-execute in scripts is the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1480/001/

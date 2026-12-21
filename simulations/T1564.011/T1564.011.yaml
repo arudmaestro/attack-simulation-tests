@@ -1,0 +1,53 @@
+attack_technique: T1564.011
+display_name: 'Hide Artifacts: Ignore Process Interrupts'
+tactics:
+  - stealth
+description: Adversaries make their processes ignore interrupt and hangup signals (nohup, signal traps) so they
+  keep running after the session ends or when someone tries to stop them gently.
+defenses:
+  - Endpoint tooling that can kill processes forcibly and records why they survived other signals.
+tests:
+  - id: e062e538-ace8-509a-a62a-b337432f1654
+    name: Process started with nohup that ignores hangup, interrupt and terminate signals
+    description: Starts a background loop under nohup that ignores SIGHUP, SIGINT and SIGTERM, sends it all three,
+      and shows it is still running (only SIGKILL stops it), the way implants survive logouts and polite kill attempts.
+      The test kills it with SIGKILL at the end.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1564.011
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        ( nohup sh -c 'trap "" HUP INT TERM; while true; do sleep 1; done' > /dev/null 2>&1 < /dev/null & echo $! > "$d/loop.pid" )
+        sleep 1
+        pid=$(cat "$d/loop.pid")
+        for s in HUP INT TERM; do kill -s "$s" "$pid" 2>/dev/null; echo "sent SIG$s"; done
+        sleep 1
+        if kill -0 "$pid" 2>/dev/null; then echo "process $pid is still running after SIGHUP, SIGINT and SIGTERM"; else echo "the process stopped"; exit 1; fi
+        kill -KILL "$pid" 2>/dev/null
+    success_criteria: The process survives SIGHUP, SIGINT and SIGTERM.
+    cleanup:
+      shell: sh
+      command: |
+        [ -f /tmp/simtest-T1564.011/loop.pid ] && kill -KILL "$(cat /tmp/simtest-T1564.011/loop.pid)" 2>/dev/null
+        rm -rf /tmp/simtest-T1564.011
+      verify: '[ ! -e /tmp/simtest-T1564.011 ]'
+    analyst_notes:
+      triage: nohup, setsid, disown and trap '' HUP/TERM in scripts started from interactive or web-server sessions;
+        processes that keep running after their session ended and ignore TERM during incident response.
+      false_positives: Admins run long jobs under nohup or tmux; unknown binaries and scripts in temp folders doing
+        it are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1564/011/

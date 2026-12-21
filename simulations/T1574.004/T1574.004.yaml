@@ -1,0 +1,80 @@
+attack_technique: T1574.004
+display_name: 'Hijack Execution Flow: Dylib Hijacking'
+tactics:
+  - execution
+  - stealth
+description: Adversaries plant a malicious dylib where a macOS application looks for libraries before finding the
+  real one (missing @rpath folders, weak links), so the app loads their code.
+defenses:
+  - Hardened runtime with library validation for apps, so only same-team or Apple-signed libraries load.
+  - Monitoring writes of dylibs into application folders.
+tests:
+  - id: 59ceae1d-a362-5bad-be99-d629e3f31acb
+    name: App loads a planted dylib from an earlier @rpath folder
+    description: 'Builds a small app that links a library through @rpath with two search folders, the first of which
+      is missing (a common packaging mistake), runs it, then plants a library with the same name in the missing folder
+      and runs it again: the app now loads the planted library, whose constructor runs first. Both libraries are compiled
+      on the host with clang and only print and write a marker.'
+    source:
+      type: original
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: xcode-select -p > /dev/null 2>&1 && [ -x "$(xcode-select -p)/usr/bin/clang" ]
+        shell: sh
+        description: The Xcode command-line tools (clang) are installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1574.004
+        rm -rf "$d"; mkdir -p "$d/src" "$d/App/lib" || exit 1
+        cat > "$d/src/legit.c" <<'C'
+        const char *simtest_who(void) { return "legitimate library"; }
+        C
+        cat > "$d/src/planted.c" <<'C'
+        #include <stdio.h>
+        #include <unistd.h>
+        __attribute__((constructor)) static void simtest_ctor(void) {
+          FILE *f = fopen("/tmp/simtest-T1574.004/hijacked.txt", "w");
+          if (f) { fprintf(f, "planted dylib constructor ran in pid %d\n", (int)getpid()); fclose(f); }
+        }
+        const char *simtest_who(void) { return "planted library"; }
+        C
+        cat > "$d/src/app.c" <<'C'
+        #include <stdio.h>
+        const char *simtest_who(void);
+        int main(void) { printf("app is using the %s\n", simtest_who()); return 0; }
+        C
+        clang -dynamiclib -install_name @rpath/libsimtest.dylib -o "$d/App/lib/libsimtest.dylib" "$d/src/legit.c" || exit 1
+        clang -o "$d/App/SimTestApp" "$d/src/app.c" -L"$d/App/lib" -lsimtest -Wl,-rpath,@executable_path/plugins -Wl,-rpath,@executable_path/lib || exit 1
+        echo "before:"; "$d/App/SimTestApp" || exit 1
+        mkdir -p "$d/App/plugins"
+        clang -dynamiclib -install_name @rpath/libsimtest.dylib -o "$d/App/plugins/libsimtest.dylib" "$d/src/planted.c" || exit 1
+        echo "after planting $d/App/plugins/libsimtest.dylib:"
+        out=$("$d/App/SimTestApp") || exit 1
+        echo "$out"
+        echo "$out" | grep -q "planted library" && [ -f "$d/hijacked.txt" ] || exit 1
+        cat "$d/hijacked.txt"
+      timeout_seconds: 180
+    success_criteria: After the plant, the app loads the planted dylib and its constructor runs.
+    cleanup:
+      shell: sh
+      command: rm -rf /tmp/simtest-T1574.004
+      verify: '[ ! -e /tmp/simtest-T1574.004 ]'
+    analyst_notes:
+      triage: New dylibs written into application bundles or next to binaries (Frameworks, plugins, lib folders),
+        especially unsigned or ad-hoc signed ones in apps signed by someone else, and processes loading libraries
+        from paths earlier in their @rpath list than the vendor's copy. Endpoint Security image-load events show it.
+      false_positives: Software updates replace dylibs in place; a new dylib in a folder the app never shipped is
+        the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1574/004/
+      - https://developer.apple.com/documentation/xcode/embedding-nonstandard-code-structures-in-a-bundle
