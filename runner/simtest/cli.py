@@ -550,7 +550,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("list", help="list simulation tests")
     _add_filters(s)
-    s.add_argument("--max-risk", choices=["low", "medium", "high"])
+    s.add_argument("--max-risk", choices=["low", "medium", "high"], help="only tests at or below this risk")
     s.add_argument("--prod-safe", action="store_true", help="only tests marked prod_safe")
     s.set_defaults(func=cmd_list)
 
@@ -562,7 +562,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_validate)
 
     s = sub.add_parser("lint-scripts", help="parse every test's scripts with sh/bash -n and PowerShell's parser")
-    s.add_argument("--shell", choices=["all", "posix", "powershell"], default="all")
+    s.add_argument("--shell", choices=["all", "posix", "powershell"], default="all",
+                   help="which scripts to parse (default: all)")
     s.add_argument("--require", action="store_true", help="fail if an interpreter needed for the check is missing")
     s.set_defaults(func=cmd_lint_scripts)
 
@@ -580,9 +581,9 @@ def build_parser() -> argparse.ArgumentParser:
             d.add_argument("-o", "--output", required=True, help="zip file to write")
         d.set_defaults(func=cmd_deps)
     d = dsub.add_parser("pin", help="print the sha256 of a tool from each source")
-    d.add_argument("tool")
-    d.add_argument("--mirror")
-    d.add_argument("--allow-internet", action="store_true")
+    d.add_argument("tool", help="tool name from deps/manifest.yaml")
+    d.add_argument("--mirror", help="override deps.mirror")
+    d.add_argument("--allow-internet", action="store_true", help="allow downloads from upstream URLs")
     d.set_defaults(func=cmd_deps)
 
     s = sub.add_parser("run", help="run simulations and clean up")
@@ -626,8 +627,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_sync_art)
 
     s = sub.add_parser("status", help="show curation state per technique")
-    s.add_argument("-t", "--technique", action="append")
-    s.add_argument("--tactic", action="append")
+    s.add_argument("-t", "--technique", action="append", help="technique (T1003 includes its sub-techniques; repeatable)")
+    s.add_argument("--tactic", action="append", help="e.g. credential-access (repeatable)")
     s.add_argument("--state", help="e.g. 'Not started', 'Drafted', 'Curated'")
     s.add_argument("--next", type=int, metavar="N", help="suggest the next N techniques to curate")
     s.set_defaults(func=cmd_status)
@@ -647,7 +648,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_import_art)
 
     s = sub.add_parser("drafts", help="list what each draft test still needs before it can be promoted")
-    s.add_argument("-t", "--technique", action="append")
+    s.add_argument("-t", "--technique", action="append", help="only drafts for this technique (repeatable)")
     s.add_argument("--summary", action="store_true", help="counts only")
     s.set_defaults(func=cmd_drafts)
 
@@ -663,7 +664,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("navigator", help="write an ATT&CK Navigator layer")
     _add_filters(s)
     s.add_argument("--report", help="colour by outcomes from a report.json (default: repository coverage)")
-    s.add_argument("-o", "--output", default="navigator.json")
+    s.add_argument("-o", "--output", default="navigator.json", help="file to write (default: navigator.json)")
     s.set_defaults(func=cmd_navigator)
     return p
 
