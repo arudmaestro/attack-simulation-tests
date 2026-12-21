@@ -1,0 +1,135 @@
+attack_technique: T1204.001
+display_name: 'User Execution: Malicious Link'
+tactics:
+  - execution
+description: 'Adversaries get users to open a link that runs code or leads to it: internet shortcuts, file:// links,
+  search-ms: links to remote shares, and links to pages that download or launch the next stage.'
+defenses:
+  - 'Blocking .url, .lnk and search-ms: content in email attachments and from the internet zone.'
+  - User training and phishing-report buttons; Mark-of-the-Web enforcement.
+tests:
+  - id: 0c0fab18-fa4a-5470-ae6f-e9cb7df0efcf
+    name: Internet shortcut (.url) opened that runs a local script
+    description: Writes an internet shortcut whose URL is a file:// path to a batch script and opens it the way a
+      user double-clicks a link from an email or a download. The script only writes a marker file.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      shortcut_name:
+        description: File name of the shortcut, without .url.
+        type: string
+        default: Invoice-2026
+    dependencies:
+      - check: $sid = (Get-Process -Id $PID).SessionId; if ($sid -ne 0 -and (Get-Process explorer -ErrorAction SilentlyContinue
+          | Where-Object { $_.SessionId -eq $sid })) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session (Explorer is running for this user)
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1204.001-url"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Set-Content "$d\payload.cmd" "@echo off`r`necho simtest-link-opened %USERNAME% > `"$d\opened.txt`"" -Encoding ASCII
+        $target = "file:///" + ("$d\payload.cmd" -replace '\\', '/')
+        Set-Content "$d\#{shortcut_name}.url" "[InternetShortcut]`r`nURL=$target`r`n" -Encoding ASCII
+        Start-Process "$d\#{shortcut_name}.url"
+        foreach ($i in 1..15) { if (Test-Path "$d\opened.txt") { break }; Start-Sleep -Seconds 1 }
+        if (-not (Test-Path "$d\opened.txt")) { Write-Error "the script behind the shortcut did not run"; exit 1 }
+        Get-Content "$d\opened.txt"
+        exit 0
+    success_criteria: The script behind the shortcut runs and writes its marker file.
+    cleanup:
+      shell: powershell
+      command: Remove-Item "$env:TEMP\simtest-T1204.001-url" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1204.001-url") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Explorer or a browser starting scripts or programs from an internet shortcut (.url) or a file:// link,
+        and search-ms: or search: links that open Explorer on a remote WebDAV or SMB share to show attacker files
+        as if they were local. Phishing emails and ClickFix pages deliver both.'
+      false_positives: 'Users open shortcuts all the time; .url files pointing at file:// scripts, and search-ms:
+        links opened from email or a browser to an external host, are the signal.'
+    references:
+      - https://attack.mitre.org/techniques/T1204/001/
+
+  - id: 0b46c074-bc49-59df-9d3f-afd02ab13fe9
+    name: 'search-ms: link opened that shows a folder as search results'
+    description: 'Opens a search-ms: link that makes Explorer show the files of a chosen folder as ''search results''
+      under a friendly name, the trick phishing campaigns use to present files on an attacker''s WebDAV share as local
+      documents. The default location is a local test folder; only the Explorer window the test opened is closed.'
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      query:
+        description: Search text shown in the window.
+        type: string
+        default: Invoice
+      display_name:
+        description: Name Explorer shows for the search location.
+        type: string
+        default: Shared Invoices
+      location:
+        description: Folder or share to show (for example \\server@SSL\DavWWWRoot\files for a lab WebDAV share). Empty
+          uses a local test folder.
+        type: string
+        default: ''
+    dependencies:
+      - check: $sid = (Get-Process -Id $PID).SessionId; if ($sid -ne 0 -and (Get-Process explorer -ErrorAction SilentlyContinue
+          | Where-Object { $_.SessionId -eq $sid })) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The test runs in an interactive desktop session (Explorer is running for this user)
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1204.001-search"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Set-Content "$d\Invoice-2026.txt" "SimTest decoy document"
+        $loc = if ("#{location}") { "#{location}" } else { $d }
+        $shell = New-Object -ComObject Shell.Application
+        $before = @($shell.Windows() | ForEach-Object { $_.HWND })
+        Start-Process "search-ms:query=#{query}&crumb=location:$loc&displayname=#{display_name}"
+        $new = @()
+        foreach ($i in 1..15) {
+          Start-Sleep -Seconds 1
+          $new = @($shell.Windows() | Where-Object { $before -notcontains $_.HWND })
+          if ($new.Count) { break }
+        }
+        Write-Output "Explorer windows opened by the link: $($new.Count)"
+        $new | ForEach-Object { Write-Output "  $($_.LocationName)" }
+        $new | ForEach-Object { $_.Quit() }
+        if ($new.Count -lt 1) { Write-Error "no Explorer window opened for the link"; exit 1 }
+        exit 0
+    success_criteria: 'Explorer opens a window for the search-ms: link (the test then closes it).'
+    cleanup:
+      shell: powershell
+      command: Remove-Item "$env:TEMP\simtest-T1204.001-search" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1204.001-search") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: 'Explorer or a browser starting scripts or programs from an internet shortcut (.url) or a file:// link,
+        and search-ms: or search: links that open Explorer on a remote WebDAV or SMB share to show attacker files
+        as if they were local. Phishing emails and ClickFix pages deliver both.'
+      false_positives: 'Users open shortcuts all the time; .url files pointing at file:// scripts, and search-ms:
+        links opened from email or a browser to an external host, are the signal.'
+    references:
+      - https://attack.mitre.org/techniques/T1204/001/

@@ -8,14 +8,14 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|
 | Techniques and sub-techniques | 706 |
 | Lab validated | 0 |
-| Curated | 368 |
+| Curated | 378 |
 | In progress | 0 |
 | Drafted | 0 |
 | Not started | 0 |
-| No ART coverage | 338 |
+| No ART coverage | 328 |
 | ART tests ported or excluded | 1950 / 1950 |
-| Original tests (beyond ART) | 25 |
-| Tests lab validated | 0 / 1943 |
+| Original tests (beyond ART) | 54 |
+| Tests lab validated | 0 / 1972 |
 
 ## By tactic
 
@@ -23,19 +23,19 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 |---|---|---|---|
 | reconnaissance | 46 | 2 | 0 |
 | resource-development | 51 | 0 | 0 |
-| initial-access | 22 | 10 | 0 |
-| execution | 66 | 43 | 0 |
+| initial-access | 22 | 11 | 0 |
+| execution | 66 | 44 | 0 |
 | persistence | 113 | 76 | 0 |
 | privilege-escalation | 96 | 73 | 0 |
-| stealth | 151 | 95 | 0 |
-| defense-impairment | 57 | 30 | 0 |
+| stealth | 151 | 98 | 0 |
+| defense-impairment | 57 | 32 | 0 |
 | credential-access | 68 | 44 | 0 |
 | discovery | 49 | 42 | 0 |
 | lateral-movement | 23 | 12 | 0 |
 | collection | 41 | 20 | 0 |
-| command-and-control | 45 | 17 | 0 |
+| command-and-control | 45 | 19 | 0 |
 | exfiltration | 20 | 9 | 0 |
-| impact | 33 | 8 | 0 |
+| impact | 33 | 9 | 0 |
 
 ## Techniques
 
@@ -94,7 +94,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1027.012](simulations/T1027.012/T1027.012.md) | Obfuscated Files or Information: LNK Icon Smuggling | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | [T1027.013](simulations/T1027.013/T1027.013.md) | Obfuscated Files or Information: Encrypted/Encoded File | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | T1027.014 | Obfuscated Files or Information: Polymorphic Code | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1027.015 | Obfuscated Files or Information: Compression | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1027.015](simulations/T1027.015/T1027.015.md) | Obfuscated Files or Information: Compression | Curated | 0 | 0 | 0 | 0 | 4 | 0/4 |
 | T1027.016 | Obfuscated Files or Information: Junk Code Insertion | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1027.017](simulations/T1027.017/T1027.017.md) | Obfuscated Files or Information: SVG Smuggling | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | [T1027.018](simulations/T1027.018/T1027.018.md) | Obfuscated Files or Information: Invisible Unicode | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
@@ -102,7 +102,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1030](simulations/T1030/T1030.md) | Data Transfer Size Limits | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1033](simulations/T1033/T1033.md) | System Owner/User Discovery | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | [T1036](simulations/T1036/T1036.md) | Masquerading | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
-| T1036.001 | Masquerading: Invalid Code Signature | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1036.001](simulations/T1036.001/T1036.001.md) | Masquerading: Invalid Code Signature | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1036.002](simulations/T1036.002/T1036.002.md) | Masquerading: Right-to-Left Override | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1036.003](simulations/T1036.003/T1036.003.md) | Masquerading: Rename Legitimate Utilities | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | [T1036.004](simulations/T1036.004/T1036.004.md) | Masquerading: Masquerade Task or Service | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
@@ -285,7 +285,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1189 | Drive-by Compromise | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1190 | Exploit Public-Facing Application | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1195](simulations/T1195/T1195.md) | Supply Chain Compromise | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
-| T1195.001 | Supply Chain Compromise: Compromise Software Dependencies and Development Tools | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1195.001](simulations/T1195.001/T1195.001.md) | Supply Chain Compromise: Compromise Software Dependencies and Development Tools | Curated | 0 | 0 | 0 | 0 | 4 | 0/4 |
 | [T1195.002](simulations/T1195.002/T1195.002.md) | Supply Chain Compromise: Compromise Software Supply Chain | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | T1195.003 | Supply Chain Compromise: Compromise Hardware Supply Chain | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1197](simulations/T1197/T1197.md) | BITS Jobs | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
@@ -295,7 +295,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1202](simulations/T1202/T1202.md) | Indirect Command Execution | Curated | 5 | 5 | 0 | 0 | 0 | 0/5 |
 | T1203 | Exploitation for Client Execution | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1204 | User Execution | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1204.001 | User Execution: Malicious Link | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1204.001](simulations/T1204.001/T1204.001.md) | User Execution: Malicious Link | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1204.002](simulations/T1204.002/T1204.002.md) | User Execution: Malicious File | Curated | 13 | 13 | 0 | 0 | 0 | 0/13 |
 | [T1204.003](simulations/T1204.003/T1204.003.md) | User Execution: Malicious Image | Curated | 1 | 0 | 1 | 0 | 1 | 0/1 |
 | [T1204.004](simulations/T1204.004/T1204.004.md) | User Execution: Malicious Copy and Paste | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
@@ -332,10 +332,10 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1218.012 | System Binary Proxy Execution: Verclsid | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1218.013](simulations/T1218.013/T1218.013.md) | System Binary Proxy Execution: Mavinject | Curated | 10 | 10 | 0 | 0 | 0 | 0/10 |
 | T1218.014 | System Binary Proxy Execution: MMC | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1218.015 | System Binary Proxy Execution: Electron Applications | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1218.015](simulations/T1218.015/T1218.015.md) | System Binary Proxy Execution: Electron Applications | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1219](simulations/T1219/T1219.md) | Remote Access Tools | Curated | 15 | 15 | 0 | 0 | 0 | 0/15 |
-| T1219.001 | Remote Access Tools: IDE Tunneling | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
-| T1219.002 | Remote Access Tools: Remote Desktop Software | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1219.001](simulations/T1219.001/T1219.001.md) | Remote Access Tools: IDE Tunneling | Curated | 0 | 0 | 0 | 0 | 4 | 0/4 |
+| [T1219.002](simulations/T1219.002/T1219.002.md) | Remote Access Tools: Remote Desktop Software | Curated | 0 | 0 | 0 | 0 | 4 | 0/4 |
 | T1219.003 | Remote Access Tools: Remote Access Hardware | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1220](simulations/T1220/T1220.md) | XSL Script Processing | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | [T1221](simulations/T1221/T1221.md) | Template Injection | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
@@ -359,7 +359,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1491.002 | Defacement: External Defacement | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1495 | Firmware Corruption | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1496](simulations/T1496/T1496.md) | Resource Hijacking | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
-| T1496.001 | Resource Hijacking: Compute Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1496.001](simulations/T1496.001/T1496.001.md) | Resource Hijacking: Compute Hijacking | Curated | 0 | 0 | 0 | 0 | 4 | 0/4 |
 | T1496.002 | Resource Hijacking: Bandwidth Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1496.003 | Resource Hijacking: SMS Pumping | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1496.004 | Resource Hijacking: Cloud Service Hijacking | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -465,7 +465,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | T1552.008 | Unsecured Credentials: Chat Messages | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1553 | Subvert Trust Controls | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1553.001](simulations/T1553.001/T1553.001.md) | Subvert Trust Controls: Gatekeeper Bypass | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
-| T1553.002 | Subvert Trust Controls: Code Signing | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1553.002](simulations/T1553.002/T1553.002.md) | Subvert Trust Controls: Code Signing | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1553.003](simulations/T1553.003/T1553.003.md) | Subvert Trust Controls: SIP and Trust Provider Hijacking | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1553.004](simulations/T1553.004/T1553.004.md) | Subvert Trust Controls: Install Root Certificate | Curated | 7 | 6 | 1 | 0 | 0 | 0/6 |
 | [T1553.005](simulations/T1553.005/T1553.005.md) | Subvert Trust Controls: Mark-of-the-Web Bypass | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
@@ -731,7 +731,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1685.004](simulations/T1685.004/T1685.004.md) | Disable or Modify Tools: Disable or Modify Linux Audit System Log | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
 | [T1685.005](simulations/T1685.005/T1685.005.md) | Disable or Modify Tools: Clear Windows Event Logs | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
 | [T1685.006](simulations/T1685.006/T1685.006.md) | Disable or Modify Tools: Clear Linux or Mac System Logs | Curated | 20 | 20 | 0 | 0 | 0 | 0/20 |
-| T1685.007 | Disable or Modify Tools: Impair Autonomous Defenses | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
+| [T1685.007](simulations/T1685.007/T1685.007.md) | Disable or Modify Tools: Impair Autonomous Defenses | Curated | 0 | 0 | 0 | 0 | 1 | 0/1 |
 | [T1686](simulations/T1686/T1686.md) | Disable or Modify System Firewall | Curated | 25 | 25 | 0 | 0 | 0 | 0/25 |
 | T1686.001 | Disable or Modify System Firewall: Cloud Firewall | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | T1686.002 | Disable or Modify System Firewall: Network Device Firewall | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |

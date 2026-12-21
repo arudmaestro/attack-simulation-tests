@@ -86,6 +86,13 @@ class Runner:
             self._admin_checked = True
         return self._admin
 
+    def _tool_fits(self, name: str) -> bool:
+        """Whether the manifest has a build of this tool for the target's OS (unknown tools count as fitting)."""
+        try:
+            return self.target.os in self.resolver.spec(name).platforms
+        except DependencyError:
+            return True
+
     def _skip_reason(self, t: TestCase) -> str | None:
         # A dry run previews commands for any platform, so it skips only on risk and profile.
         control_plane = bool(set(t.platforms) & CONTROL_PLANE) and self.target.name == "local"
@@ -145,11 +152,18 @@ class Runner:
         tool_paths: dict[str, str] = {}
 
         # Prerequisites ---------------------------------------------------
+        # A test may list one build of a tool per platform (cloudflared-linux, cloudflared-macos). Builds for
+        # other platforms are not staged, and #{tool:...} for them is empty; the test picks the right one.
+        tools = [d["tool"] for d in t.dependencies if "tool" in d]
+        fits = {name: self._tool_fits(name) for name in tools}
         for dep in t.dependencies:
             if "tool" in dep:
                 name = dep["tool"]
                 if self.opt.dry_run:
                     tool_paths[name] = self.target.join(self.target.tools_dir, name, "<version>", "<entrypoint>")
+                    continue
+                if not fits[name] and any(fits[other] for other in tools if other != name):
+                    tool_paths[name] = ""
                     continue
                 if not self.opt.resolve_deps:
                     res.update(outcome=SKIPPED, reason=f"needs tool '{name}' (run without --no-deps to fetch it)")

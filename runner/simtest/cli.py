@@ -427,7 +427,8 @@ def cmd_coverage(args, root, cfg) -> int:
         root / "coverage" / "navigator-status.json": _json.dumps(coverage_layer(status, meta), indent=1) + "\n",
     }
     for path, content in attack_coverage.build(root, load_all(root), load_catalog(root), status, meta,
-                                               slug=args.repo, branch=args.branch).items():
+                                               slug=getattr(args, "repo", None) or attack_coverage.REPO_SLUG,
+                                               branch=getattr(args, "branch", None) or attack_coverage.BRANCH).items():
         outputs[path] = content if isinstance(content, str) else _json.dumps(content, indent=1) + "\n"
     stale = [p for p, text in outputs.items() if not p.is_file() or p.read_text(encoding="utf-8") != text]
     if args.check:

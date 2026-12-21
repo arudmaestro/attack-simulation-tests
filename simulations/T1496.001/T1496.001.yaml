@@ -1,0 +1,241 @@
+attack_technique: T1496.001
+display_name: 'Resource Hijacking: Compute Hijacking'
+tactics:
+  - impact
+description: Adversaries use compromised systems' CPU or GPU to mine cryptocurrency, most often Monero with XMRig,
+  at the owner's expense.
+defenses:
+  - Application control and EDR blocking known miners.
+  - Alerting on sustained high CPU from unexpected processes and on connections or DNS lookups to mining pools.
+tests:
+  - id: fff4624b-8731-5c63-aea0-631fca97c4a0
+    name: XMRig miner started against a pool on localhost (Windows)
+    description: Starts the XMRig miner from the temp folder with a single thread and a pool address on 127.0.0.1,
+      where nothing listens, so it mines nothing and connects nowhere; detections see the miner, its command line
+      and its CPU use. Only the miner the test started is stopped.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      seconds:
+        description: How long the miner runs before the test stops it.
+        type: integer
+        default: 30
+      pool_port:
+        description: Pool port on 127.0.0.1 (nothing should listen on it).
+        type: integer
+        default: 3333
+    dependencies:
+      - tool: xmrig-windows
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1496.001-xmrig"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Copy-Item "#{tool:xmrig-windows}" "$d\xmrig.exe" -Force
+        $p = Start-Process "$d\xmrig.exe" -ArgumentList "-o 127.0.0.1:#{pool_port} -u simtest -p x --threads=1 --donate-level=1 --no-color --print-time=5" -RedirectStandardOutput "$d\out.txt" -RedirectStandardError "$d\err.txt" -PassThru -WindowStyle Hidden
+        Start-Sleep -Seconds #{seconds}
+        $alive = -not $p.HasExited
+        if ($alive) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+        Get-Content "$d\out.txt", "$d\err.txt" -ErrorAction SilentlyContinue | Select-Object -Last 25
+        if (-not $alive) { Write-Error "XMRig exited before the wait ended (blocked or failed)"; exit 1 }
+        exit 0
+    success_criteria: XMRig keeps running for the whole wait.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1496.001-xmrig"
+        Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$d\xmrig.exe" } | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        $d = "$env:TEMP\simtest-T1496.001-xmrig"
+        if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$d\xmrig.exe" }) { exit 1 }
+        if (Test-Path $d) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: Mining software (XMRig and its forks) starting, command lines with -o/--url to a pool, stratum+tcp or
+        ports such as 3333, 4444, 5555 and 14444, sustained high CPU from an unexpected process, and DNS lookups of
+        mining pools. Cryptojacking is common after cloud, container and web-app compromises.
+      false_positives: Very little legitimate software mines; research labs and hobbyists are the exceptions. Pool
+        lookups can come from browsers visiting pool websites.
+    references:
+      - https://attack.mitre.org/techniques/T1496/001/
+      - https://xmrig.com/docs/miner/command-line-options
+
+  - id: 6bebdcc9-2a5d-519b-b531-47e7c73e216a
+    name: Monero mining pools looked up with Resolve-DnsName
+    description: Looks up well-known Monero mining pool host names, the DNS traffic a host produces when the tool
+      runs. Nothing is installed or started.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      domains:
+        description: Comma-separated host names to look up.
+        type: string
+        default: pool.supportxmr.com,xmr.2miners.com,gulf.moneroocean.stream,xmrpool.eu,pool.hashvault.pro,xmr-eu1.nanopool.org
+    execute:
+      shell: powershell
+      command: |
+        $names = "#{domains}".Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+        $asked = 0; $reached = 0
+        foreach ($n in $names) {
+          $asked++
+          try {
+            $r = Resolve-DnsName -Name $n -Type A -DnsOnly -QuickTimeout -ErrorAction Stop
+            $reached++
+            Write-Output "$n -> $((@($r | Where-Object { $_.IPAddress } | ForEach-Object { $_.IPAddress })) -join ', ')"
+          } catch {
+            $m = $_.Exception.Message
+            if ($m -notmatch "timeout") { $reached++ }
+            Write-Output "$n -> no address ($m)"
+          }
+        }
+        Write-Output "$asked lookup(s) sent, $reached answered by a DNS server"
+        if ($reached -lt 1) { Write-Error "no DNS server answered"; exit 1 }
+        exit 0
+    success_criteria: 'Every name is looked up and at least one DNS server answers (an answer with no address still
+      counts: the query is what DNS logs record).'
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Mining software (XMRig and its forks) starting, command lines with -o/--url to a pool, stratum+tcp or
+        ports such as 3333, 4444, 5555 and 14444, sustained high CPU from an unexpected process, and DNS lookups of
+        mining pools. Cryptojacking is common after cloud, container and web-app compromises.
+      false_positives: Very little legitimate software mines; research labs and hobbyists are the exceptions. Pool
+        lookups can come from browsers visiting pool websites.
+    references:
+      - https://attack.mitre.org/techniques/T1496/001/
+
+  - id: 130525ba-fd17-56e3-96e7-a1726e65a491
+    name: Monero mining pools looked up with nslookup
+    description: Looks up well-known Monero mining pool host names, the DNS traffic a host produces when the tool
+      runs. Nothing is installed or started.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      domains:
+        description: Comma-separated host names to look up.
+        type: string
+        default: pool.supportxmr.com,xmr.2miners.com,gulf.moneroocean.stream,xmrpool.eu,pool.hashvault.pro,xmr-eu1.nanopool.org
+    execute:
+      shell: sh
+      command: |
+        asked=0; reached=0
+        for n in $(echo "#{domains}" | tr ',' ' '); do
+          asked=$((asked+1))
+          if command -v nslookup >/dev/null 2>&1; then out=$(nslookup "$n" 2>&1)
+          elif command -v host >/dev/null 2>&1; then out=$(host "$n" 2>&1)
+          else out=$(getent hosts "$n" 2>&1 || echo "no address"); fi
+          echo "== $n"; echo "$out" | tail -n 4
+          case "$out" in *"timed out"*|*"no servers could be reached"*) ;; *) reached=$((reached+1)) ;; esac
+        done
+        echo "$asked lookup(s) sent, $reached answered by a DNS server"
+        [ "$reached" -ge 1 ] || exit 1
+    success_criteria: 'Every name is looked up and at least one DNS server answers (an answer with no address still
+      counts: the query is what DNS logs record).'
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Mining software (XMRig and its forks) starting, command lines with -o/--url to a pool, stratum+tcp or
+        ports such as 3333, 4444, 5555 and 14444, sustained high CPU from an unexpected process, and DNS lookups of
+        mining pools. Cryptojacking is common after cloud, container and web-app compromises.
+      false_positives: Very little legitimate software mines; research labs and hobbyists are the exceptions. Pool
+        lookups can come from browsers visiting pool websites.
+    references:
+      - https://attack.mitre.org/techniques/T1496/001/
+
+  - id: ab9a0628-9f53-538a-8f80-5bd66d7fd7d0
+    name: XMRig miner started against a pool on localhost (Linux)
+    description: Starts the XMRig miner from /tmp with a single thread and a pool address on 127.0.0.1, where nothing
+      listens, so it mines nothing and connects nowhere; detections see the miner, its command line and its CPU use.
+      Only the miner the test started is stopped.
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: none
+    input_arguments:
+      seconds:
+        description: How long the miner runs before the test stops it.
+        type: integer
+        default: 30
+      pool_port:
+        description: Pool port on 127.0.0.1 (nothing should listen on it).
+        type: integer
+        default: 3333
+    dependencies:
+      - tool: xmrig-linux
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1496.001-xmrig
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        tar -xzf "#{tool:xmrig-linux}" -C "$d" || exit 1
+        bin=$(find "$d" -type f -name xmrig | head -n 1)
+        [ -n "$bin" ] || { echo "xmrig not found in the archive"; exit 1; }
+        "$bin" -o 127.0.0.1:#{pool_port} -u simtest -p x --threads=1 --donate-level=1 --no-color --print-time=5 > "$d/out.txt" 2>&1 < /dev/null &
+        echo $! > "$d/pid"
+        sleep #{seconds}
+        alive=no; kill -0 "$(cat "$d/pid")" 2>/dev/null && alive=yes
+        kill "$(cat "$d/pid")" 2>/dev/null
+        tail -n 25 "$d/out.txt"
+        [ "$alive" = yes ] || { echo "XMRig exited before the wait ended (blocked or failed)"; exit 1; }
+    success_criteria: XMRig keeps running for the whole wait.
+    cleanup:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1496.001-xmrig
+        [ -f "$d/pid" ] && kill "$(cat "$d/pid")" 2>/dev/null
+        sleep 1
+        rm -rf "$d"
+      verify: '[ ! -e /tmp/simtest-T1496.001-xmrig ]'
+    analyst_notes:
+      triage: Mining software (XMRig and its forks) starting, command lines with -o/--url to a pool, stratum+tcp or
+        ports such as 3333, 4444, 5555 and 14444, sustained high CPU from an unexpected process, and DNS lookups of
+        mining pools. Cryptojacking is common after cloud, container and web-app compromises.
+      false_positives: Very little legitimate software mines; research labs and hobbyists are the exceptions. Pool
+        lookups can come from browsers visiting pool websites.
+    references:
+      - https://attack.mitre.org/techniques/T1496/001/
+      - https://xmrig.com/docs/miner/command-line-options

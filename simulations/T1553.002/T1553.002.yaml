@@ -1,0 +1,123 @@
+attack_technique: T1553.002
+display_name: 'Subvert Trust Controls: Code Signing'
+tactics:
+  - defense-impairment
+description: Adversaries sign their binaries and scripts, with stolen, bought or self-made certificates (or ad-hoc
+  signatures on macOS), so they pass signature checks and look legitimate.
+defenses:
+  - Application control that trusts specific publishers, not any valid signature.
+  - Alerting on code-signing certificates created on endpoints and on signers outside a trusted list.
+tests:
+  - id: 5a7f9ffb-b641-5e19-9f2c-e0956ecb6aad
+    name: Binary and script signed with a self-signed code-signing certificate
+    description: Creates a self-signed code-signing certificate in the current user's store, signs a copy of whoami.exe
+      and a PowerShell script with it, and runs the signed binary, the way malware is signed to look legitimate. The
+      certificate is removed afterwards.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      subject:
+        description: Subject (CN) of the certificate the test creates and removes.
+        type: string
+        default: SimTest Code Signing Test
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1553.002"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=#{subject}" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
+        if (-not $cert) { Write-Error "could not create a code-signing certificate"; exit 1 }
+        Copy-Item "$env:SystemRoot\System32\whoami.exe" "$d\SimTestSigned.exe" -Force
+        $sig = Set-AuthenticodeSignature -FilePath "$d\SimTestSigned.exe" -Certificate $cert
+        Write-Output "Signed $d\SimTestSigned.exe with CN=#{subject} ($($cert.Thumbprint))"
+
+        Set-Content "$d\SimTestSigned.ps1" "Write-Output 'simtest signed script'"
+        $null = Set-AuthenticodeSignature -FilePath "$d\SimTestSigned.ps1" -Certificate $cert
+        foreach ($f in "SimTestSigned.exe", "SimTestSigned.ps1") { $s = Get-AuthenticodeSignature "$d\$f"; Write-Output "${f}: $($s.Status), signer $($s.SignerCertificate.Subject)" }
+        & "$d\SimTestSigned.exe"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        if ((Get-AuthenticodeSignature "$d\SimTestSigned.exe").SignerCertificate.Thumbprint -ne $cert.Thumbprint) { Write-Error "the binary was not signed"; exit 1 }
+        exit 0
+    success_criteria: Both files carry a signature from the self-signed certificate and the signed binary runs.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq "CN=#{subject}" } | Remove-Item -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1553.002" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq "CN=#{subject}" }) { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1553.002") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: 'Signing by unknown or self-signed publishers: New-SelfSignedCertificate -Type CodeSigningCert, Set-AuthenticodeSignature
+        or signtool on new binaries, and binaries whose signer isn''t in the organisation''s trusted list. On macOS,
+        codesign -s - (ad-hoc) on freshly downloaded apps, often with xattr -cr to strip quarantine.'
+      false_positives: Developers self-sign during builds, and many open-source macOS apps are ad-hoc signed. Self-signed
+        certificates created on user endpoints, and ad-hoc signing outside build machines, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1553/002/
+
+  - id: 48eb2549-ecf3-5865-a088-40ec6dfc69f6
+    name: App bundle ad-hoc signed with codesign
+    description: Builds a small app bundle, ad-hoc signs it with codesign --force --deep -s - and runs it, the way
+      macOS malware and cracked apps are given a signature that needs no Apple certificate.
+    source:
+      type: original
+    platforms:
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v codesign >/dev/null 2>&1
+        shell: sh
+        description: codesign is available
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1553.002; app="$d/SimTestUpdater.app"
+        rm -rf "$d"; mkdir -p "$app/Contents/MacOS" || exit 1
+        printf '#!/bin/sh\necho simtest-signed-app "$(id -un)"\n' > "$app/Contents/MacOS/SimTestUpdater"
+        chmod +x "$app/Contents/MacOS/SimTestUpdater"
+        cat > "$app/Contents/Info.plist" <<'PLIST'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+        <key>CFBundleExecutable</key><string>SimTestUpdater</string>
+        <key>CFBundleIdentifier</key><string>com.simtest.updater</string>
+        <key>CFBundlePackageType</key><string>APPL</string>
+        </dict></plist>
+        PLIST
+        codesign --force --deep -s - "$app" || exit 1
+        codesign -dv "$app" 2>&1 | grep -E "^(Identifier|Signature|CodeDirectory)"
+
+        codesign --verify --verbose "$app" || exit 1
+        "$app/Contents/MacOS/SimTestUpdater" | grep simtest-signed-app || exit 1
+    success_criteria: codesign reports an ad-hoc signature that verifies, and the app runs.
+    cleanup:
+      shell: sh
+      command: rm -rf /tmp/simtest-T1553.002
+      verify: '[ ! -e /tmp/simtest-T1553.002 ]'
+    analyst_notes:
+      triage: 'Signing by unknown or self-signed publishers: New-SelfSignedCertificate -Type CodeSigningCert, Set-AuthenticodeSignature
+        or signtool on new binaries, and binaries whose signer isn''t in the organisation''s trusted list. On macOS,
+        codesign -s - (ad-hoc) on freshly downloaded apps, often with xattr -cr to strip quarantine.'
+      false_positives: Developers self-sign during builds, and many open-source macOS apps are ad-hoc signed. Self-signed
+        certificates created on user endpoints, and ad-hoc signing outside build machines, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1553/002/

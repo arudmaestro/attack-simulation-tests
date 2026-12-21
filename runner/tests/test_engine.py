@@ -96,6 +96,18 @@ def test_linux_admin_test_is_elevated_and_cleaned_up(repo_root, tmp_path, fake_t
     assert 'userdel "eviluser"' in shells[1][1]
 
 
+def test_only_the_tool_build_for_the_target_os_is_staged(repo_root, tmp_path, fake_target_cls):
+    # The VS Code tunnel test lists a Linux and a macOS build of the CLI; a macOS target gets only its own.
+    t = next(x for x in load_all(repo_root) if x.technique == "T1219.001" and "Linux, macOS" in x.name)
+    staged = []
+    r = runner(repo_root, fake_target_cls(tmp_path, os_name="macos"))
+    r.resolver.stage = lambda name, target, av_wait=None: staged.append(name) or f"/tools/{name}"
+    res = r.run_test(t)
+    assert staged == ["vscode-cli-macos"]
+    assert res["outcome"] == EXECUTED
+    assert 'cp "/tools/vscode-cli-macos"' in res["commands"]["execute"] and 'tar -xzf ""' in res["commands"]["execute"]
+
+
 def test_control_plane_tests_run_from_the_local_target(repo_root, tmp_path, fake_target_cls):
     from simtest.loader import TestCase
 

@@ -1,0 +1,270 @@
+attack_technique: T1219.002
+display_name: 'Remote Access Tools: Remote Desktop Software'
+tactics:
+  - command-and-control
+description: Adversaries install or run legitimate remote desktop and remote management software (AnyDesk, ScreenConnect,
+  TeamViewer, Atera, Splashtop, NetSupport, RustDesk) for interactive access that looks like IT support.
+defenses:
+  - An allow-list of approved remote access tools, enforced with application control.
+  - Alerting on remote access tools installed outside the software deployment process.
+  - Blocking unapproved tools' relay domains at the DNS resolver or proxy.
+tests:
+  - id: 20c14c10-ed34-58f6-9c41-4d64ead3733e
+    name: Remote access tool relay domains looked up with Resolve-DnsName
+    description: Looks up relay and service host names of common remote access tools (AnyDesk, TeamViewer, ScreenConnect,
+      Atera, Splashtop, NetSupport, RustDesk), the DNS traffic a host produces when the tool runs. Nothing is installed
+      or started.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      domains:
+        description: Comma-separated host names to look up.
+        type: string
+        default: boot.net.anydesk.com,relay-1.net.anydesk.com,router1.teamviewer.com,master1.teamviewer.com,instance-relay.screenconnect.com,agent-api.atera.com,st2-v3-dc.splashtop.com,geo.netsupportsoftware.com,rs-ny.rustdesk.com
+    execute:
+      shell: powershell
+      command: |
+        $names = "#{domains}".Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+        $asked = 0; $reached = 0
+        foreach ($n in $names) {
+          $asked++
+          try {
+            $r = Resolve-DnsName -Name $n -Type A -DnsOnly -QuickTimeout -ErrorAction Stop
+            $reached++
+            Write-Output "$n -> $((@($r | Where-Object { $_.IPAddress } | ForEach-Object { $_.IPAddress })) -join ', ')"
+          } catch {
+            $m = $_.Exception.Message
+            if ($m -notmatch "timeout") { $reached++ }
+            Write-Output "$n -> no address ($m)"
+          }
+        }
+        Write-Output "$asked lookup(s) sent, $reached answered by a DNS server"
+        if ($reached -lt 1) { Write-Error "no DNS server answered"; exit 1 }
+        exit 0
+    success_criteria: 'Every name is looked up and at least one DNS server answers (an answer with no address still
+      counts: the query is what DNS logs record).'
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Remote access tools (AnyDesk, ScreenConnect, TeamViewer, Atera, Splashtop, NetSupport, RustDesk, SimpleHelp)
+        starting from user-writable folders, installing as services, setting unattended-access passwords, or contacting
+        their relay domains from hosts where the organisation doesn't use them. Ransomware operators install them
+        for hands-on access that blends in with IT support.
+      false_positives: IT support and managed service providers use these tools every day; keep an inventory of the
+        approved ones and alert on everything else, and on approved tools installed outside your deployment process.
+    references:
+      - https://attack.mitre.org/techniques/T1219/002/
+
+  - id: 6f3e4b96-e9e3-52d8-8081-b30ec86d62da
+    name: Remote access tool relay domains looked up with nslookup
+    description: Looks up relay and service host names of common remote access tools (AnyDesk, TeamViewer, ScreenConnect,
+      Atera, Splashtop, NetSupport, RustDesk), the DNS traffic a host produces when the tool runs. Nothing is installed
+      or started.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      domains:
+        description: Comma-separated host names to look up.
+        type: string
+        default: boot.net.anydesk.com,relay-1.net.anydesk.com,router1.teamviewer.com,master1.teamviewer.com,instance-relay.screenconnect.com,agent-api.atera.com,st2-v3-dc.splashtop.com,geo.netsupportsoftware.com,rs-ny.rustdesk.com
+    execute:
+      shell: sh
+      command: |
+        asked=0; reached=0
+        for n in $(echo "#{domains}" | tr ',' ' '); do
+          asked=$((asked+1))
+          if command -v nslookup >/dev/null 2>&1; then out=$(nslookup "$n" 2>&1)
+          elif command -v host >/dev/null 2>&1; then out=$(host "$n" 2>&1)
+          else out=$(getent hosts "$n" 2>&1 || echo "no address"); fi
+          echo "== $n"; echo "$out" | tail -n 4
+          case "$out" in *"timed out"*|*"no servers could be reached"*) ;; *) reached=$((reached+1)) ;; esac
+        done
+        echo "$asked lookup(s) sent, $reached answered by a DNS server"
+        [ "$reached" -ge 1 ] || exit 1
+    success_criteria: 'Every name is looked up and at least one DNS server answers (an answer with no address still
+      counts: the query is what DNS logs record).'
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Remote access tools (AnyDesk, ScreenConnect, TeamViewer, Atera, Splashtop, NetSupport, RustDesk, SimpleHelp)
+        starting from user-writable folders, installing as services, setting unattended-access passwords, or contacting
+        their relay domains from hosts where the organisation doesn't use them. Ransomware operators install them
+        for hands-on access that blends in with IT support.
+      false_positives: IT support and managed service providers use these tools every day; keep an inventory of the
+        approved ones and alert on everything else, and on approved tools installed outside your deployment process.
+    references:
+      - https://attack.mitre.org/techniques/T1219/002/
+
+  - id: 3516bb8f-3a90-5e52-bb47-4a1e3c76af44
+    name: AnyDesk portable started without a session
+    description: Starts the portable AnyDesk client from the temp folder and lets it run, the way intruders drop it
+      for hands-on access. It registers with AnyDesk's network and gets an ID, but no session is accepted or opened.
+      Only the copy the test started is stopped.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      seconds:
+        description: How long AnyDesk runs before the test stops it.
+        type: integer
+        default: 20
+    dependencies:
+      - tool: anydesk
+      - check: if (Get-Process AnyDesk -ErrorAction SilentlyContinue) { exit 1 } elseif (Get-Service AnyDesk -ErrorAction
+          SilentlyContinue) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: AnyDesk is not already installed or running, so the test never touches a real AnyDesk
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1219.002-anydesk"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        Set-Content "$env:TEMP\simtest-T1219.002-anydesk.state" ([string](Test-Path "$env:APPDATA\AnyDesk"))
+        Copy-Item "#{tool:anydesk}" "$d\AnyDesk.exe" -Force
+        Start-Process "$d\AnyDesk.exe" -WindowStyle Minimized
+        Start-Sleep -Seconds #{seconds}
+        $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$d\AnyDesk.exe" })
+        Write-Output "AnyDesk processes from the test folder after #{seconds}s: $($running.Count)"
+        Write-Output "AnyDesk configuration written: $(Test-Path "$env:APPDATA\AnyDesk")"
+        $running | Stop-Process -Force -ErrorAction SilentlyContinue
+        if ($running.Count -lt 1) { Write-Error "AnyDesk did not keep running (blocked or closed)"; exit 1 }
+        exit 0
+    success_criteria: AnyDesk runs from the temp folder for the whole wait.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1219.002-anydesk"
+        Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$d\AnyDesk.exe" } | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+        $state = "$env:TEMP\simtest-T1219.002-anydesk.state"
+        if ((Get-Content $state -ErrorAction SilentlyContinue) -eq "False") { Remove-Item "$env:APPDATA\AnyDesk" -Recurse -Force -ErrorAction SilentlyContinue }
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $state -Force -ErrorAction SilentlyContinue
+      verify: |
+        $d = "$env:TEMP\simtest-T1219.002-anydesk"
+        if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$d\AnyDesk.exe" }) { exit 1 }
+        if (Test-Path $d) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: Remote access tools (AnyDesk, ScreenConnect, TeamViewer, Atera, Splashtop, NetSupport, RustDesk, SimpleHelp)
+        starting from user-writable folders, installing as services, setting unattended-access passwords, or contacting
+        their relay domains from hosts where the organisation doesn't use them. Ransomware operators install them
+        for hands-on access that blends in with IT support.
+      false_positives: IT support and managed service providers use these tools every day; keep an inventory of the
+        approved ones and alert on everything else, and on approved tools installed outside your deployment process.
+    references:
+      - https://attack.mitre.org/techniques/T1219/002/
+      - https://support.anydesk.com/knowledge/command-line-interface-for-windows
+
+  - id: 2282c617-831d-5a24-b2a2-78b1dc0d9783
+    name: AnyDesk installed silently with an unattended-access password
+    description: Installs AnyDesk as a service with --install --start-with-win --silent and sets an unattended-access
+      password through --set-password, the two commands ransomware affiliates run for persistent remote access. The
+      password is random, never printed or stored, and AnyDesk is removed straight after; while installed, the host
+      is reachable by anyone who has its ID and that password, so the test needs confirm_remote_access=yes.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: very-common
+    safety:
+      risk: high
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      confirm_remote_access:
+        description: Type yes to accept that the host is reachable through AnyDesk with a random password for the
+          seconds it is installed.
+        type: string
+        default: 'no'
+    dependencies:
+      - tool: anydesk
+      - check: if (Get-Service AnyDesk -ErrorAction SilentlyContinue) { exit 1 } elseif (Get-Process AnyDesk -ErrorAction
+          SilentlyContinue) { exit 1 } else { exit 0 }
+        shell: powershell
+        description: AnyDesk is not already installed or running, so cleanup never removes a real AnyDesk
+    execute:
+      shell: powershell
+      command: |
+        if ("#{confirm_remote_access}" -ne "yes") { Write-Error "set confirm_remote_access=yes to install AnyDesk with unattended access"; exit 1 }
+        $d = "$env:ProgramData\SimTest-T1219.002-AnyDesk"
+        Set-Content "$env:ProgramData\SimTest-T1219.002.state" ([string](Test-Path "$env:ProgramData\AnyDesk"))
+        Start-Process "#{tool:anydesk}" -ArgumentList "--install", "`"$d`"", "--start-with-win", "--silent" -Wait
+        $exe = Get-ChildItem $d -Filter AnyDesk*.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $exe) { Write-Error "AnyDesk was not installed to $d"; exit 1 }
+        $svc = $null
+        foreach ($i in 1..15) { $svc = Get-Service AnyDesk -ErrorAction SilentlyContinue; if ($svc) { break }; Start-Sleep -Seconds 1 }
+        if (-not $svc) { Write-Error "the AnyDesk service was not created"; exit 1 }
+        Write-Output "AnyDesk service: $($svc.Status), start type $($svc.StartType)"
+        $pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
+        $pw | & $exe.FullName --set-password | Out-Null
+        $code = $LASTEXITCODE
+        $pw = $null
+        Write-Output "--set-password exit code: $code (the password is not shown or kept)"
+        if ($code -ne 0) { exit 1 }
+        exit 0
+    success_criteria: The AnyDesk service is created and --set-password succeeds.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:ProgramData\SimTest-T1219.002-AnyDesk"
+        $exe = Get-ChildItem $d -Filter AnyDesk*.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($exe) { Start-Process $exe.FullName -ArgumentList "--remove" -Wait -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 3
+        if (Get-Service AnyDesk -ErrorAction SilentlyContinue) { Stop-Service AnyDesk -Force -ErrorAction SilentlyContinue; sc.exe delete AnyDesk | Out-Null }
+        Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$d\*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        $state = "$env:ProgramData\SimTest-T1219.002.state"
+        if ((Get-Content $state -ErrorAction SilentlyContinue) -eq "False") { Remove-Item "$env:ProgramData\AnyDesk" -Recurse -Force -ErrorAction SilentlyContinue }
+        Remove-Item $state -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Get-Service AnyDesk -ErrorAction SilentlyContinue) { exit 1 }
+        if (Test-Path "$env:ProgramData\SimTest-T1219.002-AnyDesk") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: Remote access tools (AnyDesk, ScreenConnect, TeamViewer, Atera, Splashtop, NetSupport, RustDesk, SimpleHelp)
+        starting from user-writable folders, installing as services, setting unattended-access passwords, or contacting
+        their relay domains from hosts where the organisation doesn't use them. Ransomware operators install them
+        for hands-on access that blends in with IT support.
+      false_positives: IT support and managed service providers use these tools every day; keep an inventory of the
+        approved ones and alert on everything else, and on approved tools installed outside your deployment process.
+    references:
+      - https://attack.mitre.org/techniques/T1219/002/
+      - https://support.anydesk.com/knowledge/command-line-interface-for-windows

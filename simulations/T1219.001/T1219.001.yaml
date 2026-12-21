@@ -1,0 +1,259 @@
+attack_technique: T1219.001
+display_name: 'Remote Access Tools: IDE Tunneling'
+tactics:
+  - command-and-control
+description: Adversaries use the remote-development tunnels built into IDEs (VS Code Remote Tunnels, Microsoft Dev
+  Tunnels, JetBrains Gateway) as a command-and-control channel that looks like developer traffic.
+defenses:
+  - 'Group Policy for Dev Tunnels: turn off anonymous access, or turn the feature off where it isn''t needed.'
+  - Restricting tunnels to the organisation's Microsoft Entra tenant.
+  - Alerting on the VS Code CLI started with 'tunnel' outside developer machines.
+tests:
+  - id: 4718d94b-ebe7-564b-994a-2bc023c3f945
+    name: VS Code and Dev Tunnels relay names looked up with Resolve-DnsName
+    description: Looks up the relay host names that VS Code Remote Tunnels and Microsoft Dev Tunnels connect to, the
+      DNS traffic a host produces when the tool runs. Nothing is installed or started.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      domains:
+        description: Comma-separated host names to look up.
+        type: string
+        default: global.rel.tunnels.api.visualstudio.com,usw2.rel.tunnels.api.visualstudio.com,euw.rel.tunnels.api.visualstudio.com,tunnels.api.visualstudio.com,simtest.devtunnels.ms
+    execute:
+      shell: powershell
+      command: |
+        $names = "#{domains}".Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+        $asked = 0; $reached = 0
+        foreach ($n in $names) {
+          $asked++
+          try {
+            $r = Resolve-DnsName -Name $n -Type A -DnsOnly -QuickTimeout -ErrorAction Stop
+            $reached++
+            Write-Output "$n -> $((@($r | Where-Object { $_.IPAddress } | ForEach-Object { $_.IPAddress })) -join ', ')"
+          } catch {
+            $m = $_.Exception.Message
+            if ($m -notmatch "timeout") { $reached++ }
+            Write-Output "$n -> no address ($m)"
+          }
+        }
+        Write-Output "$asked lookup(s) sent, $reached answered by a DNS server"
+        if ($reached -lt 1) { Write-Error "no DNS server answered"; exit 1 }
+        exit 0
+    success_criteria: 'Every name is looked up and at least one DNS server answers (an answer with no address still
+      counts: the query is what DNS logs record).'
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: The VS Code CLI or code.exe started with 'tunnel' (or 'tunnel user login'), devtunnel.exe host, a tunnel
+        configuration created under the CLI data folder (~/.vscode/cli or --cli-data-dir), and DNS or connections
+        to *.tunnels.api.visualstudio.com and *.devtunnels.ms. Mustang Panda, MirrorFace and others have used VS Code
+        tunnels for C2 that looks like developer traffic.
+      false_positives: Developers use VS Code Remote Tunnels and Dev Tunnels legitimately. Tunnels on servers, on
+        non-developer machines, from a CLI copy in a temp folder, or signed in with personal GitHub accounts are the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1219/001/
+
+  - id: 8153ce58-e305-5280-93ff-1fdef56e2ccd
+    name: VS Code and Dev Tunnels relay names looked up with nslookup
+    description: Looks up the relay host names that VS Code Remote Tunnels and Microsoft Dev Tunnels connect to, the
+      DNS traffic a host produces when the tool runs. Nothing is installed or started.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      domains:
+        description: Comma-separated host names to look up.
+        type: string
+        default: global.rel.tunnels.api.visualstudio.com,usw2.rel.tunnels.api.visualstudio.com,euw.rel.tunnels.api.visualstudio.com,tunnels.api.visualstudio.com,simtest.devtunnels.ms
+    execute:
+      shell: sh
+      command: |
+        asked=0; reached=0
+        for n in $(echo "#{domains}" | tr ',' ' '); do
+          asked=$((asked+1))
+          if command -v nslookup >/dev/null 2>&1; then out=$(nslookup "$n" 2>&1)
+          elif command -v host >/dev/null 2>&1; then out=$(host "$n" 2>&1)
+          else out=$(getent hosts "$n" 2>&1 || echo "no address"); fi
+          echo "== $n"; echo "$out" | tail -n 4
+          case "$out" in *"timed out"*|*"no servers could be reached"*) ;; *) reached=$((reached+1)) ;; esac
+        done
+        echo "$asked lookup(s) sent, $reached answered by a DNS server"
+        [ "$reached" -ge 1 ] || exit 1
+    success_criteria: 'Every name is looked up and at least one DNS server answers (an answer with no address still
+      counts: the query is what DNS logs record).'
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: The VS Code CLI or code.exe started with 'tunnel' (or 'tunnel user login'), devtunnel.exe host, a tunnel
+        configuration created under the CLI data folder (~/.vscode/cli or --cli-data-dir), and DNS or connections
+        to *.tunnels.api.visualstudio.com and *.devtunnels.ms. Mustang Panda, MirrorFace and others have used VS Code
+        tunnels for C2 that looks like developer traffic.
+      false_positives: Developers use VS Code Remote Tunnels and Dev Tunnels legitimately. Tunnels on servers, on
+        non-developer machines, from a CLI copy in a temp folder, or signed in with personal GitHub accounts are the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1219/001/
+
+  - id: f250b573-a436-5af8-a0fb-c74ac21362cb
+    name: VS Code tunnel started from a standalone CLI (Windows)
+    description: Starts the standalone VS Code CLI from the temp folder with 'tunnel user login --provider github'
+      and then 'tunnel --accept-server-license-terms', the commands intruders run for an IDE tunnel. Sign-in is never
+      completed, so no tunnel is created; the device-login prompt shows the CLI reached the service. The CLI keeps
+      its data in the test folder, not in the user's profile.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      seconds:
+        description: How long each CLI command runs before the test stops it.
+        type: integer
+        default: 15
+      tunnel_name:
+        description: Tunnel name to request.
+        type: string
+        default: simtest-tunnel
+    dependencies:
+      - tool: vscode-cli-windows
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1219.001"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory "$d\data" -Force | Out-Null
+        Copy-Item "#{tool:vscode-cli-windows}" "$d\code.exe" -Force
+        $login = Start-Process "$d\code.exe" -ArgumentList "tunnel", "user", "login", "--provider", "github", "--cli-data-dir", "`"$d\data`"" -RedirectStandardOutput "$d\login.txt" -RedirectStandardError "$d\login-err.txt" -PassThru -WindowStyle Hidden
+        Start-Sleep -Seconds #{seconds}
+        if (-not $login.HasExited) { Stop-Process -Id $login.Id -Force -ErrorAction SilentlyContinue }
+        $tunnel = Start-Process "$d\code.exe" -ArgumentList "tunnel", "--accept-server-license-terms", "--name", "#{tunnel_name}", "--cli-data-dir", "`"$d\data`"" -RedirectStandardOutput "$d\tunnel.txt" -RedirectStandardError "$d\tunnel-err.txt" -PassThru -WindowStyle Hidden
+        Start-Sleep -Seconds #{seconds}
+        if (-not $tunnel.HasExited) { Stop-Process -Id $tunnel.Id -Force -ErrorAction SilentlyContinue }
+        $out = (Get-Content "$d\login.txt", "$d\login-err.txt", "$d\tunnel.txt", "$d\tunnel-err.txt" -ErrorAction SilentlyContinue) -join "`n"
+        $out
+        if ($out -notmatch "login/device|devicelogin|log in|sign in") { Write-Error "the CLI did not reach the tunnel sign-in step"; exit 1 }
+        exit 0
+    success_criteria: The CLI starts the tunnel and shows the GitHub device-login prompt.
+    cleanup:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1219.001"
+        Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$d\code.exe" } | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        $d = "$env:TEMP\simtest-T1219.001"
+        if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$d\code.exe" }) { exit 1 }
+        if (Test-Path $d) { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: The VS Code CLI or code.exe started with 'tunnel' (or 'tunnel user login'), devtunnel.exe host, a tunnel
+        configuration created under the CLI data folder (~/.vscode/cli or --cli-data-dir), and DNS or connections
+        to *.tunnels.api.visualstudio.com and *.devtunnels.ms. Mustang Panda, MirrorFace and others have used VS Code
+        tunnels for C2 that looks like developer traffic.
+      false_positives: Developers use VS Code Remote Tunnels and Dev Tunnels legitimately. Tunnels on servers, on
+        non-developer machines, from a CLI copy in a temp folder, or signed in with personal GitHub accounts are the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1219/001/
+      - https://code.visualstudio.com/docs/remote/tunnels
+
+  - id: d30579fb-7966-5d0b-bc1f-84168d2f1b84
+    name: VS Code tunnel started from a standalone CLI (Linux, macOS)
+    description: Starts the standalone VS Code CLI from /tmp with 'tunnel user login --provider github' and then 'tunnel
+      --accept-server-license-terms', the commands intruders run for an IDE tunnel. Sign-in is never completed, so
+      no tunnel is created; the device-login prompt shows the CLI reached the service. The CLI keeps its data in the
+      test folder, not in ~/.vscode.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    input_arguments:
+      seconds:
+        description: How long each CLI command runs before the test stops it.
+        type: integer
+        default: 15
+      tunnel_name:
+        description: Tunnel name to request.
+        type: string
+        default: simtest-tunnel
+    dependencies:
+      - tool: vscode-cli-linux
+      - tool: vscode-cli-macos
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1219.001
+        rm -rf "$d"; mkdir -p "$d/bin" "$d/data" || exit 1
+        if [ "$(uname)" = Darwin ]; then cp "#{tool:vscode-cli-macos}" "$d/bin/code"; else tar -xzf "#{tool:vscode-cli-linux}" -C "$d/bin"; fi
+        chmod +x "$d/bin/code" || exit 1
+        "$d/bin/code" tunnel user login --provider github --cli-data-dir "$d/data" > "$d/login.txt" 2>&1 < /dev/null &
+        echo $! > "$d/login.pid"
+        sleep #{seconds}
+        kill "$(cat "$d/login.pid")" 2>/dev/null
+        "$d/bin/code" tunnel --accept-server-license-terms --name #{tunnel_name} --cli-data-dir "$d/data" > "$d/tunnel.txt" 2>&1 < /dev/null &
+        echo $! > "$d/tunnel.pid"
+        sleep #{seconds}
+        kill "$(cat "$d/tunnel.pid")" 2>/dev/null
+        cat "$d/login.txt" "$d/tunnel.txt"
+        grep -Eiq "login/device|devicelogin|log in|sign in" "$d/login.txt" "$d/tunnel.txt" || exit 1
+    success_criteria: The CLI starts the tunnel and shows the GitHub device-login prompt.
+    cleanup:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1219.001
+        for f in "$d/login.pid" "$d/tunnel.pid"; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
+        sleep 1
+        rm -rf "$d"
+      verify: '[ ! -e /tmp/simtest-T1219.001 ]'
+    analyst_notes:
+      triage: The VS Code CLI or code.exe started with 'tunnel' (or 'tunnel user login'), devtunnel.exe host, a tunnel
+        configuration created under the CLI data folder (~/.vscode/cli or --cli-data-dir), and DNS or connections
+        to *.tunnels.api.visualstudio.com and *.devtunnels.ms. Mustang Panda, MirrorFace and others have used VS Code
+        tunnels for C2 that looks like developer traffic.
+      false_positives: Developers use VS Code Remote Tunnels and Dev Tunnels legitimately. Tunnels on servers, on
+        non-developer machines, from a CLI copy in a temp folder, or signed in with personal GitHub accounts are the
+        signal.
+    references:
+      - https://attack.mitre.org/techniques/T1219/001/
+      - https://code.visualstudio.com/docs/remote/tunnels

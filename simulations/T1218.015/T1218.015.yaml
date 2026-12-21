@@ -1,0 +1,107 @@
+attack_technique: T1218.015
+display_name: 'System Binary Proxy Execution: Electron Applications'
+tactics:
+  - stealth
+description: Adversaries run code through trusted Electron applications (VS Code, Slack, Teams, Discord), for example
+  by starting the signed app binary as a Node.js runtime, so their script runs under a legitimate, signed process.
+defenses:
+  - Electron fuses that turn off RunAsNode and the Node.js inspector in apps that don't need them.
+  - Alerting on Electron apps started with ELECTRON_RUN_AS_NODE, -e or debugging switches by unusual parents.
+tests:
+  - id: 1ebaa5c3-5636-5455-b396-27ccfd10f4a9
+    name: VS Code's Electron binary run as Node.js with ELECTRON_RUN_AS_NODE (Windows)
+    description: Runs Visual Studio Code's signed Code.exe with ELECTRON_RUN_AS_NODE=1 and a script passed with -e,
+      so the trusted app executes attacker JavaScript that starts a child process (whoami). No editor window opens.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if ((Test-Path "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe") -or (Test-Path "$env:ProgramFiles\Microsoft
+          VS Code\Code.exe")) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Visual Studio Code is installed
+    execute:
+      shell: powershell
+      command: |
+        $app = @("$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe", "$env:ProgramFiles\Microsoft VS Code\Code.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $app) { Write-Error "Visual Studio Code was not found"; exit 1 }
+        Write-Output "Electron app: $app"
+        $env:ELECTRON_RUN_AS_NODE = "1"
+        $out = & $app -e "const cp=require('child_process');console.log('simtest-electron-node '+process.versions.electron);console.log(cp.execSync('whoami').toString().trim())" 2>&1 | Out-String
+        Remove-Item Env:\ELECTRON_RUN_AS_NODE
+        $out
+        if ($out -notmatch "simtest-electron-node") { exit 1 }
+        exit 0
+      timeout_seconds: 60
+    success_criteria: Code.exe prints simtest-electron-node and the output of whoami.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: An Electron app's executable (Code.exe, Slack.exe, Teams.exe, Discord.exe and others) started with ELECTRON_RUN_AS_NODE=1,
+        or with --inspect, --remote-debugging-port or -e/--eval, and then spawning shells or network tools. The signed
+        app becomes a Node.js runtime for the attacker's script.
+      false_positives: VS Code's own 'code' command runs Code.exe with ELECTRON_RUN_AS_NODE, so look for unusual parents,
+        scripts passed with -e, or child processes the editor wouldn't start.
+    references:
+      - https://attack.mitre.org/techniques/T1218/015/
+
+  - id: 3ef65dba-6348-50eb-a35f-cac005e10712
+    name: VS Code's Electron binary run as Node.js with ELECTRON_RUN_AS_NODE (Linux, macOS)
+    description: Runs Visual Studio Code's signed Electron binary with ELECTRON_RUN_AS_NODE=1 and a script passed
+      with -e, so the trusted app executes attacker JavaScript that starts a child process (id). No editor window
+      opens.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: for c in "/Applications/Visual Studio Code.app/Contents/MacOS/Code" "/Applications/Visual Studio Code.app/Contents/MacOS/Electron"
+          "$HOME/Applications/Visual Studio Code.app/Contents/MacOS/Code" /usr/share/code/code /usr/lib/code/code
+          /opt/visual-studio-code/code /snap/code/current/usr/share/code/code; do [ -x "$c" ] && exit 0; done; exit
+          1
+        shell: sh
+        description: Visual Studio Code is installed
+    execute:
+      shell: sh
+      command: |
+        app=""
+        for c in "/Applications/Visual Studio Code.app/Contents/MacOS/Code" "/Applications/Visual Studio Code.app/Contents/MacOS/Electron" "$HOME/Applications/Visual Studio Code.app/Contents/MacOS/Code" /usr/share/code/code /usr/lib/code/code /opt/visual-studio-code/code /snap/code/current/usr/share/code/code; do
+          if [ -x "$c" ]; then app="$c"; break; fi
+        done
+        [ -n "$app" ] || { echo "Visual Studio Code was not found"; exit 1; }
+        echo "Electron app: $app"
+        out=$(ELECTRON_RUN_AS_NODE=1 "$app" -e "const cp=require('child_process');console.log('simtest-electron-node '+process.versions.electron);console.log(cp.execSync('id').toString().trim())" 2>&1)
+        echo "$out"
+        echo "$out" | grep -q "simtest-electron-node" || exit 1
+      timeout_seconds: 60
+    success_criteria: The Electron binary prints simtest-electron-node and the output of id.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: An Electron app's executable (Code.exe, Slack.exe, Teams.exe, Discord.exe and others) started with ELECTRON_RUN_AS_NODE=1,
+        or with --inspect, --remote-debugging-port or -e/--eval, and then spawning shells or network tools. The signed
+        app becomes a Node.js runtime for the attacker's script.
+      false_positives: VS Code's own 'code' command runs Code.exe with ELECTRON_RUN_AS_NODE, so look for unusual parents,
+        scripts passed with -e, or child processes the editor wouldn't start.
+    references:
+      - https://attack.mitre.org/techniques/T1218/015/

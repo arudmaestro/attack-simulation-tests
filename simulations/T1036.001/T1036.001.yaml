@@ -1,0 +1,130 @@
+attack_technique: T1036.001
+display_name: 'Masquerading: Invalid Code Signature'
+tactics:
+  - stealth
+description: Adversaries give their files a signature that doesn't verify, for example copied from a legitimate
+  binary or broken by tampering, hoping tools and people only check that a signature is there.
+defenses:
+  - Application control and EDR that verify signatures, not just their presence.
+  - Alerting on processes whose image signature is invalid.
+tests:
+  - id: bf01940b-29fa-574e-b4bb-ff17d635807c
+    name: Signed binary tampered after signing so its signature is invalid
+    description: Signs a copy of whoami.exe with a self-signed certificate, then changes one byte in its DOS stub
+      so the signature no longer matches (HashMismatch), and runs it, the way malware ships with a broken or copied
+      signature. The certificate is removed afterwards.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      subject:
+        description: Subject (CN) of the certificate the test creates and removes.
+        type: string
+        default: SimTest Code Signing Test
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1036.001"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory $d -Force | Out-Null
+        $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=#{subject}" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(1)
+        if (-not $cert) { Write-Error "could not create a code-signing certificate"; exit 1 }
+        Copy-Item "$env:SystemRoot\System32\whoami.exe" "$d\SimTestSigned.exe" -Force
+        $sig = Set-AuthenticodeSignature -FilePath "$d\SimTestSigned.exe" -Certificate $cert
+        Write-Output "Signed $d\SimTestSigned.exe with CN=#{subject} ($($cert.Thumbprint))"
+
+        $f = "$d\SimTestSigned.exe"
+        $bytes = [IO.File]::ReadAllBytes($f)
+        $bytes[0x4E] = $bytes[0x4E] -bxor 0x20
+        [IO.File]::WriteAllBytes($f, $bytes)
+        $s = Get-AuthenticodeSignature $f
+        Write-Output "Signature status after tampering: $($s.Status)"
+        if ($s.Status -ne "HashMismatch") { Write-Error "the signature did not become invalid"; exit 1 }
+        & $f
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        exit 0
+    success_criteria: Get-AuthenticodeSignature reports HashMismatch and the binary still runs.
+    cleanup:
+      shell: powershell
+      command: |
+        Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq "CN=#{subject}" } | Remove-Item -Force -ErrorAction SilentlyContinue
+        Remove-Item "$env:TEMP\simtest-T1036.001" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: |
+        if (Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Subject -eq "CN=#{subject}" }) { exit 1 }
+        if (Test-Path "$env:TEMP\simtest-T1036.001") { exit 1 }
+        exit 0
+    analyst_notes:
+      triage: 'Executables whose signature fails to verify (Get-AuthenticodeSignature: HashMismatch; codesign --verify:
+        ''a sealed resource is missing or invalid'' or ''code object is not signed at all'') running, especially when
+        they carry a familiar publisher''s name. Malware copies signatures or tampers with signed files hoping tools
+        only check that a signature is present.'
+      false_positives: Patched or corrupted installers sometimes fail verification. Invalid signatures on binaries
+        in user-writable folders, or claiming a big vendor's name, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1036/001/
+
+  - id: 844beb2d-313c-560f-9a39-7418cf0c49e7
+    name: App bundle modified after signing so its signature is invalid
+    description: Ad-hoc signs a small app bundle, then changes its executable so the signature no longer verifies,
+      and runs it.
+    source:
+      type: original
+    platforms:
+      - macos
+    privilege: user
+    prevalence: uncommon
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v codesign >/dev/null 2>&1
+        shell: sh
+        description: codesign is available
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1036.001; app="$d/SimTestUpdater.app"
+        rm -rf "$d"; mkdir -p "$app/Contents/MacOS" || exit 1
+        printf '#!/bin/sh\necho simtest-signed-app "$(id -un)"\n' > "$app/Contents/MacOS/SimTestUpdater"
+        chmod +x "$app/Contents/MacOS/SimTestUpdater"
+        cat > "$app/Contents/Info.plist" <<'PLIST'
+        <?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict>
+        <key>CFBundleExecutable</key><string>SimTestUpdater</string>
+        <key>CFBundleIdentifier</key><string>com.simtest.updater</string>
+        <key>CFBundlePackageType</key><string>APPL</string>
+        </dict></plist>
+        PLIST
+        codesign --force --deep -s - "$app" || exit 1
+        codesign -dv "$app" 2>&1 | grep -E "^(Identifier|Signature|CodeDirectory)"
+
+        echo 'echo simtest-modified-after-signing' >> "$app/Contents/MacOS/SimTestUpdater"
+        if codesign --verify --verbose "$app" 2> "$d/verify.txt"; then echo "the signature still verifies"; exit 1; fi
+        cat "$d/verify.txt"
+        "$app/Contents/MacOS/SimTestUpdater" | grep simtest-modified-after-signing || exit 1
+    success_criteria: codesign --verify fails for the bundle and its executable still runs.
+    cleanup:
+      shell: sh
+      command: rm -rf /tmp/simtest-T1036.001
+      verify: '[ ! -e /tmp/simtest-T1036.001 ]'
+    analyst_notes:
+      triage: 'Executables whose signature fails to verify (Get-AuthenticodeSignature: HashMismatch; codesign --verify:
+        ''a sealed resource is missing or invalid'' or ''code object is not signed at all'') running, especially when
+        they carry a familiar publisher''s name. Malware copies signatures or tampers with signed files hoping tools
+        only check that a signature is present.'
+      false_positives: Patched or corrupted installers sometimes fail verification. Invalid signatures on binaries
+        in user-writable folders, or claiming a big vendor's name, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1036/001/

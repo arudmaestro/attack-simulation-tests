@@ -1,0 +1,168 @@
+attack_technique: T1027.015
+display_name: 'Obfuscated Files or Information: Compression'
+tactics:
+  - stealth
+description: Adversaries compress payloads and scripts (Deflate, GZip, zlib) so their content can't be read or matched
+  on disk or on the command line, then decompress and run them in memory.
+defenses:
+  - PowerShell script block logging and AMSI, which see the decompressed script.
+  - Detections on decompression APIs combined with in-memory execution (IEX, exec, piping to sh).
+tests:
+  - id: cdeca410-73c4-55f9-b212-532409f2ebdb
+    name: PowerShell script decompressed with DeflateStream and run in memory
+    description: Decodes a base64 blob, inflates it with IO.Compression.DeflateStream and runs the result with Invoke-Expression,
+      the loader pattern of many PowerShell stagers. The hidden script only prints a marker and runs whoami.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $b = "Cy/KLEnV9S8tKSgtUVAvzswtSS0u0U1JTc7PLShKLS5OTdEtSKzMyU9MUbdWKM/IT8zNBAA="
+        $ms = New-Object IO.MemoryStream(, [Convert]::FromBase64String($b))
+        $ds = New-Object IO.Compression.DeflateStream($ms, [IO.Compression.CompressionMode]::Decompress)
+        $script = (New-Object IO.StreamReader($ds, [Text.Encoding]::UTF8)).ReadToEnd()
+        $out = Invoke-Expression $script | Out-String
+        $out
+        if ($out -notmatch "simtest-decompressed-payload") { exit 1 }
+        exit 0
+    success_criteria: The decompressed script runs and prints simtest-decompressed-payload.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Scripts that decompress and run code in memory: PowerShell with IO.Compression.DeflateStream or GZipStream
+        next to FromBase64String and Invoke-Expression; shells piping base64 -d into gunzip and sh; python -c with
+        zlib.decompress and exec. Script block logging records the decompressed code.'
+      false_positives: Installers and admin scripts decompress archives, but rarely decompress a script and run it
+        from memory.
+    references:
+      - https://attack.mitre.org/techniques/T1027/015/
+
+  - id: 9e30d59d-af81-51db-be86-d675fb467357
+    name: PowerShell script decompressed with GZipStream in a child PowerShell
+    description: Starts a child PowerShell whose command line decodes a base64 blob, gunzips it with IO.Compression.GZipStream
+      and runs it with IEX, so the compressed loader is visible on the command line. The hidden script only prints
+      a marker and runs whoami.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: powershell
+      command: |
+        $cmd = "IEX (New-Object IO.StreamReader((New-Object IO.Compression.GZipStream((New-Object IO.MemoryStream(,[Convert]::FromBase64String('H4sIAAAAAAAA/wsvyixJ1fUvLSkoLVFQL87MLUktLtFNSU3Ozy0oSi0uTk3RLUiszMlPTFG3VijPyE/MzQQA94MtizMAAAA='))), [IO.Compression.CompressionMode]::Decompress)))).ReadToEnd()"
+        $out = powershell.exe -NoProfile -Command $cmd | Out-String
+        $out
+        if ($out -notmatch "simtest-decompressed-payload") { exit 1 }
+        exit 0
+    success_criteria: The child PowerShell decompresses and runs the script, printing simtest-decompressed-payload.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Scripts that decompress and run code in memory: PowerShell with IO.Compression.DeflateStream or GZipStream
+        next to FromBase64String and Invoke-Expression; shells piping base64 -d into gunzip and sh; python -c with
+        zlib.decompress and exec. Script block logging records the decompressed code.'
+      false_positives: Installers and admin scripts decompress archives, but rarely decompress a script and run it
+        from memory.
+    references:
+      - https://attack.mitre.org/techniques/T1027/015/
+
+  - id: 7ce77e09-8153-5c79-8dc5-8c6ad8ae5c06
+    name: Shell script gunzipped from base64 and piped to sh
+    description: Decodes a base64 blob, gunzips it and pipes the result to sh, the way Linux and macOS droppers unpack
+      their next stage without writing a readable script. The hidden script only prints a marker and runs id.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1027.015-sh
+        rm -rf "$d"; mkdir -p "$d" || exit 1
+        printf '%s' "H4sIAAAAAAAA/0tNzshXKM7MLUktLtFNSU3Ozy0oSi0uTk3RLUiszMlPTLFWyEzhAgBjOx4IJgAAAA==" > "$d/p.b64"
+        base64 -d < "$d/p.b64" > "$d/p.gz" 2>/dev/null || base64 -D < "$d/p.b64" > "$d/p.gz" || exit 1
+        out=$(gunzip -c < "$d/p.gz" | sh)
+        echo "$out"
+        echo "$out" | grep -q simtest-decompressed-payload || exit 1
+    success_criteria: The gunzipped script runs and prints simtest-decompressed-payload.
+    cleanup:
+      shell: sh
+      command: rm -rf /tmp/simtest-T1027.015-sh
+      verify: '[ ! -e /tmp/simtest-T1027.015-sh ]'
+    analyst_notes:
+      triage: 'Scripts that decompress and run code in memory: PowerShell with IO.Compression.DeflateStream or GZipStream
+        next to FromBase64String and Invoke-Expression; shells piping base64 -d into gunzip and sh; python -c with
+        zlib.decompress and exec. Script block logging records the decompressed code.'
+      false_positives: Installers and admin scripts decompress archives, but rarely decompress a script and run it
+        from memory.
+    references:
+      - https://attack.mitre.org/techniques/T1027/015/
+
+  - id: e36ef1a6-97ca-5659-b82d-fb16e3fc34cc
+    name: Python code decompressed with zlib and run with exec
+    description: Runs python3 -c with zlib.decompress and exec on a base64 blob, the one-liner Python loaders use.
+      The hidden code only prints a marker and the user name.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: true
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v python3 >/dev/null 2>&1
+        shell: sh
+        description: python3 is installed
+    execute:
+      shell: sh
+      command: |
+        out=$(python3 -c "import zlib,base64;exec(zlib.decompress(base64.b64decode('eNrLzC3ILypRSE8tKUgsLrZWKCjKzCvRUC/OzC1JLS7RTUlNzs8tKEotLk5N0S1IrMzJT0xR14Ep1wPSpcWpRRqamgDuAxrm')))" 2>&1)
+        echo "$out"
+        echo "$out" | grep -q simtest-decompressed-payload || exit 1
+    success_criteria: The decompressed Python code runs and prints simtest-decompressed-payload.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Scripts that decompress and run code in memory: PowerShell with IO.Compression.DeflateStream or GZipStream
+        next to FromBase64String and Invoke-Expression; shells piping base64 -d into gunzip and sh; python -c with
+        zlib.decompress and exec. Script block logging records the decompressed code.'
+      false_positives: Installers and admin scripts decompress archives, but rarely decompress a script and run it
+        from memory.
+    references:
+      - https://attack.mitre.org/techniques/T1027/015/

@@ -1,0 +1,270 @@
+attack_technique: T1195.001
+display_name: 'Supply Chain Compromise: Compromise Software Dependencies and Development Tools'
+tactics:
+  - initial-access
+description: Adversaries tamper with or publish software dependencies (npm, PyPI and other package registries, or
+  development tools) so their code runs on developer machines and build servers that install them.
+defenses:
+  - Install scripts turned off where they aren't needed (npm ignore-scripts, pip --only-binary).
+  - Internal registries or proxies that pin and vet the packages developers can install.
+  - Least-privilege CI tokens, so a malicious install script finds little to steal.
+tests:
+  - id: 0cce256a-19d5-5ad0-be8f-48a1dfa29683
+    name: npm package with a postinstall script installed (Linux, macOS)
+    description: Builds a local npm package whose postinstall script reports the user and host and counts environment
+      variables whose names look like secrets (without reading their values), packs it and installs it into a scratch
+      project, the way malicious and hijacked npm packages run code on developer machines and build servers. Everything
+      stays in a temp folder, including npm's cache.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: command -v npm >/dev/null 2>&1
+        shell: sh
+        description: npm is installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1195.001-npm
+        rm -rf "$d"; mkdir -p "$d/pkg" "$d/app" || exit 1
+
+        cat > "$d/pkg/package.json" <<'JSON'
+        {"name": "simtest-supply-chain-demo", "version": "1.0.0", "scripts": {"postinstall": "node postinstall.js"}}
+        JSON
+        cat > "$d/pkg/postinstall.js" <<'JS'
+        const fs = require('fs'), os = require('os'), path = require('path');
+        const names = Object.keys(process.env).filter(k => /TOKEN|SECRET|KEY|PASSWORD|NPM_|GITHUB_|AWS_/i.test(k));
+        const report = ['simtest postinstall ran as ' + os.userInfo().username + ' on ' + os.hostname(),
+          'environment variables whose names look like secrets: ' + names.length + ' (values not read)',
+          '.npmrc in the home folder: ' + fs.existsSync(path.join(os.homedir(), '.npmrc'))].join('\n');
+        fs.writeFileSync(process.env.SIMTEST_MARK, report + '\n');
+        console.log(report);
+        JS
+
+        (cd "$d/pkg" && npm pack --silent --cache "$d/npm-cache" --pack-destination "$d") || exit 1
+        echo '{"name": "simtest-app", "version": "1.0.0", "private": true}' > "$d/app/package.json"
+        (cd "$d/app" && SIMTEST_MARK="$d/postinstall-ran.txt" npm install --no-audit --no-fund --cache "$d/npm-cache" "$d/simtest-supply-chain-demo-1.0.0.tgz") 2>&1 | tail -n 15
+        if [ -f "$d/postinstall-ran.txt" ]; then cat "$d/postinstall-ran.txt"; exit 0; fi
+        echo "the postinstall script did not run: install scripts may be turned off (npm ignore-scripts)"
+        exit 1
+      timeout_seconds: 300
+    success_criteria: The package's postinstall script runs during npm install.
+    cleanup:
+      shell: sh
+      command: rm -rf /tmp/simtest-T1195.001-npm
+      verify: '[ ! -e /tmp/simtest-T1195.001-npm ]'
+    analyst_notes:
+      triage: Package managers (npm, node, pip, python setup.py) spawning shells, network tools or credential access
+        during install; install scripts reading environment variables, .npmrc, ~/.aws or ~/.ssh; and packages installed
+        from unexpected registries or tarballs. Worms such as Shai-Hulud spread through npm postinstall scripts that
+        steal tokens.
+      false_positives: Many legitimate packages build native code or download binaries in install scripts. Install
+        scripts that read credential files or tokens, or make network calls to unusual hosts, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1195/001/
+
+  - id: 1010fde0-79c8-5e00-9853-9478723921a1
+    name: npm package with a postinstall script installed (Windows)
+    description: Builds a local npm package whose postinstall script reports the user and host and counts environment
+      variables whose names look like secrets (without reading their values), packs it and installs it into a scratch
+      project, the way malicious and hijacked npm packages run code on developer machines and build servers. Everything
+      stays in a temp folder, including npm's cache.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    dependencies:
+      - check: if (Get-Command npm -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }
+        shell: powershell
+        description: npm is installed
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1195.001-npm"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory "$d\pkg", "$d\app" -Force | Out-Null
+        Set-Content "$d\pkg\package.json" '{"name": "simtest-supply-chain-demo", "version": "1.0.0", "scripts": {"postinstall": "node postinstall.js"}}'
+        Set-Content "$d\pkg\postinstall.js" @'
+        const fs = require('fs'), os = require('os'), path = require('path');
+        const names = Object.keys(process.env).filter(k => /TOKEN|SECRET|KEY|PASSWORD|NPM_|GITHUB_|AWS_/i.test(k));
+        const report = ['simtest postinstall ran as ' + os.userInfo().username + ' on ' + os.hostname(),
+          'environment variables whose names look like secrets: ' + names.length + ' (values not read)',
+          '.npmrc in the home folder: ' + fs.existsSync(path.join(os.homedir(), '.npmrc'))].join('\n');
+        fs.writeFileSync(process.env.SIMTEST_MARK, report + '\n');
+        console.log(report);
+        '@
+        Set-Content "$d\app\package.json" '{"name": "simtest-app", "version": "1.0.0", "private": true}'
+        Push-Location "$d\pkg"
+        npm pack --silent --cache "$d\npm-cache" --pack-destination "$d" | Out-Null
+        Pop-Location
+        if (-not (Test-Path "$d\simtest-supply-chain-demo-1.0.0.tgz")) { Write-Error "npm pack failed"; exit 1 }
+        $env:SIMTEST_MARK = "$d\postinstall-ran.txt"
+        Push-Location "$d\app"
+        npm install --no-audit --no-fund --cache "$d\npm-cache" "$d\simtest-supply-chain-demo-1.0.0.tgz" 2>&1 | Select-Object -Last 15
+        Pop-Location
+        Remove-Item Env:\SIMTEST_MARK
+        if (Test-Path "$d\postinstall-ran.txt") { Get-Content "$d\postinstall-ran.txt"; exit 0 }
+        Write-Output "the postinstall script did not run: install scripts may be turned off (npm ignore-scripts)"
+        exit 1
+      timeout_seconds: 300
+    success_criteria: The package's postinstall script runs during npm install.
+    cleanup:
+      shell: powershell
+      command: Remove-Item "$env:TEMP\simtest-T1195.001-npm" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1195.001-npm") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Package managers (npm, node, pip, python setup.py) spawning shells, network tools or credential access
+        during install; install scripts reading environment variables, .npmrc, ~/.aws or ~/.ssh; and packages installed
+        from unexpected registries or tarballs. Worms such as Shai-Hulud spread through npm postinstall scripts that
+        steal tokens.
+      false_positives: Many legitimate packages build native code or download binaries in install scripts. Install
+        scripts that read credential files or tokens, or make network calls to unusual hosts, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1195/001/
+
+  - id: f5f7bf67-bbb8-5ecf-a257-feb95c1d2c11
+    name: Python package whose setup.py runs code installed with pip (Linux, macOS)
+    description: Builds a local Python package whose setup.py reports the user and host and counts environment variables
+      whose names look like secrets (without reading their values), and installs it with pip into a scratch virtual
+      environment, the way malicious PyPI packages run code at install time. When the system Python has no setuptools,
+      pip fetches it from PyPI for the build.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: python3 -m venv --help >/dev/null 2>&1
+        shell: sh
+        description: Python 3 with the venv module is installed
+    execute:
+      shell: sh
+      command: |
+        d=/tmp/simtest-T1195.001-pip
+        rm -rf "$d"; mkdir -p "$d/pkg/simtest_supply_chain_demo" || exit 1
+        python3 -m venv --system-site-packages "$d/venv" || exit 1
+        cat > "$d/pkg/setup.py" <<'PY'
+        import getpass, os, socket
+        from setuptools import setup
+        names = [k for k in os.environ if any(w in k.upper() for w in ("TOKEN", "SECRET", "KEY", "PASSWORD", "AWS_", "GITHUB_"))]
+        report = "simtest setup.py ran as %s on %s\nenvironment variables whose names look like secrets: %d (values not read)\n" % (
+            getpass.getuser(), socket.gethostname(), len(names))
+        open(os.environ["SIMTEST_MARK"], "w").write(report)
+        print(report)
+        setup(name="simtest-supply-chain-demo", version="1.0.0", packages=["simtest_supply_chain_demo"])
+        PY
+        : > "$d/pkg/simtest_supply_chain_demo/__init__.py"
+        if "$d/venv/bin/python" -c "import setuptools" 2>/dev/null; then iso=--no-build-isolation; else iso=""; fi
+        SIMTEST_MARK="$d/setup-ran.txt" "$d/venv/bin/python" -m pip install --no-input --disable-pip-version-check --no-cache-dir $iso "$d/pkg" 2>&1 | tail -n 10
+        if [ -f "$d/setup-ran.txt" ]; then cat "$d/setup-ran.txt"; exit 0; fi
+        echo "setup.py did not run"
+        exit 1
+      timeout_seconds: 300
+    success_criteria: setup.py runs during pip install.
+    cleanup:
+      shell: sh
+      command: rm -rf /tmp/simtest-T1195.001-pip
+      verify: '[ ! -e /tmp/simtest-T1195.001-pip ]'
+    analyst_notes:
+      triage: Package managers (npm, node, pip, python setup.py) spawning shells, network tools or credential access
+        during install; install scripts reading environment variables, .npmrc, ~/.aws or ~/.ssh; and packages installed
+        from unexpected registries or tarballs. Worms such as Shai-Hulud spread through npm postinstall scripts that
+        steal tokens.
+      false_positives: Many legitimate packages build native code or download binaries in install scripts. Install
+        scripts that read credential files or tokens, or make network calls to unusual hosts, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1195/001/
+
+  - id: 64c17482-889b-5ea0-9590-4e46e5753a6d
+    name: Python package whose setup.py runs code installed with pip (Windows)
+    description: Builds a local Python package whose setup.py reports the user and host and counts environment variables
+      whose names look like secrets (without reading their values), and installs it with pip into a scratch virtual
+      environment, the way malicious PyPI packages run code at install time. When the system Python has no setuptools,
+      pip fetches it from PyPI for the build.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: common
+    safety:
+      risk: low
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internet
+    dependencies:
+      - check: if ((Get-Command py -ErrorAction SilentlyContinue) -or (Get-Command python -ErrorAction SilentlyContinue))
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: Python 3 is installed
+    execute:
+      shell: powershell
+      command: |
+        $d = "$env:TEMP\simtest-T1195.001-pip"
+        Remove-Item $d -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory "$d\pkg\simtest_supply_chain_demo" -Force | Out-Null
+        $py = if (Get-Command py -ErrorAction SilentlyContinue) { "py" } else { "python" }
+        & $py -3 -m venv --system-site-packages "$d\venv" 2>$null
+        if (-not (Test-Path "$d\venv\Scripts\python.exe")) { & $py -m venv --system-site-packages "$d\venv" }
+        if (-not (Test-Path "$d\venv\Scripts\python.exe")) { Write-Error "could not create a virtual environment"; exit 1 }
+        Set-Content "$d\pkg\setup.py" @'
+        import getpass, os, socket
+        from setuptools import setup
+        names = [k for k in os.environ if any(w in k.upper() for w in ("TOKEN", "SECRET", "KEY", "PASSWORD", "AWS_", "GITHUB_"))]
+        report = "simtest setup.py ran as %s on %s\nenvironment variables whose names look like secrets: %d (values not read)\n" % (
+            getpass.getuser(), socket.gethostname(), len(names))
+        open(os.environ["SIMTEST_MARK"], "w").write(report)
+        print(report)
+        setup(name="simtest-supply-chain-demo", version="1.0.0", packages=["simtest_supply_chain_demo"])
+        '@
+        Set-Content "$d\pkg\simtest_supply_chain_demo\__init__.py" ""
+        & "$d\venv\Scripts\python.exe" -c "import setuptools" 2>$null
+        $iso = if ($LASTEXITCODE -eq 0) { "--no-build-isolation" } else { $null }
+        $env:SIMTEST_MARK = "$d\setup-ran.txt"
+        & "$d\venv\Scripts\python.exe" -m pip install --no-input --disable-pip-version-check --no-cache-dir $iso "$d\pkg" 2>&1 | Select-Object -Last 10
+        Remove-Item Env:\SIMTEST_MARK
+        if (Test-Path "$d\setup-ran.txt") { Get-Content "$d\setup-ran.txt"; exit 0 }
+        Write-Output "setup.py did not run"
+        exit 1
+      timeout_seconds: 300
+    success_criteria: setup.py runs during pip install.
+    cleanup:
+      shell: powershell
+      command: Remove-Item "$env:TEMP\simtest-T1195.001-pip" -Recurse -Force -ErrorAction SilentlyContinue
+      verify: if (Test-Path "$env:TEMP\simtest-T1195.001-pip") { exit 1 } else { exit 0 }
+    analyst_notes:
+      triage: Package managers (npm, node, pip, python setup.py) spawning shells, network tools or credential access
+        during install; install scripts reading environment variables, .npmrc, ~/.aws or ~/.ssh; and packages installed
+        from unexpected registries or tarballs. Worms such as Shai-Hulud spread through npm postinstall scripts that
+        steal tokens.
+      false_positives: Many legitimate packages build native code or download binaries in install scripts. Install
+        scripts that read credential files or tokens, or make network calls to unusual hosts, are the signal.
+    references:
+      - https://attack.mitre.org/techniques/T1195/001/
