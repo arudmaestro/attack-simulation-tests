@@ -286,11 +286,12 @@ def platform_rows():
 OUTCOMES = [
     ["EXECUTED", "The test ran and exited successfully: the attack behaviour happened. Check that your controls "
                  "detected or alerted on it."],
-    ["PREVENTED", "Endpoint protection blocked the tool or command (the tool was quarantined when it was copied, "
-                  "or the output shows a block message)."],
+    ["PREVENTED", "A security control blocked the tool, the command or the connection (the tool was quarantined when it "
+                  "was copied, the output shows a block message, or live destinations were blocked and none reached)."],
     ["FAILED", "The command failed for another reason. Read stdout and stderr in report.json or report.html."],
     ["SKIPPED", "Not run: wrong platform, risk above the maximum, not production-safe under --profile prod-safe, "
-                "admin rights missing, a tool or prerequisite missing, or a manual test without --include-manual."],
+                "admin rights missing, a tool or prerequisite missing, a manual test without --include-manual, or a "
+                "live-destination test without --live-destinations."],
 ]
 
 
@@ -359,6 +360,8 @@ simtest run --target ubuntu-lab -t T1053.003
         f"hash in `deps/manifest.yaml` ({F['pinned']} of {F['tools']} tools are already pinned).",
         "**Allow higher-risk tests** on dedicated lab hosts with `--max-risk high` or `runner.max_risk: high`.",
         "**Record lab validation** with `--record-validation` when a test worked and cleaned up.",
+        "**Test against live C2 servers** from a lab host, after telling your SOC: `simtest feeds fetch`, then "
+        "`simtest run -t T1071.004 --live-destinations`. Read User Guide chapter 4 first.",
         "**Track coverage** in `coverage/README.md` and the ATT&CK Navigator layers.",
         "Read the **User Guide** for how everything works and the **Help Reference** for every command, option and "
         "error message.",
@@ -370,7 +373,7 @@ simtest run --target ubuntu-lab -t T1053.003
         ["Show one technique", "`simtest show T1059.001`"],
         ["Preview commands", "`simtest run -t T1059.001 --dry-run`"],
         ["Run production-safe tests", "`simtest run --profile prod-safe --max-risk low`"],
-        ["Run on a lab VM", "`simtest run --target win10-lab -t T1003.001 --max-risk high`"],
+        ["Run on a lab VM", "`simtest run --target win10-lab -t T1082`"],
         ["Override an input", "`simtest run -t T1003.001 --arg dump_file=C:\\Temp\\x.dmp`"],
         ["Walk through guided tests", "`simtest run -t T1003.001 --include-manual`"],
         ["See tools a test needs", "`simtest deps check -t T1003.001`"],
@@ -738,6 +741,10 @@ simtest deps bundle --platform windows -o bundles/windows.zip   # air-gapped lab
         "**Inputs are honest**: every `#{input}` is declared and every declared input is used.",
         "**Labels and notes**: safety labels are set, and analyst triage and false-positive notes are written.",
         "**Matches ATT&CK**: technique, display name, tactics and platforms agree with MITRE's data.",
+        "**Live destinations stay out of the repository**: an input with `feed: c2-domains`, `c2-web` or "
+        "`c2-nonstandard` is filled at run time and has an empty default. Such a test can't be production-safe or low "
+        "risk, needs a `confirm_*` input if it connects, and prints one `SIMTEST-DEST|time|destination|status|detail` "
+        "line per destination.",
         "**Source recorded**: tests ported from Atomic Red Team keep the ART GUID and say how they differ.",
     ])
     d.h2("Adding a test")
@@ -860,7 +867,6 @@ def command_reference(d: Doc):
             fhelps = {a.dest: a.help for a in fsub._choices_actions}
             d.table(["Command", "Description"], [[f"`simtest feeds {n}`", fmt_sentence(fhelps[n])] for n in fsub.choices]
                     + [[f"`simtest feeds show {o[0].strip('`')}`", o[1]] for o in options(fsub.choices["show"])], [2.6, 4])
-            d.code("simtest feeds fetch\nsimtest feeds show --list")
             continue
         rows = options(p)
         if rows:
@@ -905,6 +911,12 @@ FAQ = [
      "Endpoint protection blocked it: the tool was quarantined when it was copied ('tool blocked at staging') or the "
      "output contains a block message. That is a valid result. To test detection rather than prevention, use a lab "
      "host where the control is in audit mode."),
+    ("A live destination is 'inconclusive'",
+     "It gave no answer. The server may be offline, or your firewall may have silently dropped the traffic, so look in "
+     "your DNS, proxy and firewall logs at the UTC time shown in the report."),
+    ("A live destination shows 'reached' but we block it",
+     "Your DNS filter or proxy probably answered with a block page on a public address. Add that address to "
+     "feeds.block_addresses in config/config.yaml and run again."),
     ("'Refusing to run without a terminal'",
      "SimTest asks you to type RUN. In scripts and CI, pass -y."),
     ("PowerShell tests fail or skip on Linux or macOS",

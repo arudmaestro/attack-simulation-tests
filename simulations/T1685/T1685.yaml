@@ -4040,3 +4040,274 @@ tests:
       - https://attack.mitre.org/techniques/T1685/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.yaml
       - https://i.blackhat.com/briefings/asia/2018/asia-18-Tal-Liberman-Documenting-the-Undocumented-The-Rise-and-Fall-of-AMSI.pdf
+
+  - id: a255d75d-1466-5681-aed4-04c632a73ccf
+    name: Security and update sites blocked in the hosts file (Windows)
+    description: Adds entries to C:\Windows\System32\drivers\etc\hosts with cmd.exe and echo, pointing security and
+      update sites at 127.0.0.1, the way malware cuts a host off from signature updates and online scanners. Checks
+      that the names now resolve to 127.0.0.1. The sites are unreachable by name from this host until cleanup, seconds
+      later. The original file is saved first and put back byte for byte; if something else edits it during the test,
+      only the test's lines are removed.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internal
+    input_arguments:
+      blocked_domains:
+        description: Comma-separated names to block. Use your own security vendor's update and cloud names to test
+          for them.
+        type: string
+        default: www.virustotal.com,definitionupdates.microsoft.com
+    dependencies:
+      - check: if ((Test-Path "$env:SystemRoot\System32\drivers\etc\hosts") -and -not (Get-Item "$env:SystemRoot\System32\drivers\etc\hosts").IsReadOnly)
+          { exit 0 } else { exit 1 }
+        shell: powershell
+        description: The hosts file exists and is not marked read-only
+    execute:
+      shell: powershell
+      command: |
+        $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+        $b = "$env:ProgramData\simtest-hosts-T1685"
+        if (Test-Path "$b\orig") { Write-Error "an earlier run was not cleaned up; cleanup restores the hosts file now, so run the test again"; exit 1 }
+        New-Item -ItemType Directory -Path $b -Force | Out-Null
+        Copy-Item -Path $hosts -Destination "$b\orig"
+        if (-not (Test-Path "$b\orig") -or (Get-FileHash $hosts).Hash -ne (Get-FileHash "$b\orig").Hash) { Write-Error "could not back up the hosts file"; exit 1 }
+        $bytes = [System.IO.File]::ReadAllBytes($hosts)
+        $needsNewline = $bytes.Length -gt 0 -and $bytes[-1] -ne 10
+        $ip = "127.0.0.1"
+        $domains = @("#{blocked_domains}".Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ -match "^[A-Za-z0-9.-]+$" })
+        if ($needsNewline) { cmd.exe /c "echo.>>$hosts" }
+        foreach ($d in $domains) { cmd.exe /c "echo $ip $d # simtest-hosts>>$hosts" }
+        Copy-Item -Path $hosts -Destination "$b\changed" -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+        $found = @(Select-String -Path $hosts -Pattern "simtest-hosts" -SimpleMatch -ErrorAction SilentlyContinue).Count
+        if ($domains.Count -eq 0) { Write-Error "no valid names were given"; exit 1 }
+        if ($found -ne $domains.Count) {
+          Write-Output "suspected: the hosts file change has been blocked by a security control, because the new entries are not in the file"
+          exit 1
+        }
+        Clear-DnsClientCache
+        $bad = $false
+        foreach ($d in $domains) {
+          $got = ""
+          try { $got = @([System.Net.Dns]::GetHostAddresses($d) | Where-Object { $_.AddressFamily -eq "InterNetwork" } | ForEach-Object { $_.IPAddressToString } | Sort-Object -Unique) -join "," } catch { $got = "" }
+          Write-Output "$d now resolves to $(if ($got) { $got } else { 'nothing' })"
+          if ($got -ne $ip) { $bad = $true }
+        }
+        if ($bad) { Write-Error "the entries are in the hosts file but do not take effect"; exit 1 }
+        exit 0
+    success_criteria: The entries are in the hosts file and every name resolves to 127.0.0.1.
+    cleanup:
+      shell: powershell
+      command: |
+        $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+        $b = "$env:ProgramData\simtest-hosts-T1685"
+        if (-not (Test-Path "$b\orig")) { exit 0 }
+        $same = (Test-Path $hosts) -and (Test-Path "$b\changed") -and (Get-FileHash $hosts).Hash -eq (Get-FileHash "$b\changed").Hash
+        if ($same -or -not (Test-Path $hosts)) {
+          [System.IO.File]::WriteAllBytes($hosts, [System.IO.File]::ReadAllBytes("$b\orig"))
+        } else {
+          # Something else edited the file during the test: keep that edit and remove only the test's lines.
+          $latin1 = [System.Text.Encoding]::GetEncoding(28591)
+          $text = $latin1.GetString([System.IO.File]::ReadAllBytes($hosts))
+          $bytes = $latin1.GetBytes([regex]::Replace($text, "(?m)^.*simtest-hosts.*(\n|\z)", ""))
+          [System.IO.File]::WriteAllBytes("$b\merged", $bytes)
+          [System.IO.File]::WriteAllBytes($hosts, $bytes)
+        }
+        Clear-DnsClientCache
+      verify: |
+        $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+        $b = "$env:ProgramData\simtest-hosts-T1685"
+        if (-not (Test-Path $hosts) -or (Select-String -Path $hosts -Pattern "simtest-hosts" -SimpleMatch -Quiet)) { exit 1 }
+        if (-not (Test-Path "$b\orig")) { exit 0 }
+        $now = (Get-FileHash $hosts).Hash
+        $good = @("orig", "merged" | Where-Object { Test-Path "$b\$_" } | ForEach-Object { (Get-FileHash "$b\$_").Hash })
+        if ($good -notcontains $now) { exit 1 }
+        Remove-Item -Path $b -Recurse -Force
+        exit 0
+    analyst_notes:
+      triage: cmd.exe with 'echo ... >> ...\drivers\etc\hosts' on its command line (Event 4688, Sysmon 1), and a write
+        to the file (Event 4663 with a SACL on it, or EDR file events). Entries that point security vendors, update
+        servers or online scanners at 127.0.0.1 or 0.0.0.0 are a strong sign of malware.
+      false_positives: Docker Desktop, VPN clients, ad blockers, configuration management and developers edit the
+        hosts file; baseline those processes.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/elastic/detection-rules/blob/main/rules/cross-platform/impact_hosts_file_modified.toml
+      - https://github.com/Nextron-Labs/APTSimulator
+
+  - id: 833474a6-2ba7-5994-ad48-c7268a17455a
+    name: Security and update sites blocked in the hosts file (Linux)
+    description: Adds entries to /etc/hosts with tee, pointing security and update sites at 127.0.0.1, the way malware
+      cuts a host off from signature updates and online scanners. Checks that the names now resolve to 127.0.0.1.
+      The sites are unreachable by name from this host until cleanup, seconds later. The original file is saved first
+      and put back byte for byte; if something else edits it during the test, only the test's lines are removed.
+    source:
+      type: original
+    platforms:
+      - linux
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: none
+    input_arguments:
+      blocked_domains:
+        description: Comma-separated names to block. Use your own security vendor's update and cloud names to test
+          for them.
+        type: string
+        default: www.virustotal.com,database.clamav.net
+    dependencies:
+      - check: command -v getent >/dev/null 2>&1 && command -v cmp >/dev/null 2>&1 && [ -f /etc/hosts ]
+        shell: sh
+        description: /etc/hosts, getent and cmp are present
+    execute:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-hosts-T1685
+        [ ! -e "$B/orig" ] || { echo "an earlier run was not cleaned up; cleanup restores the hosts file now, so run the test again" >&2; exit 1; }
+        umask 077
+        rm -rf "$B"; mkdir "$B" || exit 1
+        cp /etc/hosts "$B/orig" && cmp -s /etc/hosts "$B/orig" || { echo "could not back up the hosts file" >&2; exit 1; }
+        [ -z "$(tail -c 1 /etc/hosts)" ] || echo | tee -a /etc/hosts >/dev/null
+        want=0
+        for d in $(echo "#{blocked_domains}" | tr ',' ' '); do
+          echo "127.0.0.1 $d # simtest-hosts" | tee -a /etc/hosts >/dev/null
+          want=$((want + 1))
+        done
+        cp /etc/hosts "$B/changed"
+        sleep 2
+        [ "$want" -gt 0 ] || { echo "no names were given" >&2; exit 1; }
+        if [ "$(LC_ALL=C grep -c simtest-hosts /etc/hosts)" -ne "$want" ]; then
+          echo "suspected: the hosts file change has been blocked by a security control, because the new entries are not in the file"
+          exit 1
+        fi
+        if command -v nscd >/dev/null 2>&1; then nscd -i hosts 2>/dev/null; fi
+        bad=0
+        for d in $(echo "#{blocked_domains}" | tr ',' ' '); do
+          ip=$(getent ahostsv4 "$d" | awk '{ print $1 }' | sort -u | paste -sd, -)
+          echo "$d now resolves to ${ip:-nothing}"
+          [ "$ip" = "127.0.0.1" ] || bad=1
+        done
+        [ "$bad" -eq 0 ] || { echo "the entries are in the hosts file but do not take effect" >&2; exit 1; }
+    success_criteria: The entries are in the hosts file and every name resolves to 127.0.0.1.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-hosts-T1685
+        [ -f "$B/orig" ] || exit 0
+        if [ -f "$B/changed" ] && cmp -s /etc/hosts "$B/changed"; then
+          cp "$B/orig" /etc/hosts
+        else
+          # Something else edited the file during the test: keep that edit and remove only the test's lines.
+          LC_ALL=C sed '/simtest-hosts/d' /etc/hosts > "$B/merged" && cp "$B/merged" /etc/hosts
+        fi
+        if command -v nscd >/dev/null 2>&1; then nscd -i hosts 2>/dev/null; fi
+      verify: |
+        B=/var/tmp/simtest-hosts-T1685
+        if LC_ALL=C grep -q simtest-hosts /etc/hosts; then exit 1; fi
+        [ -f "$B/orig" ] || exit 0
+        cmp -s /etc/hosts "$B/orig" || cmp -s /etc/hosts "$B/merged" || exit 1
+        rm -rf "$B"
+    analyst_notes:
+      triage: tee with /etc/hosts as an argument, running as root, and a write to the file (auditd watch on /etc/hosts,
+        file integrity monitoring). Entries that point security vendors, update servers or online scanners at 127.0.0.1
+        or 0.0.0.0 are a strong sign of malware.
+      false_positives: Docker Desktop, VPN clients, ad blockers, configuration management and developers edit the
+        hosts file; baseline those processes.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/elastic/detection-rules/blob/main/rules/cross-platform/impact_hosts_file_modified.toml
+
+  - id: 5d703c49-f38e-5a03-8bcf-242b883f43bf
+    name: Security and update sites blocked in the hosts file (macOS)
+    description: Adds entries to /etc/hosts with tee, pointing security and update sites at 127.0.0.1, the way malware
+      cuts a host off from signature updates and online scanners. Checks that the names now resolve to 127.0.0.1.
+      The sites are unreachable by name from this host until cleanup, seconds later. The original file is saved first
+      and put back byte for byte; if something else edits it during the test, only the test's lines are removed.
+    source:
+      type: original
+    platforms:
+      - macos
+    privilege: admin
+    prevalence: common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: false
+      network_activity: internal
+    input_arguments:
+      blocked_domains:
+        description: Comma-separated names to block. Use your own security vendor's update and cloud names to test
+          for them.
+        type: string
+        default: www.virustotal.com,swscan.apple.com
+    execute:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-hosts-T1685
+        [ ! -e "$B/orig" ] || { echo "an earlier run was not cleaned up; cleanup restores the hosts file now, so run the test again" >&2; exit 1; }
+        umask 077
+        rm -rf "$B"; mkdir "$B" || exit 1
+        cp /etc/hosts "$B/orig" && cmp -s /etc/hosts "$B/orig" || { echo "could not back up the hosts file" >&2; exit 1; }
+        [ -z "$(tail -c 1 /etc/hosts)" ] || echo | tee -a /etc/hosts >/dev/null
+        want=0
+        for d in $(echo "#{blocked_domains}" | tr ',' ' '); do
+          echo "127.0.0.1 $d # simtest-hosts" | tee -a /etc/hosts >/dev/null
+          want=$((want + 1))
+        done
+        cp /etc/hosts "$B/changed"
+        sleep 2
+        [ "$want" -gt 0 ] || { echo "no names were given" >&2; exit 1; }
+        if [ "$(LC_ALL=C grep -c simtest-hosts /etc/hosts)" -ne "$want" ]; then
+          echo "suspected: the hosts file change has been blocked by a security control, because the new entries are not in the file"
+          exit 1
+        fi
+        dscacheutil -flushcache; killall -HUP mDNSResponder
+        bad=0
+        for d in $(echo "#{blocked_domains}" | tr ',' ' '); do
+          ip=$(dscacheutil -q host -a name "$d" | awk '/^ip_address:/ { print $2 }' | sort -u | paste -sd, -)
+          echo "$d now resolves to ${ip:-nothing}"
+          [ "$ip" = "127.0.0.1" ] || bad=1
+        done
+        [ "$bad" -eq 0 ] || { echo "the entries are in the hosts file but do not take effect" >&2; exit 1; }
+    success_criteria: The entries are in the hosts file and every name resolves to 127.0.0.1.
+    cleanup:
+      shell: sh
+      command: |
+        B=/var/tmp/simtest-hosts-T1685
+        [ -f "$B/orig" ] || exit 0
+        if [ -f "$B/changed" ] && cmp -s /etc/hosts "$B/changed"; then
+          cp "$B/orig" /etc/hosts
+        else
+          # Something else edited the file during the test: keep that edit and remove only the test's lines.
+          LC_ALL=C sed '/simtest-hosts/d' /etc/hosts > "$B/merged" && cp "$B/merged" /etc/hosts
+        fi
+        dscacheutil -flushcache; killall -HUP mDNSResponder
+      verify: |
+        B=/var/tmp/simtest-hosts-T1685
+        if LC_ALL=C grep -q simtest-hosts /etc/hosts; then exit 1; fi
+        [ -f "$B/orig" ] || exit 0
+        cmp -s /etc/hosts "$B/orig" || cmp -s /etc/hosts "$B/merged" || exit 1
+        rm -rf "$B"
+    analyst_notes:
+      triage: tee with /etc/hosts as an argument, running as root, and a write to the file (Endpoint Security file
+        events on /private/etc/hosts). Entries that point security vendors, update servers or online scanners at 127.0.0.1
+        or 0.0.0.0 are a strong sign of malware.
+      false_positives: Docker Desktop, VPN clients, ad blockers, configuration management and developers edit the
+        hosts file; baseline those processes.
+    references:
+      - https://attack.mitre.org/techniques/T1685/
+      - https://github.com/elastic/detection-rules/blob/main/rules/cross-platform/impact_hosts_file_modified.toml
