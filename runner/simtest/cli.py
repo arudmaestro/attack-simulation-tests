@@ -13,6 +13,7 @@ from .config import ConfigError, find_root, load_config
 from .deps import DependencyError, Resolver
 from .engine import FAILED, RunOptions, Runner, new_run_id
 from .executors import TargetError, get_target
+from .feeds import KINDS, FeedError, FeedStore
 from .art import ImportError_
 from .coverage import CoverageError
 from .loader import SimulationError, filter_tests, lint, load_all, load_manifest, load_raw
@@ -44,6 +45,14 @@ def _resolver(args, cfg, root: Path) -> Resolver:
         allow_internet=bool(getattr(args, "allow_internet", False) or d.get("allow_internet")),
         allow_unpinned=bool(getattr(args, "allow_unpinned", False)),
     )
+
+
+def _feed_store(cfg) -> FeedStore:
+    f = cfg["feeds"]
+    try:
+        return FeedStore(f["cache_dir"], f["max_age_hours"], f["count"], f.get("block_addresses"))
+    except (TypeError, ValueError):
+        raise ConfigError("feeds.max_age_hours and feeds.count must be numbers") from None
 
 
 def _results_dir(args, cfg, root: Path, run_id: str) -> Path:
@@ -173,6 +182,27 @@ def cmd_deps(args, root, cfg) -> int:
     return 2
 
 
+def cmd_feeds(args, root, cfg) -> int:
+    store = _feed_store(cfg)
+    if args.feeds_cmd == "fetch":
+        print(f"{store.source.name} ({store.source.homepage})\nLicence: {store.source.terms}. By using it you accept these terms.")
+        data = store.fetch()
+    else:
+        data = store.load()
+    hours = store.age(data).total_seconds() / 3600
+    state = "ready" if hours <= store.max_age.total_seconds() / 3600 else "STALE: run simtest feeds fetch"
+    print(f"{data['source']}: updated upstream {data['upstream_updated']}, downloaded {data['fetched']} "
+          f"({hours:.1f} hours ago, {state})")
+    for kind, what in KINDS.items():
+        entries = data["entries"].get(kind) or []
+        print(f"  {kind:<16}{len(entries):>5}  {what}")
+        if getattr(args, "list", False):
+            for e in entries:
+                print(f"      {e['value'].replace('.', '[.]'):<60}{e.get('note', '')}")
+    print(f"Each test uses a random sample of up to {store.count}. Cache: {store.path}")
+    return 0
+
+
 def _confirm(tests, target, args) -> bool:
     if args.yes or args.dry_run:
         return True
@@ -270,6 +300,10 @@ def cmd_run(args, root, cfg) -> int:
     print(f"{'TECHNIQUE':<11}{'RISK':<8}{'PRIV':<7}{'PROD-SAFE':<11}NAME")
     for t in tests:
         print(f"{t.technique:<11}{t.risk:<8}{t.privilege:<7}{'yes' if t.safety['prod_safe'] else 'no':<11}{t.name}")
+    live = [t for t in tests if t.feeds]
+    if live and args.live_destinations and not args.dry_run:
+        print(f"\nWARNING: up to {len(live)} of these tests will contact servers that are malicious today, from "
+              f"{target.describe()}.\nExpect real alerts: tell your SOC first, and use an authorised lab host only.")
     if not _confirm(tests, target, args):
         print("Cancelled.")
         return 1
@@ -284,6 +318,8 @@ def cmd_run(args, root, cfg) -> int:
         resolve_deps=not args.no_deps,
         manual_prompt=_manual_prompt if args.include_manual else None,
         install_prereqs=args.install_prereqs,
+        live_destinations=args.live_destinations,
+        feeds=_feed_store(cfg),
     )
     runner = Runner(target, _resolver(args, cfg, root), opts)
     os_version = target.os_version() if args.record_validation and not args.dry_run else ""
@@ -312,6 +348,7 @@ def cmd_run(args, root, cfg) -> int:
         "os": target.os,
         "max_risk": max_risk,
         "profile": args.profile,
+        "live_destinations": args.live_destinations,
     }
     write_json(out_dir / "report.json", meta, results)
     write_csv(out_dir / "report.csv", results)
@@ -341,9 +378,10 @@ def cmd_docs(args, root, cfg) -> int:
         print("No technique pages to generate. Use -t T1003.001 or --all.")
         return 1
     stale = []
+    tools = load_manifest(root)["tools"]
     for tech in wanted:
         path = doc_path(root, tech)
-        text = render(root, tech)
+        text = render(root, tech, tests, tools)
         current = path.read_text(encoding="utf-8") if path.is_file() else None
         if args.check:
             if current != text:
@@ -586,6 +624,14 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--allow-internet", action="store_true", help="allow downloads from upstream URLs")
     d.set_defaults(func=cmd_deps)
 
+    s = sub.add_parser("feeds", help="manage the threat feed of live malicious destinations")
+    fsub = s.add_subparsers(dest="feeds_cmd", required=True)
+    f = fsub.add_parser("fetch", help="download the current feed to this machine (refused if the feed is out of date)")
+    f.set_defaults(func=cmd_feeds)
+    f = fsub.add_parser("show", help="show the downloaded feed's age and size")
+    f.add_argument("--list", action="store_true", help="also list every destination, defanged")
+    f.set_defaults(func=cmd_feeds)
+
     s = sub.add_parser("run", help="run simulations and clean up")
     _add_filters(s)
     s.add_argument("--target", default="local", help="'local' or a target name from config (default: local)")
@@ -601,6 +647,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="walk through manual tests step by step instead of skipping them")
     s.add_argument("--install-prereqs", action="store_true",
                    help="run a prerequisite's install step when its check fails (never used otherwise)")
+    s.add_argument("--live-destinations", action="store_true",
+                   help="also run tests that contact live malicious hosts from the threat feed (tell your SOC first)")
     s.add_argument("--record-validation", action="store_true",
                    help="record tests that worked and cleaned up as lab-validated (coverage/validations.yaml)")
     s.add_argument("--mirror", help="override deps.mirror")
@@ -675,7 +723,8 @@ def main(argv: list[str] | None = None) -> int:
         root = find_root(args.root)
         cfg = load_config(root, args.config)
         return args.func(args, root, cfg)
-    except (ConfigError, SimulationError, TargetError, DependencyError, CoverageError, ImportError_) as exc:
+    except (ConfigError, SimulationError, TargetError, DependencyError, CoverageError, ImportError_,
+            FeedError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

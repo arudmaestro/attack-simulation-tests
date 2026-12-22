@@ -159,3 +159,153 @@ tests:
     references:
       - https://attack.mitre.org/techniques/T1071/001/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1071.001/T1071.001.yaml
+
+  - id: a1a29492-0149-43f7-ac73-044d312de4ab
+    name: Connections to live C2 servers on web ports (PowerShell)
+    description: Opens and closes a TCP connection to a random sample of servers that are command-and-control servers today
+      on port 80 or 443, taken from the threat feed. No data is sent and nothing is downloaded, but the server sees your
+      public address. Runs only with --live-destinations and confirm_live_connections=yes.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      c2_hosts:
+        description: ip:port pairs to connect to. Filled by the runner; to test safely, pass your own lab listener.
+        type: string
+        feed: c2-web
+        default: ''
+      control_host:
+        description: Harmless host:port tried first, to show whether this host has direct internet access.
+        type: string
+        default: example.com:443
+      confirm_live_connections:
+        description: Type yes to open connections to live malicious servers.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: if ("#{confirm_live_connections}" -eq "yes") { exit 0 } else { exit 1 }
+        shell: powershell
+        description: confirm_live_connections=yes is set (this connects to live malicious servers)
+    execute:
+      shell: powershell
+      command: |
+        function Probe($kind, $dest) {
+          $time = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $server, $port = $dest.Split(":")
+          $client = New-Object System.Net.Sockets.TcpClient
+          $detail = ""
+          try {
+            if ($client.ConnectAsync($server, [int]$port).Wait(5000)) { $status = "connected" } else { $status = "timeout" }
+          } catch {
+            $code = [string]$_.Exception.GetBaseException().SocketErrorCode
+            switch ($code) { "ConnectionRefused" { $status = "refused" } "AccessDenied" { $status = "denied" } "TimedOut" { $status = "timeout" } default { $status = "error" } }
+            $detail = $code
+          } finally { $client.Close() }
+          Write-Output "$kind|$time|$dest|$status|$detail"
+        }
+        Probe "SIMTEST-CONTROL" "#{control_host}"
+        $tried = 0
+        foreach ($d in "#{c2_hosts}".Split(",")) { Probe "SIMTEST-DEST" $d; $tried++ }
+        if ($tried -eq 0) { exit 1 }
+        exit 0
+      timeout_seconds: 240
+    success_criteria: A TCP connection is attempted to every C2 server; the report says whether each one was reached.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: 'Match the times and addresses in the report against firewall, proxy and NetFlow logs. A reached destination
+        means egress filtering and IP reputation both let a known C2 address through. No answer is not proof of a block:
+        check for a deny entry in the firewall log.'
+      false_positives: Threat analysts and internet scanners connect to such addresses on purpose, and cloud addresses
+        get reassigned, so check how recent the indicator is.
+    references:
+      - https://attack.mitre.org/techniques/T1071/001/
+      - https://github.com/drb-ra/C2IntelFeeds
+
+  - id: 04ed7a58-38bd-4ac4-bc50-aa9e1db4204e
+    name: Connections to live C2 servers on web ports (nc)
+    description: Opens and closes a TCP connection to a random sample of servers that are command-and-control servers today
+      on port 80 or 443, taken from the threat feed. No data is sent and nothing is downloaded, but the server sees your
+      public address. Runs only with --live-destinations and confirm_live_connections=yes.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      c2_hosts:
+        description: ip:port pairs to connect to. Filled by the runner; to test safely, pass your own lab listener.
+        type: string
+        feed: c2-web
+        default: ''
+      control_host:
+        description: Harmless host:port tried first, to show whether this host has direct internet access.
+        type: string
+        default: example.com:443
+      confirm_live_connections:
+        description: Type yes to open connections to live malicious servers.
+        type: string
+        default: 'no'
+    dependencies:
+      - check: '[ "#{confirm_live_connections}" = yes ]'
+        shell: sh
+        description: confirm_live_connections=yes is set (this connects to live malicious servers)
+      - check: command -v nc >/dev/null 2>&1
+        shell: sh
+        description: nc is installed
+    execute:
+      shell: sh
+      command: |
+        # macOS nc needs -G for a connect timeout; elsewhere -w covers it. -z sends no data.
+        if [ "$(uname)" = Darwin ]; then limit="-G 5"; else limit="-w 5"; fi
+        probe() {
+          now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          detail=
+          if out=$(nc -z -v $limit "${2%:*}" "${2##*:}" </dev/null 2>&1); then
+            status=connected
+          else
+            case "$out" in
+              *[Rr]efused*) status=refused ;;
+              *"not permitted"*|*"ermission denied"*) status=denied ;;
+              *"timed out"*|*"in progress"*|*TIMEOUT*|"") status=timeout ;;
+              *) status=error; detail=$(printf '%s' "$out" | tail -1 | tr '|' ' ' | cut -c1-120) ;;
+            esac
+          fi
+          echo "$1|$now|$2|$status|$detail"
+        }
+        probe SIMTEST-CONTROL "#{control_host}"
+        tried=0
+        for d in $(echo "#{c2_hosts}" | tr ',' ' '); do probe SIMTEST-DEST "$d"; tried=$((tried + 1)); done
+        [ "$tried" -gt 0 ] || exit 1
+      timeout_seconds: 240
+    success_criteria: A TCP connection is attempted to every C2 server; the report says whether each one was reached.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: 'Match the times and addresses in the report against firewall, proxy and NetFlow logs. A reached destination
+        means egress filtering and IP reputation both let a known C2 address through. No answer is not proof of a block:
+        check for a deny entry in the firewall log.'
+      false_positives: Threat analysts and internet scanners connect to such addresses on purpose, and cloud addresses
+        get reassigned, so check how recent the indicator is.
+    references:
+      - https://attack.mitre.org/techniques/T1071/001/
+      - https://github.com/drb-ra/C2IntelFeeds

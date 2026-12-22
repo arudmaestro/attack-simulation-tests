@@ -246,3 +246,143 @@ tests:
       - https://attack.mitre.org/techniques/T1071/004/
       - https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1071.004/T1071.004.yaml
       - https://github.com/lukebaggett/dnscat2-powershell
+
+  - id: 84441f43-b892-4dee-9e50-0a31b9b7f310
+    name: Live C2 domains looked up with Resolve-DnsName
+    description: Looks up a random sample of domains that are command-and-control servers today, taken from the threat
+      feed, with Resolve-DnsName. It never connects to them, but the DNS resolver may query a name server the attacker
+      runs. A control lookup first proves DNS works. Runs only with --live-destinations.
+    source:
+      type: original
+    platforms:
+      - windows
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      c2_domains:
+        description: Domains to look up. Filled by the runner; to test safely, pass your own lab domains.
+        type: string
+        feed: c2-domains
+        default: ''
+      control_domain:
+        description: Harmless domain looked up first, to prove DNS works.
+        type: string
+        default: example.com
+    execute:
+      shell: powershell
+      command: |
+        function Now { (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ") }
+        function Lookup($kind, $name) {
+          $time = Now
+          try {
+            $ips = @(Resolve-DnsName -Name $name -Type A -DnsOnly -QuickTimeout -ErrorAction Stop | Where-Object { $_.Type -eq "A" } | ForEach-Object { $_.IPAddress })
+            if ($ips.Count) { $status = "resolved"; $detail = $ips -join "," } else { $status = "noanswer"; $detail = "no A record" }
+          } catch {
+            $code = $_.Exception.NativeErrorCode
+            if ($code -eq 9003) { $status = "nxdomain" } elseif ($code -eq 1460) { $status = "timeout" } else { $status = "noanswer" }
+            $detail = "DNS error $code"
+          }
+          Write-Output "$kind|$time|$name|$status|$detail"
+        }
+        $control = Lookup "SIMTEST-CONTROL" "#{control_domain}"
+        Write-Output $control
+        if ($control -notlike "*|resolved|*") { Write-Error "#{control_domain} does not resolve either, so DNS is not working here"; exit 1 }
+        $tried = 0
+        foreach ($d in "#{c2_domains}".Split(",")) { Lookup "SIMTEST-DEST" $d; $tried++ }
+        if ($tried -eq 0) { exit 1 }
+        exit 0
+      timeout_seconds: 240
+    success_criteria: The control domain resolves and every C2 domain is looked up; the report gives the answer for each.
+    cleanup:
+      shell: powershell
+      command: Write-Output "Nothing to clean up"
+    analyst_notes:
+      triage: Your DNS filter or SIEM should flag each domain at the time in the report. DNS logs show the query even when
+        the domain is dead. An answer of 0.0.0.0 or your block page means the filter worked; NXDOMAIN alone does not, because
+        C2 domains are often taken down.
+      false_positives: Threat analysts and mail or web gateways look up malicious domains on purpose. A user workstation
+        or server doing it is the signal. A few malware operators park unused domains on 127.0.0.1, which looks like a
+        block.
+    references:
+      - https://attack.mitre.org/techniques/T1071/004/
+      - https://github.com/drb-ra/C2IntelFeeds
+
+  - id: 85315843-e01a-455c-a5c4-27274f438aea
+    name: Live C2 domains looked up with dig or getent
+    description: Looks up a random sample of domains that are command-and-control servers today, taken from the threat
+      feed, with dig, or getent where dig is missing. It never connects to them, but the DNS resolver may query a name
+      server the attacker runs. A control lookup first proves DNS works. Runs only with --live-destinations.
+    source:
+      type: original
+    platforms:
+      - linux
+      - macos
+    privilege: user
+    prevalence: very-common
+    safety:
+      risk: medium
+      prod_safe: false
+      destructive: false
+      av_trigger_likely: true
+      network_activity: internet
+    input_arguments:
+      c2_domains:
+        description: Domains to look up. Filled by the runner; to test safely, pass your own lab domains.
+        type: string
+        feed: c2-domains
+        default: ''
+      control_domain:
+        description: Harmless domain looked up first, to prove DNS works.
+        type: string
+        default: example.com
+    dependencies:
+      - check: command -v dig >/dev/null 2>&1 || command -v getent >/dev/null 2>&1
+        shell: sh
+        description: dig or getent is installed
+    execute:
+      shell: sh
+      command: |
+        lookup() {
+          now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          if command -v dig >/dev/null 2>&1; then
+            out=$(dig +noall +comments +answer +time=3 +tries=1 "$2." A 2>&1)
+            ips=$(printf '%s\n' "$out" | awk '$4 == "A" { print $5 }' | paste -sd, -)
+            case "$out" in
+              *"status: NXDOMAIN"*) status=nxdomain; detail=NXDOMAIN ;;
+              *"timed out"*|*"no servers could be reached"*) status=timeout; detail="DNS timeout" ;;
+              *) status=noanswer; detail="no A record" ;;
+            esac
+          else
+            ips=$(getent ahostsv4 "$2" | awk '{ print $1 }' | sort -u | paste -sd, -)
+            status=noanswer; detail="no answer from getent"
+          fi
+          if [ -n "$ips" ]; then status=resolved; detail=$ips; fi
+          echo "$1|$now|$2|$status|$detail"
+        }
+        control=$(lookup SIMTEST-CONTROL "#{control_domain}")
+        echo "$control"
+        case "$control" in *"|resolved|"*) ;; *) echo "#{control_domain} does not resolve either, so DNS is not working here" >&2; exit 1 ;; esac
+        tried=0
+        for d in $(echo "#{c2_domains}" | tr ',' ' '); do lookup SIMTEST-DEST "$d"; tried=$((tried + 1)); done
+        [ "$tried" -gt 0 ] || exit 1
+      timeout_seconds: 240
+    success_criteria: The control domain resolves and every C2 domain is looked up; the report gives the answer for each.
+    cleanup:
+      shell: sh
+      command: 'true'
+    analyst_notes:
+      triage: Your DNS filter or SIEM should flag each domain at the time in the report. DNS logs show the query even when
+        the domain is dead. An answer of 0.0.0.0 or your block page means the filter worked; NXDOMAIN alone does not, because
+        C2 domains are often taken down.
+      false_positives: Threat analysts and mail or web gateways look up malicious domains on purpose. A user workstation
+        or server doing it is the signal. A few malware operators park unused domains on 127.0.0.1, which looks like a
+        block.
+    references:
+      - https://attack.mitre.org/techniques/T1071/004/
+      - https://github.com/drb-ra/C2IntelFeeds

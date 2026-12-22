@@ -10,6 +10,7 @@ from typing import Any, Callable
 from .deps import DependencyError, PreventedError, Resolver
 from .executors import Target, TargetError
 from . import registry
+from .feeds import FeedError, FeedStore, control_failed, read_attempts, summarise
 from .loader import CONTROL_PLANE, RISK_ORDER, TestCase
 from .substitute import SubstitutionError, substitute
 
@@ -61,6 +62,9 @@ class RunOptions:
     resolve_deps: bool = True
     av_wait: float | None = None
     install_prereqs: bool = False
+    # Tests that contact live malicious hosts run only when this is on. feeds supplies their destinations.
+    live_destinations: bool = False
+    feeds: FeedStore | None = None
     # Called for manual tests with (test name, steps, target description). Returns "done", "blocked" or "skip".
     # None means manual tests are skipped.
     manual_prompt: Callable[[str, str, str], str] | None = None
@@ -102,6 +106,8 @@ class Runner:
             return f"risk {t.risk} is above the maximum ({self.opt.max_risk}); raise it with runner.max_risk or --max-risk"
         if self.opt.prod_safe_only and not t.safety["prod_safe"]:
             return "not marked prod_safe (profile prod-safe)"
+        if t.feeds and not self.opt.live_destinations and not self.opt.dry_run:
+            return "contacts live malicious hosts: run with --live-destinations"
         if t.data["execute"]["shell"] == "manual" and not self.opt.dry_run and self.opt.manual_prompt is None:
             return "manual test: run with --include-manual to be guided through it"
         if t.privilege == "admin" and not self.opt.dry_run and self._is_admin() is False:
@@ -116,6 +122,24 @@ class Runner:
         args["run_id"] = self.opt.run_id
         args["tools_dir"] = self.target.tools_dir
         return args
+
+    def _destinations(self, t: TestCase) -> tuple[dict[str, str], list[dict[str, str]]]:
+        """Fill a test's feed inputs: ({input: comma-separated destinations}, the destinations chosen)."""
+        store = self.opt.feeds or FeedStore()
+        args: dict[str, str] = {}
+        chosen: list[dict[str, str]] = []
+        for name, kind in t.feeds.items():
+            given = self.opt.arg_overrides.get(name)
+            if given:
+                picked = store.from_operator(kind, given)
+            elif self.opt.dry_run:
+                args[name] = f"<{store.count} {kind} destinations from the threat feed>"
+                continue
+            else:
+                picked = store.sample(kind)
+            args[name] = ",".join(d["value"] for d in picked)
+            chosen += picked
+        return args, chosen
 
     def _base_result(self, t: TestCase) -> dict[str, Any]:
         return {
@@ -140,6 +164,30 @@ class Runner:
             "commands": {},
         }
 
+    def _judge_destinations(self, res: dict[str, Any], stdout: str, chosen: list[dict[str, str]]) -> None:
+        """Record what happened to each live destination, and what that says about the controls.
+
+        No answer is not proof of a block, because malicious servers go offline all the time. So a run counts
+        as PREVENTED only on a clear block signal with nothing reached.
+        """
+        attempts = read_attempts(stdout, chosen, self.opt.feeds or FeedStore())
+        res["destinations"] = attempts
+        if res["outcome"] != EXECUTED:
+            return
+        found = {a["result"] for a in attempts}
+        text = summarise(attempts)
+        if found == {"not attempted"}:
+            res.update(outcome=FAILED, reason="the test did not report any attempt")
+        elif "reached" in found:
+            res["reason"] = text
+        elif "blocked" in found:
+            res.update(outcome=PREVENTED, reason=text)
+        else:
+            control = control_failed(stdout)
+            why = (f"the harmless control destination {control} was unreachable too, so this host may have no direct "
+                   "internet access" if control else "no answer does not prove a block, because the servers may be offline")
+            res["reason"] = f"inconclusive: {text}; {why}"
+
     # ------------------------------------------------------------------ main
     def run_test(self, t: TestCase) -> dict[str, Any]:
         res = self._base_result(t)
@@ -150,6 +198,14 @@ class Runner:
 
         args = self._args(t)
         tool_paths: dict[str, str] = {}
+        chosen: list[dict[str, str]] = []
+        if t.feeds:
+            try:
+                live_args, chosen = self._destinations(t)
+            except FeedError as exc:
+                res.update(outcome=SKIPPED, reason=f"threat feed: {exc}")
+                return res
+            args.update(live_args)
 
         # Prerequisites ---------------------------------------------------
         # A test may list one build of a tool per platform (cloudflared-linux, cloudflared-macos). Builds for
@@ -268,6 +324,9 @@ class Runner:
                 res.update(outcome=FAILED, reason=f"exit code {out.exit_code}")
             else:
                 res.update(outcome=EXECUTED)
+
+            if chosen:
+                self._judge_destinations(res, out.stdout, chosen)
 
             # Tests that print credentials (Mimikatz, pypykatz, lsassy...) never have their output stored.
             if t.data.get("sensitive_output"):

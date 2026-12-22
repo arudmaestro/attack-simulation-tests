@@ -11,6 +11,13 @@ deps:
   mirror: ""                 # e.g. /Volumes/secops/simtest-mirror or https://artifacts.corp.local/simtest
   allow_internet: false      # same as --allow-internet
 
+# Threat feed for tests that contact live malicious hosts. Run: simtest feeds fetch,
+# then: simtest run --live-destinations
+feeds:
+  max_age_hours: 24          # older downloads are refused; addresses change hands
+  count: 5                   # destinations per test, 1 to 20
+  block_addresses: []        # your DNS sinkhole or block page IPs, so reports can say blocked
+
 # Remote hosts the runner can drive. "local" always exists and needs no entry.
 targets:
   win10-lab:

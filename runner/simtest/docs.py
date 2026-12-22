@@ -50,6 +50,9 @@ def _auto_command(t: TestCase) -> str:
         parts.append("--max-risk high")
     if t.data["execute"]["shell"] == "manual":
         parts.append("--include-manual")
+    if t.feeds:
+        parts.append("--live-destinations")
+        parts += [f"--arg {n}=yes" for n in t.data["input_arguments"] if n.startswith("confirm_")]
     if t.tools:
         parts.append("--allow-internet   # or set deps.mirror")
     return " ".join(parts)
@@ -57,6 +60,7 @@ def _auto_command(t: TestCase) -> str:
 
 def _manual_args(t: TestCase, tools: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
     args = t.defaults()
+    args.update({name: f"<comma-separated {kind} from simtest feeds show --list>" for name, kind in t.feeds.items()})
     args["run_id"] = MANUAL_RUN_ID
     args["tools_dir"] = r"C:\Tools" if "windows" in t.platforms else "/opt/tools"
     tool_paths = {}
@@ -130,6 +134,8 @@ def _test_section(n: int, t: TestCase, tools: dict[str, Any], validations: list[
             f"| Destructive | {_yes(s['destructive'])} |",
             f"| Likely to trigger AV/EDR | {_yes(s['av_trigger_likely'])} |",
             f"| Network activity | {s['network_activity']} |"]
+    if t.feeds:
+        out.append("| Contacts live malicious hosts | Yes: runs only with `--live-destinations` |")
     if d.get("prevalence"):
         out.append(f"| Seen in the wild | {d['prevalence']} |")
     if d.get("sensitive_output"):
@@ -150,8 +156,16 @@ def _test_section(n: int, t: TestCase, tools: dict[str, Any], validations: list[
     if inputs:
         out += ["### Inputs", "", "| Name | Type | Default | Description |", "|---|---|---|---|"]
         for name, spec in inputs.items():
-            out.append(f"| `{name}` | {spec['type']} | `{_cell(spec['default'])}` | {_cell(spec['description'])} |")
+            default = f"filled from the `{spec['feed']}` threat feed" if spec.get("feed") else f"`{_cell(spec['default'])}`"
+            out.append(f"| `{name}` | {spec['type']} | {default} | {_cell(spec['description'])} |")
         out += ["", "Override an input with `--arg name=value` when running automatically.", ""]
+
+    if t.feeds:
+        out += ["### Threat feed", "",
+                "This test contacts servers that are malicious today. Tell your SOC first, and run it only from an "
+                "authorised lab host. The operator downloads the feed, and the runner picks a random sample from it; "
+                "the target needs neither the feed nor any key.", ""]
+        out += _code("bash", "simtest feeds fetch   # refuses stale data; run it on the day of the test")
 
     if t.dependencies:
         out += ["### Prerequisites", ""]
@@ -263,12 +277,13 @@ def _test_section(n: int, t: TestCase, tools: dict[str, Any], validations: list[
     return out
 
 
-def render(root: Path, technique: str) -> str:
-    tests = [t for t in load_all(root) if t.technique == technique]
+def render(root: Path, technique: str, library: list[TestCase] | None = None, tools: dict[str, Any] | None = None) -> str:
+    """One technique's page. Pass the loaded library and tools when rendering many pages, so they load only once."""
+    tests = [t for t in (load_all(root) if library is None else library) if t.technique == technique]
     if not tests:
         raise ValueError(f"No simulations for {technique}")
     doc = yaml.safe_load(tests[0].source_file.read_text(encoding="utf-8"))
-    tools = load_manifest(root)["tools"]
+    tools = load_manifest(root)["tools"] if tools is None else tools
     from .coverage import current_validations
 
     validations = current_validations(root, tests)

@@ -535,6 +535,9 @@ simtest --version
         ["deps.cache_dir", "~/.simtest/cache", "Verified tool downloads are cached here."],
         ["deps.mirror", "(empty)", "Folder, share or internal HTTPS URL that serves mirror:// tool sources."],
         ["deps.allow_internet", "false", "Allow tool downloads from upstream URLs (same as --allow-internet)."],
+        ["feeds.max_age_hours", "24", "Oldest threat feed download that live-destination tests accept."],
+        ["feeds.count", "5", "Live destinations per test (1 to 20)."],
+        ["feeds.block_addresses", "(empty)", "Your DNS sinkhole or block page IPs, so reports can say 'blocked'."],
         ["targets.<name>", "-", "Remote hosts. 'local' always exists and needs no entry."],
     ], [1.7, 1.2, 4])
     d.h2("Remote Windows targets (WinRM)")
@@ -611,6 +614,7 @@ simtest run --profile prod-safe -y --fail-on-failure --results-dir ci-results
         ["--install-prereqs", "When a prerequisite check fails, run its install step (never done otherwise)."],
         ["--no-deps", "Don't fetch tools; tests that need one are skipped."],
         ["--allow-internet / --mirror / --allow-unpinned", "Tool sources; see chapter 5."],
+        ["--live-destinations", "Also run tests that contact live malicious hosts; see the end of this chapter."],
         ["--record-validation", "Record tests that worked and cleaned up as lab-validated."],
         ["--results-dir", "Where to write the reports."],
         ["--fail-on-failure", "Exit with code 3 if any test FAILED (for CI)."],
@@ -618,6 +622,28 @@ simtest run --profile prod-safe -y --fail-on-failure --results-dir ci-results
     ], [2.2, 4])
     d.note("warn", "Pressing Ctrl+C stops the run between steps; a test that was interrupted may not have been "
                    "cleaned up. SimTest says so, and the test's page lists its cleanup commands.")
+
+    d.h2("Live malicious destinations")
+    d.p("A few tests contact servers that are malicious today, to check that your DNS filter, firewall and SIEM notice. "
+        "The destinations come from a threat feed that you download; they are never stored in the repository. These tests "
+        "are skipped unless you pass `--live-destinations`, and opening connections needs a second confirmation.")
+    d.code("""
+simtest feeds fetch                                    # on the operator machine, on the day of the test
+simtest feeds show --list                              # age, size and entries (defanged)
+simtest run -t T1071.004 --live-destinations           # look up live C2 domains; never connects
+simtest run -t T1571 --live-destinations --arg confirm_live_connections=yes    # open connections too
+""")
+    d.table(["Result", "What it means"], [
+        ["Reached", "The connection opened, or DNS gave a real answer. Your controls let it through."],
+        ["Blocked", "A clear signal: a sinkhole or block page address, or the host refused to send it."],
+        ["Inconclusive", "No answer. This doesn't prove a block, because malicious servers often go offline. Check your logs."],
+    ], [1.2, 5])
+    d.p("The report lists every destination with its UTC time, ready to match against DNS, proxy and firewall logs. A test "
+        "is PREVENTED only when something was clearly blocked and nothing was reached. To rehearse safely, pass your own "
+        "lab hosts, for example `--arg c2_hosts=10.0.0.5:8443`.")
+    d.note("warn", "Tell your SOC first and use an authorised lab host: these tests should raise real alerts, and the "
+                   "servers see your public address. No data is sent and nothing is downloaded. The feed (C2IntelFeeds) "
+                   "is licensed CC BY-NC-SA 4.0, for non-commercial use.")
 
     # 5 ------------------------------------------------------------------
     d.h1("5. Third-party tools")
@@ -744,6 +770,7 @@ simtest promote 5add499f                           # refused until every rule pa
         "`--profile prod-safe` runs only tests marked production-safe.",
         "Tests that touch anything outside the host (domain accounts, mailboxes, the LAN, cloud tenants) need an "
         "explicit `confirm_...=yes` input.",
+        "Tests that contact live malicious hosts need `--live-destinations`, and connecting needs its own confirmation.",
         "Tests stop only processes they started, restore settings exactly, and prove cleanup with `verify`.",
         "Destructive tests work only on data or disk images they create, and check that before writing.",
         "Tools are hash-pinned and come from your mirror; internet downloads are opt-in.",
@@ -775,7 +802,7 @@ def command_reference(d: Doc):
     parser = build_parser()
     sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     helps = {a.dest: a.help for a in sub._choices_actions}
-    order = ["run", "list", "show", "validate", "lint-scripts", "deps", "report", "navigator", "docs", "coverage",
+    order = ["run", "list", "show", "validate", "lint-scripts", "deps", "feeds", "report", "navigator", "docs", "coverage",
              "status", "import-art", "drafts", "promote", "sync-attack", "sync-art"]
     examples = {
         "run": "simtest run -t T1003.001 --target win10-lab --max-risk high\nsimtest run --profile prod-safe -y",
@@ -828,6 +855,13 @@ def command_reference(d: Doc):
             d.code("simtest deps check -t T1003.001\nsimtest deps pin procdump --allow-internet\n"
                    "simtest deps bundle --platform windows -o bundles/windows.zip")
             continue
+        if name == "feeds":
+            fsub = next(a for a in p._actions if isinstance(a, argparse._SubParsersAction))
+            fhelps = {a.dest: a.help for a in fsub._choices_actions}
+            d.table(["Command", "Description"], [[f"`simtest feeds {n}`", fmt_sentence(fhelps[n])] for n in fsub.choices]
+                    + [[f"`simtest feeds show {o[0].strip('`')}`", o[1]] for o in options(fsub.choices["show"])], [2.6, 4])
+            d.code("simtest feeds fetch\nsimtest feeds show --list")
+            continue
         rows = options(p)
         if rows:
             d.table(["Option", "Description"], rows, [2.2, 4])
@@ -846,6 +880,8 @@ SKIP_REASONS = [
     ["risk high is above the maximum (medium)", "The test's risk is above the allowed maximum.",
      "Use --max-risk high or runner.max_risk: high on lab hosts."],
     ["not marked prod_safe (profile prod-safe)", "You chose --profile prod-safe.", "Use --profile lab on a lab host."],
+    ["contacts live malicious hosts", "The test is off by default.", "Add --live-destinations, after telling the SOC."],
+    ["threat feed: ...", "No feed downloaded, or it is too old.", "Run simtest feeds fetch."],
     ["manual test: run with --include-manual", "It's a guided test.", "Add --include-manual."],
     ["needs admin/root on the target", "The session isn't elevated.", "Run elevated, as root, or with passwordless "
      "sudo (sudo: true)."],
@@ -934,6 +970,7 @@ GLOSSARY = [
     ["Prod-safe", "A test considered safe on production hosts (prod_safe: true)."],
     ["Guided test", "A manual test (shell: manual) that a person performs, with automatic cleanup."],
     ["Lab validated", "A test with a recorded successful lab run for its current content."],
+    ["Live destination", "A server that is malicious today, taken from the threat feed for one run."],
     ["Navigator layer", "A JSON file that colours techniques in MITRE's ATT&CK Navigator."],
 ]
 
@@ -981,7 +1018,8 @@ def help_reference() -> Doc:
         ["safety *", "risk, prod_safe, destructive, av_trigger_likely, network_activity."],
         ["prevalence", "very-common, common, uncommon or rare."],
         ["threat_actors", "ATT&CK group IDs (G####) known to use the procedure."],
-        ["input_arguments", "name: {description, type, default}. Used as #{name}."],
+        ["input_arguments", "name: {description, type, default[, feed]}. Used as #{name}. feed fills it with live "
+                            "malicious destinations."],
         ["dependencies", "{tool: name} from the manifest, or {check, shell, description[, install]}."],
         ["registry", "{key, value} pairs the runner saves before the test and restores exactly afterwards."],
         ["execute *", "shell (sh, bash, powershell, cmd, manual), command, optional timeout_seconds."],

@@ -19,7 +19,7 @@ from .engine import EXECUTED, FAILED, OUTCOME_ORDER, PREVENTED, SKIPPED
 OUTCOME_CLASS = {EXECUTED: "executed", PREVENTED: "prevented", FAILED: "failed", SKIPPED: "skipped"}
 OUTCOME_MEANING = {
     EXECUTED: "The test ran and exited successfully. Check that your controls detected it.",
-    PREVENTED: "Endpoint protection blocked the tool or the command.",
+    PREVENTED: "A security control blocked the tool, the command or the connection.",
     FAILED: "The command failed for another reason. See its output below.",
     SKIPPED: "Not run: wrong OS, risk too high, not production-safe, no admin, or a prerequisite missing.",
 }
@@ -125,6 +125,9 @@ SKIP_CATEGORIES = [
     ("test supports ", "Wrong platform for this target", "Run against a target with a supported operating system."),
     ("risk ", "Risk above the maximum", "Raise runner.max_risk in the config or pass --max-risk (lab hosts only)."),
     ("not marked prod_safe", "Not production-safe", "Run with --profile lab, on a lab host."),
+    ("contacts live malicious hosts", "Live malicious hosts not allowed",
+     "Run with --live-destinations, after telling the SOC (authorised lab hosts only)."),
+    ("threat feed:", "Threat feed not ready", "Run simtest feeds fetch, then run the test again."),
     ("manual test:", "Manual test", "Run with --include-manual to be guided through the steps."),
     ("manual test skipped by the operator", "Skipped by the operator", "Run again and perform the manual steps."),
     ("needs admin/root", "Needs admin or root", "Run elevated (an administrator session, or root/passwordless sudo)."),
@@ -214,6 +217,19 @@ def _reason_detail(outcome: str, reason: str) -> str:
     return f"{_e(reason)}<br><span class='note'>{_e(category)}. To include it: {_e(hint)}</span>"
 
 
+def _destinations(rows: list[dict[str, Any]]) -> str:
+    if not rows:
+        return ""
+    body = "".join(
+        f"<tr><td>{_e(d.get('time') or '-')}</td><td><code>{_e(d.get('value'))}</code></td>"
+        f"<td><b>{_e(str(d.get('result', '')).capitalize())}</b></td><td>{_e(d.get('explanation'))}</td>"
+        f"<td>{_e(' - '.join(x for x in (d.get('source'), d.get('note')) if x))}</td></tr>" for d in rows)
+    return ("<h4>Live destinations contacted</h4><p class='note'>Known malicious hosts: do not open them. Match the times "
+            "against your DNS, proxy and firewall logs. Inconclusive means no answer, which does not prove a block.</p>"
+            "<table><thead><tr><th>Time (UTC)</th><th>Destination</th><th>Result</th><th>What happened</th>"
+            f"<th>Source</th></tr></thead><tbody>{body}</tbody></table>")
+
+
 def _test_block(r: dict[str, Any]) -> str:
     outcome = r.get("outcome") or SKIPPED
     cleanup = str(r.get("cleanup", ""))
@@ -235,6 +251,7 @@ def _test_block(r: dict[str, Any]) -> str:
         ("Cleanup", cleanup_html),
     ]
     body = '<div class="kv">' + "".join(f"<span>{k}</span><span>{v}</span>" for k, v in kv) + "</div>"
+    body += _destinations(r.get("destinations") or [])
     body += _commands(r.get("commands") or {})
     if r.get("stdout"):
         body += f"<h4>Output (stdout)</h4><pre>{_clip(r['stdout'])}</pre>"

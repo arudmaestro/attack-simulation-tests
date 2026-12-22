@@ -63,6 +63,11 @@ class TestCase:
     def tools(self) -> list[str]:
         return [d["tool"] for d in self.dependencies if "tool" in d]
 
+    @property
+    def feeds(self) -> dict[str, str]:
+        """Inputs the runner fills with live malicious destinations: {input name: feed kind}."""
+        return {k: v["feed"] for k, v in (self.data.get("input_arguments") or {}).items() if v.get("feed")}
+
     def defaults(self) -> dict[str, str]:
         return {k: str(v["default"]) for k, v in self.data.get("input_arguments", {}).items()}
 
@@ -224,6 +229,20 @@ def quality_problems(t: TestCase, ctx: dict[str, Any]) -> list[str]:
         name = (item.get("value") or "").lower()
         if (name and name not in flat) or (not name and tail not in flat):
             out.append(f"{where}: registry entry {item['key']} [{item.get('value') or '(default)'}] does not appear in execute")
+
+    # Tests that contact live malicious hosts are opt-in, and say what happened to each destination.
+    if t.feeds:
+        if safety.get("prod_safe") or safety.get("risk") == "low":
+            out.append(f"{where}: tests with a feed input contact live malicious hosts; they need prod_safe: false and risk medium or high")
+        if safety.get("network_activity") != "internet":
+            out.append(f"{where}: tests with a feed input need network_activity: internet")
+        if "SIMTEST-DEST" not in command:
+            out.append(f"{where}: tests with a feed input must print a SIMTEST-DEST| line for each destination")
+        for name, kind in t.feeds.items():
+            if str(d["input_arguments"][name].get("default", "")) != "":
+                out.append(f"{where}: feed input '{name}' must have an empty default; live destinations never go in the repository")
+            if kind != "c2-domains" and not any(n.startswith("confirm_") for n in d["input_arguments"]):
+                out.append(f"{where}: connecting to live malicious hosts needs a confirm_* input")
 
     if safety.get("av_trigger_likely") and safety.get("prod_safe"):
         out.append(f"{where}: av_trigger_likely tests should not be marked prod_safe")

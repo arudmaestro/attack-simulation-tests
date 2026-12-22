@@ -20,7 +20,7 @@ OUTCOME_COLORS = {
 
 OUTCOME_HELP = {
     EXECUTED: "the test ran successfully",
-    PREVENTED: "endpoint protection blocked the tool or command",
+    PREVENTED: "a security control blocked the tool, command or connection",
     FAILED: "the command failed for another reason: see stderr in report.json",
     SKIPPED: "not run: see the reason",
 }

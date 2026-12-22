@@ -14,8 +14,8 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | Not started | 0 |
 | No ART coverage | 274 |
 | ART tests ported or excluded | 1950 / 1950 |
-| Original tests (beyond ART) | 145 |
-| Tests lab validated | 0 / 2063 |
+| Original tests (beyond ART) | 151 |
+| Tests lab validated | 0 / 2069 |
 
 ## By tactic
 
@@ -186,10 +186,10 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1070.009](simulations/T1070.009/T1070.009.md) | Indicator Removal: Clear Persistence | Curated | 0 | 0 | 0 | 0 | 3 | 0/3 |
 | [T1070.010](simulations/T1070.010/T1070.010.md) | Indicator Removal: Relocate Malware | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1071](simulations/T1071/T1071.md) | Application Layer Protocol | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
-| [T1071.001](simulations/T1071.001/T1071.001.md) | Application Layer Protocol: Web Protocols | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
+| [T1071.001](simulations/T1071.001/T1071.001.md) | Application Layer Protocol: Web Protocols | Curated | 3 | 3 | 0 | 0 | 2 | 0/5 |
 | [T1071.002](simulations/T1071.002/T1071.002.md) | Application Layer Protocol: File Transfer Protocols | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
 | [T1071.003](simulations/T1071.003/T1071.003.md) | Application Layer Protocol: Mail Protocols | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
-| [T1071.004](simulations/T1071.004/T1071.004.md) | Application Layer Protocol: DNS | Curated | 4 | 4 | 0 | 0 | 0 | 0/4 |
+| [T1071.004](simulations/T1071.004/T1071.004.md) | Application Layer Protocol: DNS | Curated | 4 | 4 | 0 | 0 | 2 | 0/6 |
 | T1071.005 | Application Layer Protocol: Publish/Subscribe Protocols | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
 | [T1072](simulations/T1072/T1072.md) | Software Deployment Tools | Curated | 3 | 3 | 0 | 0 | 0 | 0/3 |
 | T1074 | Data Staged | No ART coverage | 0 | 0 | 0 | 0 | 0 | - |
@@ -551,7 +551,7 @@ ATT&CK Enterprise v20.1 · ART at `a0e3f9bc69fe`
 | [T1569.002](simulations/T1569.002/T1569.002.md) | System Services: Service Execution | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | [T1569.003](simulations/T1569.003/T1569.003.md) | System Services: Systemctl | Curated | 8 | 8 | 0 | 0 | 0 | 0/8 |
 | [T1570](simulations/T1570/T1570.md) | Lateral Tool Transfer | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
-| [T1571](simulations/T1571/T1571.md) | Non-Standard Port | Curated | 2 | 2 | 0 | 0 | 0 | 0/2 |
+| [T1571](simulations/T1571/T1571.md) | Non-Standard Port | Curated | 2 | 2 | 0 | 0 | 2 | 0/4 |
 | [T1572](simulations/T1572/T1572.md) | Protocol Tunneling | Curated | 9 | 9 | 0 | 0 | 0 | 0/9 |
 | [T1573](simulations/T1573/T1573.md) | Encrypted Channel | Curated | 1 | 1 | 0 | 0 | 0 | 0/1 |
 | [T1573.001](simulations/T1573.001/T1573.001.md) | Encrypted Channel: Symmetric Cryptography | Curated | 0 | 0 | 0 | 0 | 2 | 0/2 |
