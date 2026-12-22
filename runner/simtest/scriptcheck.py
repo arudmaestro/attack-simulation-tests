@@ -8,6 +8,7 @@ PowerShell with PowerShell's own parser (Windows PowerShell on Windows, pwsh els
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Iterator
 
 from .loader import TestCase
+from .packaged import clean_child_env
 from .substitute import SubstitutionError, substitute
 
 POSIX = {"sh", "bash"}
@@ -83,9 +85,10 @@ def powershell_exe() -> str | None:
 
 def check_posix(items: list[Block]) -> list[Problem]:
     problems = []
+    env = clean_child_env(dict(os.environ))
     for b in items:
         exe = shutil.which(b.shell) or shutil.which("sh")
-        r = subprocess.run([exe, "-n"], input=b.text, text=True, capture_output=True)
+        r = subprocess.run([exe, "-n"], input=b.text, text=True, capture_output=True, env=env)
         if r.returncode != 0:
             problems.append(Problem(b.test, b.part, (r.stderr.strip() or f"{b.shell} -n failed").splitlines()[0]))
     return problems
@@ -100,7 +103,7 @@ def check_powershell(items: list[Block], exe: str) -> list[Problem]:
         script = folder / "parse.ps1"
         script.write_text(_PARSE_PS, encoding="utf-8")
         cmd = [exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Dir", str(folder)]
-        r = subprocess.run(cmd, text=True, capture_output=True)
+        r = subprocess.run(cmd, text=True, capture_output=True, env=clean_child_env(dict(os.environ)))
         if r.returncode != 0 and not r.stdout.strip():
             raise RuntimeError(f"PowerShell parser did not run: {r.stderr.strip()}")
         for line in r.stdout.splitlines():

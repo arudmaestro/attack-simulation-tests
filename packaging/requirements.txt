@@ -1,0 +1,18 @@
+# What goes into the standalone executables, pinned so every build uses the same versions.
+# cryptography and bcrypt no longer publish packages for Intel Macs, so those stay on the last version that did.
+PyYAML==6.0.5
+jsonschema==4.26.0
+requests==2.34.2
+certifi==2026.11.20
+urllib3==2.8.1
+rpds-py==2026.9.1
+pypsrp==0.10.0
+pyspnego==0.13.0
+paramiko==5.1.0
+PyNaCl==1.6.2
+cryptography==51.0.1; sys_platform != "darwin" or platform_machine != "x86_64"
+cryptography==48.0.1; sys_platform == "darwin" and platform_machine == "x86_64"
+bcrypt==5.1.0; sys_platform != "darwin" or platform_machine != "x86_64"
+bcrypt==5.0.0; sys_platform == "darwin" and platform_machine == "x86_64"
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11

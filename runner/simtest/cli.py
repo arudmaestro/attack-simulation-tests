@@ -60,7 +60,11 @@ def _results_dir(args, cfg, root: Path, run_id: str) -> Path:
     if not base.is_absolute():
         base = root / base
     out = base / run_id
-    out.mkdir(parents=True, exist_ok=True)
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ConfigError(f"cannot write reports to {out} ({exc.strerror}). Choose another folder with --results-dir "
+                          "or runner.results_dir in the config") from None
     return out
 
 
@@ -308,6 +312,8 @@ def cmd_run(args, root, cfg) -> int:
         print("Cancelled.")
         return 1
 
+    # Made before anything runs, so an unwritable folder cannot cost the results of a finished run.
+    out_dir = None if args.dry_run else _results_dir(args, cfg, root, run_id)
     opts = RunOptions(
         run_id=run_id,
         max_risk=max_risk,
@@ -338,7 +344,6 @@ def cmd_run(args, root, cfg) -> int:
                     print(f"## {k}\n{v if isinstance(v, str) else chr(10).join(v)}")
         return 0
 
-    out_dir = _results_dir(args, cfg, root, run_id)
     meta = {
         "run_id": run_id,
         "started": started.isoformat(timespec="seconds"),

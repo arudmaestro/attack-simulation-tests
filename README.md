@@ -58,12 +58,14 @@ deps/manifest.yaml                        Third-party tools: sources, pinned sha
 config/config.example.yaml                Tool cache and mirror, threat feed settings, and remote targets
 runner/simtest/                           The Python runner (CLI: simtest)
 runner/tests/                             Unit tests for the runner and the test library
+packaging/                                 Builds the standalone executables (no Python needed to run them)
 .github/workflows/ci.yml                  Checks every test file, and really runs the prod-safe tests
+.github/workflows/release.yml              Builds and tests the standalone executables for all six platforms
 ```
 
 ## Quick start
 
-Requires Python 3.10 or later on the machine you run from. Targets need no Python.
+Requires Python 3.10 or later on the machine you run from, or a [standalone executable](#standalone-executables), which needs no Python. Targets need no Python either way.
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
@@ -101,6 +103,31 @@ Each run writes four files to `results/<run_id>/`:
 | `navigator.json` | Open it in the [ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/) to see the results on the ATT&CK matrix |
 
 `simtest report results/<run_id>` rebuilds `report.html` from an earlier run's `report.json`. `simtest navigator -o coverage.json` shows which techniques the library covers.
+
+## Standalone executables
+
+SimTest can be packaged as a folder with a `simtest` executable, the whole test library and the PDF guides. It runs without Python or anything else installed, and includes WinRM and SSH support.
+
+| System | x86_64 | ARM64 |
+|---|---|---|
+| Windows 10/11, Server 2016 and later | `windows-x86_64.zip` | `windows-arm64.zip` (Windows 11) |
+| Linux with glibc 2.28 or later (RHEL 8, Debian 10, Ubuntu 20.04 and later; not Alpine) | `linux-x86_64.tar.gz` | `linux-arm64.tar.gz` |
+| macOS | `macos-x86_64.tar.gz` | `macos-arm64.tar.gz` |
+
+**Use one:** unpack it, keep the files together, and run `./simtest list` (`.\simtest.exe list` on Windows) from its folder. All commands on this page work the same. Settings go in `config/config.yaml` in that folder and reports in `results/`. To use another copy of the library, pass `--root`.
+
+**Build them:** the `release` workflow builds each package on its own system, unpacks it on a fresh machine and runs the prod-safe tests with it. Start it by hand from the Actions tab, or push a tag such as `v0.1.0` to also get a draft release with checksums. To build for the machine you are on:
+
+```bash
+pip install -r packaging/requirements.txt
+python packaging/build.py          # writes dist/simtest-<version>-<os>-<arch>
+```
+
+A package built on your own Linux or macOS machine may not start on older versions than yours; the workflow's packages reach further back.
+
+**Before you hand them out:** the executables are not signed, so Windows SmartScreen and macOS Gatekeeper warn about downloaded copies. Check the file against its SHA-256 first; then, on macOS, run `xattr -dr com.apple.quarantine <folder>`. Antivirus may flag the library itself, because it contains attack commands: use a lab folder your security team has agreed to exclude.
+
+Some tests still need their own tools on the host they test, such as `npm` or `pwsh`. They are skipped where those are missing.
 
 ## How a run works
 

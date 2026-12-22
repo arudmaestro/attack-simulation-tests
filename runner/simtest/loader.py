@@ -13,6 +13,9 @@ from jsonschema import Draft202012Validator
 
 RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
 
+# The same safe loader, in C where PyYAML has it: the whole library loads several times faster.
+_YAML = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 # Platforms reached through an API or CLI (kubectl, aws, az, ...) rather than a host OS. Their tests run
 # from the operator's machine, so their tools run on whatever OS that machine has.
 CONTROL_PLANE = {"aws", "azure", "gcp", "entra-id", "m365", "google-workspace", "kubernetes", "containers"}
@@ -89,7 +92,7 @@ def load_file(path: Path, validator: Draft202012Validator) -> tuple[list[TestCas
     """Load one simulation file. Returns (tests, schema errors)."""
     try:
         with path.open(encoding="utf-8") as fh:
-            doc = yaml.safe_load(fh)
+            doc = yaml.load(fh, Loader=_YAML)
     except yaml.YAMLError as exc:
         return [], [f"{path}: YAML error: {exc}"]
     errors = [
@@ -121,7 +124,7 @@ def load_all(root: Path, strict: bool = True, folder: str = "simulations") -> li
 def load_manifest(root: Path) -> dict[str, Any]:
     path = root / "deps" / "manifest.yaml"
     with path.open(encoding="utf-8") as fh:
-        doc = yaml.safe_load(fh) or {"tools": {}}
+        doc = yaml.load(fh, Loader=_YAML) or {"tools": {}}
     errors = [err.message for err in _schema(root, "manifest.schema.json").iter_errors(doc)]
     if errors:
         raise SimulationError(f"{path} failed schema validation:\n  " + "\n  ".join(errors))

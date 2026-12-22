@@ -9,6 +9,8 @@ from typing import Any
 
 import yaml
 
+from .packaged import app_dir, is_packaged
+
 SCHEMA_MARKER = Path("schema") / "test.schema.json"
 
 DEFAULTS: dict[str, Any] = {
@@ -24,7 +26,11 @@ class ConfigError(Exception):
 
 
 def find_root(start: str | os.PathLike | None = None) -> Path:
-    """Find the repo root: --root, then $SIMTEST_ROOT, then walk up from cwd, then the package location."""
+    """Find the repo root: --root, then $SIMTEST_ROOT, then walk up from cwd, then the package location.
+
+    A standalone executable uses only the library next to it, never one found from the current folder: it often runs
+    as administrator, from folders such as Downloads.
+    """
     if start:
         root = Path(start).expanduser().resolve()
         if not (root / SCHEMA_MARKER).is_file():
@@ -33,6 +39,12 @@ def find_root(start: str | os.PathLike | None = None) -> Path:
     env = os.environ.get("SIMTEST_ROOT")
     if env:
         return find_root(env)
+    if is_packaged():
+        root = app_dir()
+        if (root / SCHEMA_MARKER).is_file():
+            return root
+        raise ConfigError(f"The simulation library is missing from {root}. Keep the executable in the folder it was "
+                          "unpacked in, or pass --root / set SIMTEST_ROOT.")
     here = Path.cwd().resolve()
     for candidate in (here, *here.parents):
         if (candidate / SCHEMA_MARKER).is_file():

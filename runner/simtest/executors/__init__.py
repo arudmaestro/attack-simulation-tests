@@ -4,8 +4,21 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..config import ConfigError
 from .base import ExecResult, Target, TargetError
 from .local import LocalTarget
+
+
+def _connect(cls: type[Target], name: str, spec: dict[str, Any]) -> Target:
+    """Connect, and turn the transport's own errors (refused, bad login, unknown host key) into one clear message."""
+    try:
+        return cls(name, spec)
+    except (TargetError, ConfigError):
+        raise
+    except KeyError as exc:
+        raise TargetError(f"Target '{name}': {exc} is missing from its entry in the config") from exc
+    except Exception as exc:
+        raise TargetError(f"Target '{name}': could not connect to {spec.get('host')}: {str(exc) or type(exc).__name__}") from exc
 
 
 def get_target(name: str, config: dict[str, Any]) -> Target:
@@ -19,11 +32,11 @@ def get_target(name: str, config: dict[str, Any]) -> Target:
     if transport == "winrm":
         from .winrm import WinRMTarget
 
-        return WinRMTarget(name, spec)
+        return _connect(WinRMTarget, name, spec)
     if transport == "ssh":
         from .ssh import SSHTarget
 
-        return SSHTarget(name, spec)
+        return _connect(SSHTarget, name, spec)
     raise TargetError(f"Target '{name}': unsupported transport '{transport}' (use winrm or ssh)")
 
 

@@ -310,8 +310,8 @@ def quick_start() -> Doc:
                      "marked production-safe.")
 
     d.h2("1. Install")
-    d.p("You need Python 3.10 or later on the machine you run SimTest from (the operator machine). The hosts you "
-        "test need no Python.")
+    d.p("You need Python 3.10 or later on the machine you run SimTest from (the operator machine), or the standalone "
+        "package for your system (User Guide chapter 3). The hosts you test need no Python.")
     d.code("""
 git clone https://github.com/arudmaestro/attack-simulation-tests.git
 cd attack-simulation-tests
@@ -527,6 +527,19 @@ pip install -e ".[all]"            # add ,dev for pytest
 cp config/config.example.yaml config/config.yaml
 simtest --version
 """)
+    d.h2("Standalone executables")
+    d.p("The standalone packages run without Python or anything else installed. There is one for each of Windows, "
+        "Linux and macOS, on x86_64 and ARM64. Each is a folder with the `simtest` executable, the whole test library "
+        "and these guides, and supports WinRM and SSH targets.")
+    d.bullets([
+        "Unpack it, keep the files together and run `./simtest` (`.\\simtest.exe` on Windows) from its folder. Every "
+        "command in this guide works the same.",
+        "Settings go in `config/config.yaml` and reports in `results/`, both inside that folder. The executable uses "
+        "only the library next to it, unless you pass `--root`.",
+        "The Linux packages need glibc 2.28 or later (RHEL 8, Debian 10, Ubuntu 20.04 and later), so not Alpine.",
+        "To build one for your own machine: `pip install -r packaging/requirements.txt`, then "
+        "`python packaging/build.py`. The repository's `release` workflow builds and tests all six.",
+    ])
     d.h2("The configuration file")
     d.p("`config/config.yaml` is git-ignored. Anything you leave out takes the default shown in the example. Pass "
         "`--config <file>` to use another file, and `--root <folder>` (or `SIMTEST_ROOT`) if you run SimTest from "
@@ -901,6 +914,11 @@ SKIP_REASONS = [
 ]
 
 FAQ = [
+    ("Windows or macOS warns about the standalone executable, or antivirus removes files from it",
+     "The executables are not signed, so SmartScreen and Gatekeeper warn about downloaded copies. Check the file "
+     "against its SHA-256 first; on macOS, then run xattr -dr com.apple.quarantine on the folder. Antivirus can also "
+     "flag the test library, because it contains attack commands: use a lab folder your security team has agreed to "
+     "exclude."),
     ("A test is SKIPPED and I don't know why",
      "The reason is printed next to the test, in report.csv and in the 'Why tests were skipped' table of "
      "report.html, which also says what to change. The common reasons are listed in the table above."),

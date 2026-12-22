@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from ..packaged import clean_child_env, reset_dll_search
 from .base import ExecResult, Target, TargetError
 
 
@@ -84,7 +85,7 @@ class LocalTarget(Target):
                 fh.write(command)
                 if not command.endswith("\n"):
                     fh.write("\n")
-            full_env = {**os.environ, **(env or {})}
+            full_env = {**clean_child_env(dict(os.environ)), **(env or {})}
             if shell == "powershell" and self.os == "windows":
                 full_env = windows_powershell_env(full_env)
             return self._run_group(self._argv(shell, script), timeout, full_env)
@@ -101,6 +102,7 @@ class LocalTarget(Target):
         from waiting for an answer that never comes.
         """
         windows = os.name == "nt"
+        reset_dll_search()
         kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if windows else {"start_new_session": True}
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, errors="replace", env=env, **kwargs)

@@ -244,12 +244,16 @@ class Runner:
                     continue
                 dep_shell = dep.get("shell", t.data["execute"]["shell"])
                 elevate_dep = t.privilege == "admin"
-                out = self.target.run(dep_shell, check, timeout=60, elevate=elevate_dep)
-                if not out.ok and dep.get("install") and self.opt.install_prereqs:
-                    install = substitute(dep["install"], args, tool_paths)
-                    self.log(f"      installing prerequisite: {dep['description']}")
-                    self.target.run(dep_shell, install, timeout=600, elevate=elevate_dep)
+                try:
                     out = self.target.run(dep_shell, check, timeout=60, elevate=elevate_dep)
+                    if not out.ok and dep.get("install") and self.opt.install_prereqs:
+                        install = substitute(dep["install"], args, tool_paths)
+                        self.log(f"      installing prerequisite: {dep['description']}")
+                        self.target.run(dep_shell, install, timeout=600, elevate=elevate_dep)
+                        out = self.target.run(dep_shell, check, timeout=60, elevate=elevate_dep)
+                except TargetError as exc:  # e.g. the check needs PowerShell and this host has none
+                    res.update(outcome=SKIPPED, reason=str(exc))
+                    return res
                 if not out.ok:
                     hint = " (has an install step: add --install-prereqs)" if dep.get("install") and not self.opt.install_prereqs else ""
                     res.update(outcome=SKIPPED, reason=f"prerequisite not met: {dep['description']}{hint}")

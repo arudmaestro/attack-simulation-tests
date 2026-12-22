@@ -75,7 +75,8 @@ tests:
         $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:SIMTEST_GIT_TOKEN"))
         $env:GIT_CONFIG_COUNT = "1"; $env:GIT_CONFIG_KEY_0 = "http.extraHeader"; $env:GIT_CONFIG_VALUE_0 = "Authorization: Basic $auth"; $env:GIT_TERMINAL_PROMPT = "0"
         if (Test-Path "$env:TEMP\simtest-T1567.001") { exit 1 }
-        if ("$(git ls-remote "#{repo_url}" "refs/heads/#{branch}")" -match "#{branch}") { exit 1 }
+        $left = git ls-remote "#{repo_url}" "refs/heads/#{branch}" | Out-String
+        if ($left -match "#{branch}") { exit 1 }
         exit 0
     analyst_notes:
       triage: git push, gh or API uploads to code-hosting services from hosts and users that don't develop software,
