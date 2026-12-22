@@ -108,11 +108,13 @@ Each run writes four files to `results/<run_id>/`:
 
 SimTest can be packaged as a folder with a `simtest` executable, the whole test library and the PDF guides. It runs without Python or anything else installed, and includes WinRM and SSH support.
 
+**[Download the preview (0.1.0-preview.1)](https://github.com/arudmaestro/attack-simulation-tests/releases/tag/0.1.0-preview.1)**. It is an early, unsigned build that has passed only a basic start-up check, and macOS ARM64 is not included yet. Check your download against `SHA256SUMS`.
+
 | System | x86_64 | ARM64 |
 |---|---|---|
 | Windows 10/11, Server 2016 and later | `windows-x86_64.zip` | `windows-arm64.zip` (Windows 11) |
 | Linux with glibc 2.28 or later (RHEL 8, Debian 10, Ubuntu 20.04 and later; not Alpine) | `linux-x86_64.tar.gz` | `linux-arm64.tar.gz` |
-| macOS | `macos-x86_64.tar.gz` | `macos-arm64.tar.gz` |
+| macOS | `macos-x86_64.tar.gz` | `macos-arm64.tar.gz` (not in the preview) |
 
 **Use one:** unpack it, keep the files together, and run `./simtest list` (`.\simtest.exe list` on Windows) from its folder. All commands on this page work the same. Settings go in `config/config.yaml` in that folder and reports in `results/`. To use another copy of the library, pass `--root`.
 
