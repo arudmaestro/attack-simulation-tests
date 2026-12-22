@@ -18,7 +18,7 @@ tests:
       art_name: File and Directory Discovery (cmd.exe)
       changes: 'The listing goes to TEMP and is removed in cleanup, which is verified; tree /F runs on the user''s
         profile (ART runs it on whatever the current folder is); success checks the listing was written. A full dir
-        /s of C: can take several minutes.'
+        /s of C: takes minutes, and half an hour or more on a slow or full disk.'
     platforms:
       - windows
     privilege: user
@@ -41,7 +41,7 @@ tests:
         tree /F "%userprofile%" >> "%TEMP%\simtest-T1083Test1.txt"
         if not exist "%TEMP%\simtest-T1083Test1.txt" exit /b 1
         exit /b 0
-      timeout_seconds: 1800
+      timeout_seconds: 3600
     success_criteria: The listing file holds the directory trees.
     cleanup:
       shell: cmd

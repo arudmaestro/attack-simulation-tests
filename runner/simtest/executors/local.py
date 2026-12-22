@@ -41,6 +41,23 @@ def windows_powershell_env(env: dict[str, str]) -> dict[str, str]:
     return out
 
 
+def windows_tools_first(env: dict[str, str]) -> dict[str, str]:
+    """Environment whose PATH starts with Windows' own tool folders, in Windows' default order.
+
+    When simtest is started from Git Bash (or MSYS2 or Cygwin), PATH lists that shell's folders first, and a test's
+    whoami, find, tar or expand would run the Unix program of the same name instead of the Windows one.
+    """
+    out = dict(env)
+    key = next((k for k in out if k.upper() == "PATH"), "PATH")
+    root = next((out[k] for k in out if k.upper() == "SYSTEMROOT"), r"C:\Windows").rstrip("\\")
+    system32 = root + r"\System32"
+    first = [system32, root, system32 + r"\Wbem", system32 + r"\WindowsPowerShell\v1.0", system32 + r"\OpenSSH"]
+    known = {p.lower() for p in first}
+    rest = [p for p in out.get(key, "").split(";") if p and p.rstrip("\\").lower() not in known]
+    out[key] = ";".join(first + rest)
+    return out
+
+
 class LocalTarget(Target):
     """Runs commands on this machine."""
 
@@ -86,6 +103,8 @@ class LocalTarget(Target):
                 if not command.endswith("\n"):
                     fh.write("\n")
             full_env = {**clean_child_env(dict(os.environ)), **(env or {})}
+            if self.os == "windows" and shell in ("powershell", "cmd"):
+                full_env = windows_tools_first(full_env)
             if shell == "powershell" and self.os == "windows":
                 full_env = windows_powershell_env(full_env)
             return self._run_group(self._argv(shell, script), timeout, full_env)

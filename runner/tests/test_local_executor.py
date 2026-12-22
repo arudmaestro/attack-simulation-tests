@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from simtest.executors.local import LocalTarget, windows_powershell_env
+from simtest.executors.local import LocalTarget, windows_powershell_env, windows_tools_first
 
 uses_sh = pytest.mark.skipif(os.name == "nt", reason="uses sh")
 
@@ -55,3 +55,35 @@ def test_system_module_folder_is_added_when_missing():
 
 def test_environment_without_psmodulepath_is_unchanged():
     assert windows_powershell_env({"PATH": "x"}) == {"PATH": "x"}
+
+
+WINDOWS_TOOLS = [r"C:\Windows\System32", r"C:\Windows", r"C:\Windows\System32\Wbem",
+                 r"C:\Windows\System32\WindowsPowerShell\v1.0", r"C:\Windows\System32\OpenSSH"]
+GIT_BASH_PATH = (r"C:\Program Files\Git\mingw64\bin;C:\Program Files\Git\usr\bin;C:\lab\bin;C:\WINDOWS\system32;"
+                 r"C:\WINDOWS;C:\WINDOWS\System32\WindowsPowerShell\v1.0" + "\\;")
+
+
+def test_windows_tools_come_before_git_bash_ones():
+    env = windows_tools_first({"Path": GIT_BASH_PATH, "SystemRoot": r"C:\Windows", "OTHER": "x"})
+    assert env["Path"].split(";") == WINDOWS_TOOLS + [
+        r"C:\Program Files\Git\mingw64\bin", r"C:\Program Files\Git\usr\bin", r"C:\lab\bin"]
+    assert env["OTHER"] == "x" and "PATH" not in env
+
+
+def test_windows_tools_are_on_path_when_there_was_none():
+    assert windows_tools_first({"SYSTEMROOT": "D:\\Win\\"})["PATH"].startswith(r"D:\Win\System32;D:\Win;")
+
+
+@pytest.mark.parametrize("target_os, shell, first", [
+    ("windows", "cmd", True), ("windows", "powershell", True), ("linux", "sh", False)])
+def test_only_windows_shells_get_windows_tools_first(monkeypatch, target_os, shell, first):
+    seen = {}
+    target = _target()
+    target.os = target_os
+    monkeypatch.setattr(target, "_argv", lambda shell, script: [shell])
+    monkeypatch.setattr(target, "_run_group", lambda argv, timeout, env: seen.update(env))
+    monkeypatch.setenv("PATH", GIT_BASH_PATH)
+    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
+    target.run(shell, "whoami /all")
+    assert (seen["PATH"].split(";")[:5] == WINDOWS_TOOLS) is first
+    assert first or seen["PATH"] == GIT_BASH_PATH

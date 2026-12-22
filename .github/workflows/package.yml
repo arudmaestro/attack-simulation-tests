@@ -49,7 +49,8 @@ jobs:
     name: Test
     needs: build
     runs-on: ${{ inputs.test_os }}
-    timeout-minutes: 45
+    # Listing all of C: (T1083) alone can take half an hour on a Windows runner.
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -63,7 +64,18 @@ jobs:
           rm -f simtest-*.zip simtest-*.tar.gz simtest-*.sha256
           mv simtest-* app
       - name: Run the prod-safe tests
+        if: runner.os != 'Windows'
         run: ./app/simtest run --profile prod-safe --max-risk low --fail-on-failure -y --results-dir "$PWD/smoke-results"
+      - name: Tests use Windows' own tools when started from Git Bash
+        # Git Bash puts its Unix whoami, find, tar and expand first in PATH.
+        if: runner.os == 'Windows'
+        run: >-
+          ./app/simtest run --profile prod-safe --max-risk low --fail-on-failure -y --results-dir "$PWD/smoke-results"
+          -t T1001.002 -t T1003.005 -t T1033 -t T1140 -t T1222.001
+      - name: Run the prod-safe tests from PowerShell
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: powershell
+        run: ./app/simtest.exe run --profile prod-safe --max-risk low --fail-on-failure -y --results-dir "$PWD/smoke-results"
       - name: Starts on other distributions that have no Python
         if: runner.os == 'Linux'
         run: |
