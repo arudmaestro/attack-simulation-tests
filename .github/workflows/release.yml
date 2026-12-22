@@ -12,94 +12,31 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build ${{ matrix.name }}
+  package:
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {name: windows-x86_64, os: windows-2022}
-          - {name: windows-arm64, os: windows-11-arm}
-          - {name: macos-x86_64, os: macos-15-intel}
-          - {name: macos-arm64, os: macos-15}
+          - {name: windows-x86_64, build_os: windows-2022, test_os: windows-latest}
+          - {name: windows-arm64, build_os: windows-11-arm, test_os: windows-11-arm}
+          - {name: macos-x86_64, build_os: macos-15-intel, test_os: macos-15-intel}
+          - {name: macos-arm64, build_os: macos-15, test_os: macos-latest}
           # Built on an old distribution so the result also runs on newer ones (glibc 2.28 and later).
-          - {name: linux-x86_64, os: ubuntu-24.04, container: "almalinux:8"}
-          - {name: linux-arm64, os: ubuntu-24.04-arm, container: "almalinux:8"}
-    runs-on: ${{ matrix.os }}
-    container: ${{ matrix.container }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        if: ${{ !matrix.container }}
-        with:
-          python-version: "3.12"
-      - name: Python for the Linux build
-        if: ${{ matrix.container }}
-        run: |
-          dnf install -y python3.12 python3.12-pip binutils
-          python3.12 -m venv /opt/build
-          echo /opt/build/bin >> "$GITHUB_PATH"
-      - run: python -m pip install -r packaging/requirements.txt
-      - name: Tag matches the version
-        if: github.ref_type == 'tag'
-        shell: bash
-        run: test "v$(python -c 'import sys; sys.path.insert(0, "runner"); import simtest; print(simtest.__version__)')" = "$GITHUB_REF_NAME"
-      - name: Build, then unpack and try the finished package
-        run: python packaging/build.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: simtest-${{ matrix.name }}
-          path: dist/simtest-*
-          if-no-files-found: error
-
-  test:
-    # Really runs the prod-safe tests with each package, on a machine that did not build it.
-    name: Test ${{ matrix.name }}
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {name: windows-x86_64, os: windows-latest}
-          - {name: windows-arm64, os: windows-11-arm}
-          - {name: macos-x86_64, os: macos-15-intel}
-          - {name: macos-arm64, os: macos-latest}
-          - {name: linux-x86_64, os: ubuntu-latest}
-          - {name: linux-arm64, os: ubuntu-24.04-arm}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: simtest-${{ matrix.name }}
-      - name: Unpack
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then powershell -Command "Expand-Archive simtest-*.zip ."; else tar xzf simtest-*.tar.gz; fi
-          rm -f simtest-*.zip simtest-*.tar.gz simtest-*.sha256
-          mv simtest-* app
-      - name: Run the prod-safe tests
-        run: ./app/simtest run --profile prod-safe --max-risk low --fail-on-failure -y --results-dir "$PWD/smoke-results"
-      - name: Starts on other distributions that have no Python
-        if: runner.os == 'Linux'
-        run: |
-          for image in debian:11-slim ubuntu:20.04 rockylinux:9 opensuse/leap:15.6; do
-            echo "== $image"
-            docker run --rm -v "$PWD/app:/app:ro" "$image" sh -c 'if command -v python3; then echo "image has Python"; fi; /app/simtest validate'
-          done
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: release-smoke-${{ matrix.name }}
-          path: smoke-results/
+          - {name: linux-x86_64, build_os: ubuntu-24.04, test_os: ubuntu-latest, container: "almalinux:8"}
+          - {name: linux-arm64, build_os: ubuntu-24.04-arm, test_os: ubuntu-24.04-arm, container: "almalinux:8"}
+    uses: ./.github/workflows/package.yml
+    with:
+      name: ${{ matrix.name }}
+      build_os: ${{ matrix.build_os }}
+      test_os: ${{ matrix.test_os }}
+      container: ${{ matrix.container || '' }}
 
   release:
     name: Draft release
     if: github.ref_type == 'tag'
-    needs: test
+    # Only when all six packages were built and passed.
+    needs: package
     runs-on: ubuntu-latest
     permissions:
       contents: write

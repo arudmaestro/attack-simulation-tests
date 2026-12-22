@@ -33,7 +33,7 @@ tests:
       shell: powershell
       command: |
         $sw = [Diagnostics.Stopwatch]::StartNew()
-        waitfor.exe /t #{seconds} simtest-never-signalled 2>$null | Out-Null
+        waitfor.exe /t #{seconds} SimTestNeverSignalled 2>$null | Out-Null
         $t1 = $sw.Elapsed.TotalSeconds
         $out = powershell.exe -NoProfile -Command "Start-Sleep -Seconds #{seconds}; whoami" | Out-String
         $t2 = $sw.Elapsed.TotalSeconds
