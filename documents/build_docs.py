@@ -321,6 +321,7 @@ cp config/config.example.yaml config/config.yaml
 """)
     d.h2("2. Check the library and look around")
     d.code("""
+simtest help                         # first steps, commands and short guides
 simtest validate                     # every test file passes the schema and quality rules
 simtest list --platform windows      # tests for one platform
 simtest list -t T1003                # a technique and its sub-techniques
@@ -362,18 +363,23 @@ simtest run --target ubuntu-lab -t T1053.003
         "**Record lab validation** with `--record-validation` when a test worked and cleaned up.",
         "**Test against live C2 servers** from a lab host, after telling your SOC: `simtest feeds fetch`, then "
         "`simtest run -t T1071.004 --live-destinations`. Read User Guide chapter 4 first.",
+        "**Ask an AI app to plan runs for you**: `simtest mcp` prints the setup steps. You still approve every run. See "
+        "User Guide chapter 4.",
         "**Track coverage** in `coverage/README.md` and the ATT&CK Navigator layers.",
         "Read the **User Guide** for how everything works and the **Help Reference** for every command, option and "
         "error message.",
     ])
     d.h2("Command cheat sheet")
     d.table(["Task", "Command"], [
+        ["Get help", "`simtest help`, `simtest help run`, `simtest help problems`"],
         ["Check every test file", "`simtest validate`"],
         ["List tests", "`simtest list --tactic credential-access --platform windows`"],
         ["Show one technique", "`simtest show T1059.001`"],
         ["Preview commands", "`simtest run -t T1059.001 --dry-run`"],
         ["Run production-safe tests", "`simtest run --profile prod-safe --max-risk low`"],
         ["Run on a lab VM", "`simtest run --target win10-lab -t T1082`"],
+        ["Set up an AI app", "`simtest mcp`"],
+        ["Run an AI app's plan", "`simtest run --plan <plan-id>`"],
         ["Override an input", "`simtest run -t T1003.001 --arg dump_file=C:\\Temp\\x.dmp`"],
         ["Walk through guided tests", "`simtest run -t T1003.001 --include-manual`"],
         ["See tools a test needs", "`simtest deps check -t T1003.001`"],
@@ -516,8 +522,8 @@ def user_guide() -> Doc:
     d.h2("Requirements")
     d.bullets([
         "Python 3.10 or later on the operator machine. Targets need no Python.",
-        "Extras: `winrm` (pypsrp) for Windows targets, `ssh` (paramiko) for Linux and macOS targets; `all` installs "
-        "both.",
+        "Extras: `winrm` (pypsrp) for Windows targets, `ssh` (paramiko) for Linux and macOS targets, and `mcp` for AI "
+        "apps (Python 3.11 or later); `all` installs all three.",
         "To run PowerShell tests on the local machine you need Windows (Windows PowerShell 5.1); on Linux and macOS "
         "the local runner uses `pwsh` if it is installed.",
     ])
@@ -554,6 +560,7 @@ simtest --version
         ["feeds.max_age_hours", "24", "Oldest threat feed download that live-destination tests accept."],
         ["feeds.count", "5", "Live destinations per test (1 to 20)."],
         ["feeds.block_addresses", "(empty)", "Your DNS sinkhole or block page IPs, so reports can say 'blocked'."],
+        ["assistant.share_output", "false", "Let AI apps read command output through simtest mcp. It can hold private data."],
         ["targets.<name>", "-", "Remote hosts. 'local' always exists and needs no entry."],
     ], [1.7, 1.2, 4])
     d.h2("Remote Windows targets (WinRM)")
@@ -585,6 +592,14 @@ simtest --version
 
     # 4 ------------------------------------------------------------------
     d.h1("4. Choosing and running tests")
+    d.h2("Help on the command line")
+    d.p("`simtest help` shows the first steps, the commands and a list of topics. It works without a test library or "
+        "configuration.")
+    d.bullets([
+        "`simtest help <command>`, such as `simtest help run`, shows a command's options and examples.",
+        "`simtest help <topic>` opens a short guide: `start`, `select`, `safety`, `remote`, `results`, `tools`, "
+        "`ai` or `problems`.",
+    ])
     d.h2("Selecting tests")
     d.p("`list`, `run`, `docs`, `navigator` and the `deps` commands share the same selection options; combine them "
         "freely. A technique ID without a sub-technique includes its sub-techniques.")
@@ -593,7 +608,7 @@ simtest --version
         ["--tactic", "--tactic credential-access", "Every technique in a tactic"],
         ["--platform", "--platform linux", "Tests for a platform"],
         ["--test-id", "--test-id 4b2c96b2", "One test by its id or the first characters"],
-        ["--actor", "--actor G0016", "Tests tagged with an ATT&CK group"],
+        ["--actor", "--actor G0010", "Tests tagged with an ATT&CK group"],
     ], [1.5, 2.2, 3])
     d.h2("What happens in a run")
     d.steps([
@@ -621,6 +636,7 @@ simtest run --profile prod-safe -y --fail-on-failure --results-dir ci-results
 """)
     d.h2("Options that change a run")
     d.table(["Option", "Effect"], [
+        ["--plan PLAN_ID", "Run a plan that an AI app saved; see the end of this chapter."],
         ["--max-risk low|medium|high", "Skip tests above this risk (overrides runner.max_risk)."],
         ["--profile lab|prod-safe", "prod-safe runs only tests marked prod_safe."],
         ["--arg NAME=VALUE", "Override an input argument (repeatable)."],
@@ -630,7 +646,7 @@ simtest run --profile prod-safe -y --fail-on-failure --results-dir ci-results
         ["--install-prereqs", "When a prerequisite check fails, run its install step (never done otherwise)."],
         ["--no-deps", "Don't fetch tools; tests that need one are skipped."],
         ["--allow-internet / --mirror / --allow-unpinned", "Tool sources; see chapter 5."],
-        ["--live-destinations", "Also run tests that contact live malicious hosts; see the end of this chapter."],
+        ["--live-destinations", "Also run tests that contact live malicious hosts; see later in this chapter."],
         ["--record-validation", "Record tests that worked and cleaned up as lab-validated."],
         ["--results-dir", "Where to write the reports."],
         ["--fail-on-failure", "Exit with code 3 if any test FAILED (for CI)."],
@@ -660,6 +676,31 @@ simtest run -t T1571 --live-destinations --arg confirm_live_connections=yes    #
     d.note("warn", "Tell your SOC first and use an authorised lab host: these tests should raise real alerts, and the "
                    "servers see your public address. No data is sent and nothing is downloaded. The feed (C2IntelFeeds) "
                    "is licensed CC BY-NC-SA 4.0, for non-commercial use.")
+
+    d.h2("Using SimTest from an AI app")
+    d.p("`simtest mcp` lets an AI app such as Claude Desktop or Claude Code work with SimTest through the Model Context "
+        "Protocol (MCP). You ask in plain words, the AI finds the tests and saves a plan, and you run it.")
+    d.steps([
+        "With Python, install the extra: `pip install -e \".[mcp]\"` (Python 3.11 or later).",
+        "Run `simtest mcp` in a terminal. It prints the settings for your AI app, with the right paths for your machine.",
+        "Ask your AI app, for example: \"Plan low-risk credential access tests for win10-lab.\"",
+        "Run the plan it gives you with `simtest run --plan <plan-id>`. SimTest shows the tests and waits until you type "
+        "`RUN`. Add `--dry-run` to see the commands first.",
+        "Go back to the AI app and ask what happened.",
+    ])
+    d.table(["The AI can", "The AI can't"], [
+        ["Search tests and read what they do", "Run a test: no MCP tool does that, and --plan refuses -y"],
+        ["Save a plan of up to 50 existing tests for one of your targets", "Write or change commands, or set their inputs"],
+        ["Read outcomes, skip reasons and what to look for in the SIEM",
+         "See logins, host addresses, or command output unless you allow it"],
+        ["Check ATT&CK coverage", "Plan tests above runner.max_risk, or tests that contact live malicious hosts"],
+    ], [3, 3.2])
+    d.p("Plans are saved in `results/plans/`. A plan stops working if one of its tests changes after it was made, so you "
+        "always run what was planned.")
+    d.note("warn", "What the AI reads goes to the company that runs its model: test names, target names and outcomes, and "
+                   "command output if you set assistant.share_output to true. Some AI apps can also use your terminal, "
+                   "and SimTest can't tell who typed a command there. Keep the app's permission prompts on, and don't "
+                   "let it run SimTest by itself.")
 
     # 5 ------------------------------------------------------------------
     d.h1("5. Third-party tools")
@@ -791,6 +832,7 @@ simtest promote 5add499f                           # refused until every rule pa
         "Tests that touch anything outside the host (domain accounts, mailboxes, the LAN, cloud tenants) need an "
         "explicit `confirm_...=yes` input.",
         "Tests that contact live malicious hosts need `--live-destinations`, and connecting needs its own confirmation.",
+        "AI apps can search, plan and read results through `simtest mcp`, but no MCP tool runs a test.",
         "Tests stop only processes they started, restore settings exactly, and prove cleanup with `verify`.",
         "Destructive tests work only on data or disk images they create, and check that before writing.",
         "Tools are hash-pinned and come from your mirror; internet downloads are opt-in.",
@@ -818,29 +860,16 @@ def command_reference(d: Doc):
     import argparse
 
     from simtest.cli import build_parser
+    from simtest.clihelp import EXAMPLES
 
     parser = build_parser()
     sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     helps = {a.dest: a.help for a in sub._choices_actions}
-    order = ["run", "list", "show", "validate", "lint-scripts", "deps", "feeds", "report", "navigator", "docs", "coverage",
-             "status", "import-art", "drafts", "promote", "sync-attack", "sync-art"]
-    examples = {
-        "run": "simtest run -t T1003.001 --target win10-lab --max-risk high\nsimtest run --profile prod-safe -y",
-        "list": "simtest list --tactic persistence --platform linux",
-        "show": "simtest show T1059.001\nsimtest show 4b2c96b2",
-        "validate": "simtest validate",
-        "lint-scripts": "simtest lint-scripts --shell powershell --require",
-        "report": "simtest report results/simtest-20261221T075925Z-839121",
-        "navigator": "simtest navigator -o coverage.json\nsimtest navigator --report results/<run_id>/report.json -o run.json",
-        "docs": "simtest docs -t T1003.001\nsimtest docs --all --check",
-        "coverage": "simtest coverage\nsimtest coverage --check",
-        "status": "simtest status --tactic credential-access\nsimtest status --next 10",
-        "import-art": "simtest import-art --art ../atomic-red-team -t T1003.002",
-        "drafts": "simtest drafts -t T1003.002",
-        "promote": "simtest promote 5add499f",
-        "sync-attack": "simtest sync-attack --stix enterprise-attack.json",
-        "sync-art": "simtest sync-art --art ../atomic-red-team",
-    }
+    order = ["help", "run", "list", "show", "mcp", "validate", "lint-scripts", "deps", "feeds", "report", "navigator", "docs",
+             "coverage", "status", "import-art", "drafts", "promote", "sync-attack", "sync-art"]
+
+    def examples(name):
+        return "\n".join(f"# {text}\n{command}" for command, text in EXAMPLES[name])
 
     def options(p):
         rows = []
@@ -872,20 +901,19 @@ def command_reference(d: Doc):
             for dname in ("check", "fetch", "pin", "bundle"):
                 d.h3(f"simtest deps {dname}: {dhelps.get(dname, '')}")
                 d.table(["Option", "Description"], options(dsub.choices[dname]), [2.2, 4])
-            d.code("simtest deps check -t T1003.001\nsimtest deps pin procdump --allow-internet\n"
-                   "simtest deps bundle --platform windows -o bundles/windows.zip")
+            d.code(examples(name))
             continue
         if name == "feeds":
             fsub = next(a for a in p._actions if isinstance(a, argparse._SubParsersAction))
             fhelps = {a.dest: a.help for a in fsub._choices_actions}
             d.table(["Command", "Description"], [[f"`simtest feeds {n}`", fmt_sentence(fhelps[n])] for n in fsub.choices]
                     + [[f"`simtest feeds show {o[0].strip('`')}`", o[1]] for o in options(fsub.choices["show"])], [2.6, 4])
+            d.code(examples(name))
             continue
         rows = options(p)
         if rows:
             d.table(["Option", "Description"], rows, [2.2, 4])
-        if name in examples:
-            d.code(examples[name])
+        d.code(examples(name))
 
 
 def fmt_sentence(text: str) -> str:
@@ -937,6 +965,14 @@ FAQ = [
      "feeds.block_addresses in config/config.yaml and run again."),
     ("'Refusing to run without a terminal'",
      "SimTest asks you to type RUN. In scripts and CI, pass -y."),
+    ("My AI app doesn't show SimTest",
+     "Restart the app after you change its settings. The command must use full paths, which 'simtest mcp' prints for you. "
+     "If the app shows an error about the mcp package, install the extra with the same Python that the command names."),
+    ("An AI app says a plan was refused",
+     "The reason names each test: for example its risk is above runner.max_risk, or it is for another system. Only you can "
+     "change the limit, in config/config.yaml. It takes effect without restarting the app."),
+    ("'The test library changed after plan-... was made'",
+     "A test in the plan was edited or removed, so it is no longer the one that was planned. Ask the AI app for a new plan."),
     ("PowerShell tests fail or skip on Linux or macOS",
      "Local PowerShell tests are for Windows targets. Run them with --target against a Windows host over WinRM."),
     ("WinRM connection errors",
@@ -982,6 +1018,7 @@ FILES = [
     ["deps/manifest.yaml", "Third-party tools: sources, SHA-256, licence, entrypoint."],
     ["config/config.yaml", "Your local configuration (git-ignored); start from config.example.yaml."],
     ["results/<run_id>/", "Reports of each run (git-ignored)."],
+    ["results/plans/", "Plans saved by AI apps through simtest mcp (git-ignored)."],
     ["coverage/", "ATT&CK catalog, ART index, exclusions, validations, Navigator layers and coverage page."],
     ["COVERAGE.md", "Curation progress against Atomic Red Team."],
     ["schema/", "JSON Schemas for test files and the tool manifest."],
@@ -1001,6 +1038,8 @@ GLOSSARY = [
     ["Guided test", "A manual test (shell: manual) that a person performs, with automatic cleanup."],
     ["Lab validated", "A test with a recorded successful lab run for its current content."],
     ["Live destination", "A server that is malicious today, taken from the threat feed for one run."],
+    ["MCP", "Model Context Protocol, the standard that AI apps use to work with other software."],
+    ["Plan", "A list of tests and a target that an AI app proposes and a person runs with --plan."],
     ["Navigator layer", "A JSON file that colours techniques in MITRE's ATT&CK Navigator."],
 ]
 
@@ -1077,7 +1116,9 @@ def help_reference() -> Doc:
     d.table(["Term", "Meaning"], GLOSSARY, [1.6, 4.8])
     d.h2("Getting help")
     d.bullets([
-        "`simtest --help` and `simtest <command> --help` show every option.",
+        "`simtest help` shows the first steps, every command and a list of short guides, such as `simtest help start`, "
+        "`simtest help remote` and `simtest help problems`.",
+        "`simtest help <command>` or `simtest <command> --help` shows a command's options and examples.",
         "Each technique's page (`simulations/<T>/<T>.md`) explains its tests, inputs, prerequisites and cleanup.",
         "The User Guide explains concepts, configuration, reports, coverage and writing tests.",
     ])

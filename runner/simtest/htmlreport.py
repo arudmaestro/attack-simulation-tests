@@ -291,6 +291,8 @@ def render_html(report: dict[str, Any]) -> str:
         ("Duration", _duration(report.get("started"), report.get("finished"))),
         ("Max risk / profile", " / ".join(str(x) for x in (report.get("max_risk"), report.get("profile")) if x)),
     ]
+    if report.get("plan_id"):
+        meta.append(("Plan", f"{report['plan_id']}: {report.get('plan_title') or 'untitled'}"))
     meta_html = "".join(f"<div><span>{_e(k)}</span>{_e(v) or '&ndash;'}</div>" for k, v in meta)
 
     cards = [f'<div class="card total"><b>{total}</b>Tests selected</div>']

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.metadata as md
+import json
 import os
 import platform
 import re
@@ -24,6 +25,7 @@ import sys
 import sysconfig
 import tarfile
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
 
@@ -55,6 +57,7 @@ def freeze(out: Path, work: Path) -> None:
         "--clean", "--log-level", "WARN", "--paths", str(ROOT / "runner"),
         "--add-data", f"{ROOT / 'runner' / 'simtest' / 'scripts'}{os.pathsep}simtest/scripts",
         "--collect-submodules", "simtest", "--collect-submodules", "pypsrp", "--collect-submodules", "spnego",
+        "--copy-metadata", "mcp", "--copy-metadata", "opentelemetry-api",
         "--exclude-module", "tkinter", "--exclude-module", "pytest", "--exclude-module", "setuptools",
         "--distpath", str(out), "--workpath", str(work), "--specpath", str(work),
     ])
@@ -62,7 +65,7 @@ def freeze(out: Path, work: Path) -> None:
 
 def third_party_licences() -> str:
     """Licence texts of Python and every package that goes into the executable."""
-    todo, seen = ["PyYAML", "jsonschema", "requests", "pypsrp", "paramiko", "pyinstaller"], {}
+    todo, seen = ["PyYAML", "jsonschema", "requests", "pypsrp", "paramiko", "mcp", "pyinstaller"], {}
     while todo:
         name = re.sub(r"[-_.]+", "-", todo.pop()).lower()
         if name in seen:
@@ -100,6 +103,41 @@ def add_library(app: Path) -> None:
     (app / "THIRD-PARTY-LICENSES.txt").write_text(third_party_licences(), encoding="utf-8")
 
 
+def try_mcp(exe: Path, cwd: str, env: dict[str, str]) -> None:
+    """Start `simtest mcp` as an AI app does, and ask it one question."""
+    messages = [
+        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                                     "clientInfo": {"name": "build", "version": "1"}}},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/call", "params": {"name": "search_tests", "arguments": {"technique": "T1082"}}},
+    ]
+    p = subprocess.Popen([str(exe), "mcp"], cwd=cwd, env=env, text=True, encoding="utf-8", stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE)
+    timer = threading.Timer(120, p.kill)
+    timer.start()
+    reply = {}
+    try:
+        for message in messages:
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+            p.stdin.flush()
+            while "id" in message and reply.get("id") != message["id"]:
+                line = p.stdout.readline()
+                if not line:
+                    raise SystemExit(f"smoke test failed: simtest mcp stopped before it answered {message['method']}")
+                reply = json.loads(line)
+    finally:
+        timer.cancel()
+        p.stdin.close()   # the end of the input is how an AI app stops the server
+        if p.poll() is None:
+            try:
+                p.wait(20)
+            except subprocess.TimeoutExpired:
+                p.kill()
+    if "System Information Discovery" not in json.dumps(reply):
+        raise SystemExit(f"smoke test failed: simtest mcp answered {json.dumps(reply)[:2000]}")
+    print("  ok  simtest mcp")
+
+
 def smoke_test(archive: Path, version: str) -> None:
     """Unpack the finished archive somewhere else and use it the way a user would, with no Python on PATH."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -108,12 +146,14 @@ def smoke_test(archive: Path, version: str) -> None:
         exe = app / ("simtest.exe" if os.name == "nt" else "simtest")
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "VIRTUAL_ENV", "SIMTEST_"))}
         env["PATH"] = rf"{os.environ['SystemRoot']}\System32" if os.name == "nt" else "/usr/bin:/bin"
-        for args, expected in [(["--version"], version), (["validate"], "OK: "), (["list", "-t", "T1082"], "test(s)"),
+        for args, expected in [(["--version"], version), (["help"], "First steps"), (["validate"], "OK: "),
+                               (["list", "-t", "T1082"], "test(s)"),
                                (["run", "-t", "T1082", "--dry-run", "-y"], "## execute")]:
             r = subprocess.run([str(exe), *args], cwd=tmp, env=env, capture_output=True, text=True, errors="replace")
             if r.returncode != 0 or expected not in r.stdout:
                 raise SystemExit(f"smoke test failed: simtest {' '.join(args)} (exit {r.returncode})\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
             print(f"  ok  simtest {' '.join(args)}")
+        try_mcp(exe, tmp, env)
 
 
 def make_archive(app: Path, dist: Path, system: str) -> Path:

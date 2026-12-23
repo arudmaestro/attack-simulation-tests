@@ -3,7 +3,7 @@
 import os
 import sys
 
-from simtest.cli import build_parser, main
+from simtest.cli import main
 
 
 def own_console() -> bool:
@@ -19,10 +19,7 @@ if __name__ == "__main__":
     for stream in (sys.stdout, sys.stderr):
         if stream is not None:
             stream.reconfigure(errors="replace")  # an old Windows code page must not crash a run
-    if len(sys.argv) == 1:
-        build_parser().print_help()
-        if own_console():
-            input("\nSimTest is a command-line tool: open a terminal in this folder and run, for example, "
-                  "simtest list\nPress Enter to close.")
-        sys.exit(0)
-    sys.exit(main())
+    code = main()
+    if len(sys.argv) == 1 and own_console():
+        input("\nSimTest is a command-line tool: open a terminal in this folder to use it.\nPress Enter to close.")
+    sys.exit(code)

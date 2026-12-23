@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__
+from .clihelp import add_examples, show_help
 from .config import ConfigError, find_root, load_config
 from .deps import DependencyError, Resolver
 from .engine import FAILED, RunOptions, Runner, new_run_id
@@ -29,7 +30,7 @@ def _add_filters(p: argparse.ArgumentParser) -> None:
     g.add_argument("--tactic", action="append", help="e.g. credential-access (repeatable)")
     g.add_argument("--platform", action="append", help="windows, linux, macos, ... (repeatable)")
     g.add_argument("--test-id", action="append", help="test GUID or its first characters (repeatable)")
-    g.add_argument("--actor", action="append", help="ATT&CK group ID, e.g. G0016 (repeatable)")
+    g.add_argument("--actor", action="append", help="ATT&CK group ID, e.g. G0010 (repeatable)")
 
 
 def _select(args, tests):
@@ -278,8 +279,23 @@ def _record_validations(root, tests, results, os_version, resolver) -> None:
         print(f"  not recorded: {reason}")
 
 
+def _planned(args, root, cfg):
+    """The plan named with --plan and its tests. The plan decides what runs and where, and a person has to approve it."""
+    from .assistant import load_plan
+
+    if args.yes:
+        raise ConfigError("--yes cannot be used with --plan: check the plan and type RUN")
+    if args.target or any([args.technique, args.tactic, args.platform, args.test_id, args.actor]):
+        raise ConfigError("a plan already names its tests and target: use --plan without --target or selection options")
+    return load_plan(root, cfg, args.plan, load_all(root))
+
+
 def cmd_run(args, root, cfg) -> int:
-    tests = _select(args, load_all(root))
+    plan = None
+    if args.plan:
+        plan, tests = _planned(args, root, cfg)
+    else:
+        tests = _select(args, load_all(root))
     if not tests:
         print("No tests match the selection.")
         return 1
@@ -296,11 +312,19 @@ def cmd_run(args, root, cfg) -> int:
 
     max_risk = args.max_risk or cfg["runner"]["max_risk"]
     risk_source = "--max-risk" if args.max_risk else ("config" if cfg.get("_path") else "default")
-    target = get_target(args.target, cfg)
+    target = get_target(plan["target"] if plan else args.target or "local", cfg)
 
     run_id = new_run_id()
     print(f"SimTest {__version__}  run {run_id}")
     print(f"Target: {target.describe()}   max risk: {max_risk} ({risk_source})   profile: {args.profile}\n")
+    if plan:
+        from .assistant import plain
+
+        print(f"Plan {args.plan}, proposed by an AI app ({plain(plan.get('created'), 40)}). Check it before you type RUN.")
+        print(textwrap.fill(f"Title: {plain(plan.get('title'), 120)}", 100, initial_indent="  ", subsequent_indent="    "))
+        if plan.get("reason"):
+            print(textwrap.fill(f"Reason: {plain(plan['reason'], 600)}", 100, initial_indent="  ", subsequent_indent="    "))
+        print()
     print(f"{'TECHNIQUE':<11}{'RISK':<8}{'PRIV':<7}{'PROD-SAFE':<11}NAME")
     for t in tests:
         print(f"{t.technique:<11}{t.risk:<8}{t.privilege:<7}{'yes' if t.safety['prod_safe'] else 'no':<11}{t.name}")
@@ -355,6 +379,8 @@ def cmd_run(args, root, cfg) -> int:
         "profile": args.profile,
         "live_destinations": args.live_destinations,
     }
+    if plan:
+        meta.update(plan_id=args.plan, plan_title=str(plan.get("title") or ""))
     write_json(out_dir / "report.json", meta, results)
     write_csv(out_dir / "report.csv", results)
     write_navigator(out_dir / "navigator.json", navigator_from_results(results, run_id))
@@ -366,6 +392,12 @@ def cmd_run(args, root, cfg) -> int:
     if args.fail_on_failure and any(r["outcome"] == FAILED for r in results):
         return 3
     return 0
+
+
+def cmd_mcp(args, root, cfg) -> int:
+    from .mcp_server import serve
+
+    return serve(root, args.config)
 
 
 def cmd_docs(args, root, cfg) -> int:
@@ -585,11 +617,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="simtest",
         description="Run ATT&CK attack simulations with automatic third-party tool setup and cleanup.",
+        epilog="New to SimTest? Run: simtest help",
     )
     p.add_argument("--version", action="version", version=f"simtest {__version__}")
     p.add_argument("--root", help="repository root (default: found from the current folder)")
     p.add_argument("--config", help="config file (default: config/config.yaml)")
     sub = p.add_subparsers(dest="command", required=True)
+
+    s = sub.add_parser("help", help="show how to use SimTest, one command or one topic")
+    s.add_argument("topic", nargs="*", help="a command such as run, or a topic such as start (default: an overview)")
 
     s = sub.add_parser("list", help="list simulation tests")
     _add_filters(s)
@@ -639,7 +675,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("run", help="run simulations and clean up")
     _add_filters(s)
-    s.add_argument("--target", default="local", help="'local' or a target name from config (default: local)")
+    s.add_argument("--plan", metavar="PLAN_ID", help="run a plan that an AI app saved through 'simtest mcp' (you still type RUN)")
+    s.add_argument("--target", help="'local' or a target name from config (default: local)")
     s.add_argument("--max-risk", choices=["low", "medium", "high"],
                    help="skip tests above this risk (default: runner.max_risk in config, else medium)")
     s.add_argument("--profile", choices=["lab", "prod-safe"], default="lab",
@@ -663,6 +700,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--fail-on-failure", action="store_true", help="exit 3 if any test FAILED (for CI)")
     s.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
     s.set_defaults(func=cmd_run)
+
+    s = sub.add_parser("mcp", help="let an AI app find tests, plan runs and read results (run it once for the setup steps)")
+    s.set_defaults(func=cmd_mcp)
 
     s = sub.add_parser("docs", help="generate the Markdown page for each technique from its YAML")
     _add_filters(s)
@@ -719,11 +759,19 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--report", help="colour by outcomes from a report.json (default: repository coverage)")
     s.add_argument("-o", "--output", default="navigator.json", help="file to write (default: navigator.json)")
     s.set_defaults(func=cmd_navigator)
+
+    add_examples(p)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv:
+        return show_help(parser, [])
+    args = parser.parse_args(argv)
+    if args.command == "help":   # before the library and config are loaded, so it works when those are broken
+        return show_help(parser, args.topic)
     try:
         root = find_root(args.root)
         cfg = load_config(root, args.config)

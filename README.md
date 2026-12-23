@@ -55,7 +55,7 @@ COVERAGE.md                                Generated: curation state of every AT
 schema/test.schema.json                   The format every simulation file must follow
 schema/manifest.schema.json               The format of deps/manifest.yaml
 deps/manifest.yaml                        Third-party tools: sources, pinned sha256, entrypoint
-config/config.example.yaml                Tool cache and mirror, threat feed settings, and remote targets
+config/config.example.yaml                Tool cache and mirror, threat feed settings, AI app settings, and remote targets
 runner/simtest/                           The Python runner (CLI: simtest)
 runner/tests/                             Unit tests for the runner and the test library
 packaging/                                 Builds the standalone executables (no Python needed to run them)
@@ -69,15 +69,18 @@ Requires Python 3.10 or later on the machine you run from, or a [standalone exec
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[all,dev]"        # or just: pip install -e .   (extras: winrm, ssh)
+pip install -e ".[all,dev]"        # or just: pip install -e .   (extras: winrm, ssh, mcp)
 cp config/config.example.yaml config/config.yaml
 
+simtest help                       # first steps, commands and short guides
 simtest validate                   # check every simulation file
 simtest lint-scripts               # parse every script (sh/bash -n; PowerShell's parser if PowerShell is installed)
 simtest list --platform windows    # what's available
 simtest show T1003.001             # full detail of a technique's tests
 simtest run -t T1003.001 --dry-run # print the exact commands without running anything
 ```
+
+**Help on the command line:** `simtest help run` shows a command's options and examples. `simtest help start`, `select`, `safety`, `remote`, `results`, `tools`, `ai` and `problems` are short guides.
 
 Run on this machine:
 
@@ -116,7 +119,7 @@ SimTest can be packaged as a folder with a `simtest` executable, the whole test 
 | Linux with glibc 2.28 or later (RHEL 8, Debian 10, Ubuntu 20.04 and later; not Alpine) | `linux-x86_64.tar.gz` | `linux-arm64.tar.gz` |
 | macOS | `macos-x86_64.tar.gz` (10.15 or later) | `macos-arm64.tar.gz` (11 or later) |
 
-**Use one:** unpack it, keep the files together, and run `./simtest list` (`.\simtest.exe list` on Windows) from its folder. All commands on this page work the same. Settings go in `config/config.yaml` in that folder and reports in `results/`. To use another copy of the library, pass `--root`.
+**Use one:** unpack it, keep the files together, and run `./simtest help` (`.\simtest.exe help` on Windows) from its folder. All commands on this page work the same. Settings go in `config/config.yaml` in that folder and reports in `results/`. To use another copy of the library, pass `--root`.
 
 **Build them:** the `release` workflow builds each package on its own system, unpacks it on a fresh machine and runs the prod-safe tests with it. Start it by hand from the Actions tab, or push a tag such as `v0.1.0` to also get a draft release with checksums. To build for the machine you are on:
 
@@ -145,6 +148,34 @@ Override any input argument with `--arg name=value`, for example `--arg dump_fil
 **Manual tests** (`shell: manual`), such as dumping LSASS from Task Manager, are skipped by default. Add `--include-manual` and the runner shows each step, waits for you to press Enter (or `b` if it was blocked, `s` to skip), then runs the cleanup and verify commands automatically.
 
 **Tests that print secrets or private data** (Mimikatz, pypykatz, keychain and browser dumps, the macOS TCC permission list) are marked `sensitive_output: true`. The runner never stores or prints their output; the report records only its length. They still pass or fail on whether credentials were actually read.
+
+## Use SimTest from an AI app
+
+`simtest mcp` lets an AI app such as Claude Desktop or Claude Code work with SimTest through the Model Context Protocol (MCP). You ask in plain words, the AI finds the tests and saves a plan, and **you** run it.
+
+1. Install the extra (Python 3.11 or later): `pip install -e ".[mcp]"`. The 0.1.0-preview.2 executables don't include it yet; packages built from the current code do.
+2. Run `simtest mcp` in a terminal. It prints the settings for your AI app, with the right paths for your machine.
+3. Ask your AI app, for example: *"Plan low-risk credential access tests for win10-lab."*
+4. Run the plan it gives you. SimTest shows the tests and waits until you type `RUN`:
+
+```bash
+simtest run --plan plan-20270115-1a2b3c4d
+```
+
+5. Go back to the AI app and ask what happened.
+
+| The AI can | The AI can't |
+|---|---|
+| Search tests and read what they do | Run a test: no MCP tool does that, and `--plan` refuses `-y` |
+| Save a plan of up to 50 existing tests for one of your targets | Write or change commands, or set their inputs |
+| Read outcomes, skip reasons and what to look for in the SIEM | See logins, host addresses, or command output unless you allow it |
+| Check ATT&CK coverage | Plan tests above `runner.max_risk`, or tests that contact live malicious hosts |
+
+A plan stops working if one of its tests changes after it was made, so you always run what was planned.
+
+**What leaves your machine:** what the AI reads goes to the company that runs its model. That includes test names, target names and outcomes, so avoid target names that give away more than you want to share. Command output is included only if you set `assistant.share_output: true` in `config/config.yaml`; it can contain private data. The output of tests marked `sensitive_output` is never stored, so it is never shared either.
+
+**One limit to know about:** some AI apps can also use your terminal, and SimTest can't tell who typed a command there. Keep the app's permission prompts on, and don't let it run `simtest run` by itself.
 
 ## Third-party tools
 
@@ -256,6 +287,7 @@ A test is accepted into `simulations/` only if it passes the schema and these ru
 - The maximum risk defaults to `medium`. High-risk tests run only when you set `runner.max_risk: high` in your config (for dedicated lab hosts) or pass `--max-risk high`.
 - `--profile prod-safe` runs only tests marked `prod_safe: true`.
 - Tests that contact live malicious hosts run only with `--live-destinations`, and opening connections needs its own confirmation.
+- AI apps can search, plan and read results through `simtest mcp`, but no MCP tool runs a test. A plan runs only after a person types `RUN`.
 - Cleanup is checked with a `verify` command, not assumed.
 - Tools are hash-pinned and come from your mirror. Internet downloads are opt-in.
 - SSH targets reject unknown host keys. WinRM uses TLS with certificate validation by default.
@@ -272,4 +304,4 @@ SimTest is released under the [MIT License](LICENSE). Third-party tools in `deps
 ## Roadmap
 
 - [ ] More Windows and Linux techniques
-- [ ] Threat actor tags and packs (`--actor G0016`)
+- [ ] Threat actor tags and packs (`--actor G0010`)
