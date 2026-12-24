@@ -1,4 +1,4 @@
-"""Build the SimTest PDF documentation: Quick Start Guide, GUI User Guide, User Guide and Help Reference.
+"""Build the SimTest PDF documentation: the guides, the Architecture Design document and the presentation slides.
 
     pip install reportlab
     python documents/build_docs.py
@@ -32,6 +32,7 @@ from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Frame, Image, Ke
 from reportlab.platypus.tableofcontents import TableOfContents  # noqa: E402
 
 import architecture_doc  # noqa: E402
+import presentation  # noqa: E402
 
 from simtest import __version__  # noqa: E402
 from simtest.loader import load_all, load_manifest  # noqa: E402
@@ -1526,6 +1527,7 @@ def main():
     build(OUT / "SimTest-Architecture-Design.pdf", architecture_doc.write(Doc("SimTest"), F), "Architecture Design",
           "How SimTest is built: components, data model, data flow, network flow, how tests run and are approved, "
           "security design, and the decisions behind it.")
+    presentation.build()
 
 
 if __name__ == "__main__":
