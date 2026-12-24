@@ -526,3 +526,48 @@ def test_a_report_with_old_technique_ids(repo_root, library):
     assert "a closer test exists" in made["steps"][0]["note"]
     assert sc.from_report(repo_root, library, "Old IDs", "windows", found, max_risk="high")["steps"][0]["match"] == "exact"
     assert sc.problems(made, repo_root, {t.id: t for t in library}, sc.load_catalog(repo_root)["techniques"]) == []
+
+
+# ------------------------------------------------------------------ scenarios from a report
+def _report(repo_root, library, *found, **more):
+    return sc.from_report(repo_root, library, "A report", "windows",
+                          [{"technique": t, "quote": q, "guess": False} for t, q in found], **more)
+
+
+def test_a_report_scenario_keeps_the_attackers_order(repo_root, library):
+    order = ["T1190", "T1033", "T1053.005", "T1489", "T1486", "T1685.005", "T1070.004"]
+    made = _report(repo_root, library, *[(t, f"The report describes this behaviour as number {n}.") for n, t in enumerate(order)])
+    # By tactic, the logs would be cleared and the files deleted before anything is encrypted.
+    assert [s["technique"] for s in made["steps"]] == order
+
+
+def test_a_parent_technique_with_its_own_sentence_stays(repo_root, library):
+    logs = ("T1685.005", "The event logs were cleared.")
+    made = _report(repo_root, library, ("T1685", "A Defender exclusion was added for the miner's folder."), logs, max_risk="high")
+    assert [s["technique"] for s in made["steps"]] == ["T1685", "T1685.005"] and "left_out" not in made
+    assert "exclusion" in made["steps"][0]["test_name"]
+    # The same sentence twice is one behaviour, so the more specific technique is enough.
+    made = _report(repo_root, library, ("T1685", logs[1]), logs)
+    assert [s["technique"] for s in made["steps"]] == ["T1685.005"]
+    assert made["left_out"][0]["reason"] == "covered by the step for T1685.005"
+
+
+def test_specific_techniques_come_first_when_space_is_short(repo_root, library):
+    found = [("T1685", "A Defender exclusion was added."), ("T1685.005", "The event logs were cleared.")]
+    made = _report(repo_root, library, *found, max_steps=1)
+    assert [s["technique"] for s in made["steps"]] == ["T1685.005"]
+    assert made["left_out"][0]["reason"] == "over the limit of 1 steps"
+
+
+def test_a_program_named_in_a_report_guides_the_choice(repo_root, library):
+    made = _report(repo_root, library, ("T1055", "The web server starts notepad.exe and a payload runs inside its memory."))
+    # Several tests only mention Notepad as a payload, so sharing it never makes a step exact.
+    assert "notepad" in made["steps"][0]["test_name"] and made["steps"][0]["match"] == "close"
+    assert set(sc.clues("They ran nltest.exe and Setup.exe, then lsass.exe was read. The net effect was small.", []).tools) == {"nltest"}
+
+
+def test_a_test_added_to_a_report_scenario_goes_next_to_its_tactic(repo_root, library):
+    made = _report(repo_root, library, ("T1190", "The server was exploited."), ("T1033", "They ran whoami."),
+                   ("T1486", "Files were encrypted."), ("T1070.004", "The payload was deleted."))
+    sc.add_tests(repo_root, made, [next(t for t in library if t.technique == "T1016" and "windows" in t.platforms)])
+    assert [s["technique"] for s in made["steps"]] == ["T1190", "T1033", "T1016", "T1486", "T1070.004"]

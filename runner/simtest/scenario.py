@@ -275,8 +275,10 @@ def resolve_threats(root: Path, wanted: list[str]) -> tuple[dict[str, Any], list
 
 
 # ---------------------------------------------------------------------- matching
-# Interpreters: "uses PowerShell" says nothing about what was done with it.
-_GENERIC = set("powershell pwsh cmd command python python3 bash sh zsh perl ruby wscript cscript mshta rundll32 regsvr32 "
+# Interpreters: "uses PowerShell" says nothing about what was done with it. Notepad and Calculator are what attackers inject
+# into and what tests start as a harmless payload, so sharing them does not make two procedures the same.
+_GENERIC = set("notepad calc "
+               "powershell pwsh cmd command python python3 bash sh zsh perl ruby wscript cscript mshta rundll32 regsvr32 "
                "explorer svchost sudo start echo tor".split())
 # Tools MITRE's texts name without linking to an ATT&CK entry: name in the text -> word in a command.
 _TOOLS = {
@@ -305,6 +307,15 @@ _PLAIN_COMMAND = re.compile(
 _PLAIN_NAME = re.compile(
     r"\b(?:Get|Set|Add|New|Remove|Invoke|Start|Stop|Disable|Enable|Import|Export|Clear|Copy|Register)-[A-Z][A-Za-z0-9]{3,}\b"
     r"|\b(?:HKCU|HKLM|HKEY_[A-Z_]+):?(?:\\[\w-]+){4,}(?=[,.;:)]*(?:$|\s+(?:key|registry|value|to|for|and|was|in|with)\b))")
+
+
+# Windows programs a report may name as "notepad.exe". Without .exe many are everyday words, and other names ending in .exe
+# are mostly the attacker's own files.
+_PROGRAMS = ("arp at bcdedit bitsadmin certreq certutil cmdkey csc curl cvtres diskshadow dsquery esentutl expand findstr "
+             "fltmc forfiles hostname icacls iisreset installutil ipconfig makecab mavinject msbuild msdt mshta msiexec mstsc "
+             "nbtstat net net1 netsh netstat nltest ntdsutil odbcconf ping qwinsta quser reg regasm regsvcs route sc "
+             "schtasks sdelete systeminfo takeown taskkill tasklist vbc vssadmin wbadmin wevtutil whoami wmic").split()
+_PLAIN_PROGRAM = re.compile(r"(?<![\w.-])(" + "|".join(sorted(_PROGRAMS, key=len, reverse=True)) + r")\.exe(?![\w-])", re.IGNORECASE)
 
 
 def _has(word: str, text: str) -> bool:
@@ -341,6 +352,8 @@ def clues(text: str, linked: list[str]) -> Clues:
         for m in _PLAIN_COMMAND.finditer(text):
             out.commands.append([m[1].lower(), *_command_words(m[2])])
         out.strings += [m[0] for m in _PLAIN_NAME.finditer(text)]
+        for m in _PLAIN_PROGRAM.finditer(text):
+            out.tools.setdefault(m[1].lower(), m[0])
     for name, word in _TOOLS.items():
         found = re.search(r"(?<![a-z0-9])" + re.escape(name) + r"(?![a-z0-9])", text, re.IGNORECASE)
         if found:
@@ -435,6 +448,7 @@ def candidates(tests: list[TestCase], technique: str, platform: str, procedure: 
     pool = [t for t in fits if t.technique == technique] or [t for t in fits if t.technique.startswith(technique + ".")]
     c = clues(procedure, linked)
     wanted = _content_words(procedure)
+    programs = set(re.findall(r"(?<![\w.-])([a-z][a-z0-9_-]+)\.exe(?![\w-])", procedure.lower())) - {"cmd", "powershell", "pwsh"}
     # Words every test of the technique shares do not help to choose between them.
     common = set.intersection(*(_content_words(t.name + " " + t.data["description"]) for t in pool)) if len(pool) > 1 else set()
     rows = []
@@ -445,7 +459,9 @@ def candidates(tests: list[TestCase], technique: str, platform: str, procedure: 
         over = RISK_ORDER[t.risk] > RISK_ORDER[max_risk]
         effort, note = _ready(t)
         same_tool = why.startswith("same tool")
-        order = (over, effort >= 2, label != EXACT, not same_tool, effort,
+        # A program the source names, such as the one injected into, and that the test's name has too.
+        same_program = any(_has(p, t.name.lower()) for p in programs)
+        order = (over, effort >= 2, label != EXACT, not same_tool, not same_program, effort,
                  _PREVALENCE.get(t.data.get("prevalence"), 1.0) - fit(t, wanted - common), len(t.tools), RISK_ORDER[t.risk], t.name)
         rows.append((order, t, label, why, note))
     return [r[1:] for r in sorted(rows, key=lambda r: r[0])]
@@ -498,13 +514,15 @@ def _chain(in_order: list[dict[str, Any]], known: dict[str, Any], tests: list[Te
     def leave(r, reason):
         left_out.append({"technique": r["technique"], "name": known[r["technique"]]["display_name"], "reason": reason})
 
-    # A parent technique adds nothing when one of its sub-techniques is already a step with a test.
-    with_tests = {r["technique"] for r in in_order if r["found"]}
+    # A parent technique adds nothing when a sub-technique is a step with a test, unless the source says something else
+    # about the parent and the parent has a test of its own.
     kept = []
     for r in in_order:
-        child = next((x for x in sorted(with_tests) if x.startswith(r["technique"] + ".")), None)
-        if child:
-            leave(r, f"covered by the step for {child}")
+        children = sorted((x for x in in_order if x["found"] and x["technique"].startswith(r["technique"] + ".")),
+                          key=lambda x: x["technique"])
+        own = any(t.technique == r["technique"] for t, *_ in r["found"])
+        if children and (not own or any(r["text"] in x["text"] for x in children)):
+            leave(r, f"covered by the step for {children[0]['technique']}")
         else:
             kept.append(r)
 
@@ -512,7 +530,8 @@ def _chain(in_order: list[dict[str, Any]], known: dict[str, Any], tests: list[Te
     testable = [r for r in kept if r["found"]]
     if len(testable) > max_steps:
         turns = defaultdict(list)
-        for r in sorted(testable, key=lambda r: (r["found"][0][1] != EXACT, RISK_ORDER[r["found"][0][0].risk] > RISK_ORDER[max_risk],
+        parents = {r["technique"].split(".")[0] for r in testable if "." in r["technique"]}
+        for r in sorted(testable, key=lambda r: (r["technique"] in parents, r["found"][0][1] != EXACT, RISK_ORDER[r["found"][0][0].risk] > RISK_ORDER[max_risk],
                                                  _ready(r["found"][0][0])[0], r["technique"])):
             turns[r["tactic"]].append(r)
         picked: list[str] = []
@@ -601,8 +620,9 @@ def build(root: Path, tests: list[TestCase], wanted: list[str], platform: str = 
 
 def from_report(root: Path, tests: list[TestCase], title: str, platform: str, found: list[dict[str, Any]],
                 max_risk: str = "medium", max_steps: int = 60) -> dict[str, Any]:
-    """A scenario from techniques someone found in a threat report: [{technique, quote, guess}]. The quote is the report's
-    own sentence, and guess means that the reader was not sure. The caller checks the quotes and saves the result."""
+    """A scenario from techniques someone found in a threat report: [{technique, quote, guess}], in the order the attacker
+    used them, which the steps keep. The quote is the report's own sentence, and guess means that the reader was not sure.
+    The caller checks the quotes and saves the result."""
     known = (load_catalog(root) or {}).get("techniques") or {}
     catalog = load_catalog(root)
     found = [{**f, "technique": current_id(catalog, f["technique"])} for f in found]
@@ -618,14 +638,13 @@ def from_report(root: Path, tests: list[TestCase], title: str, platform: str, fo
         r["guess"] = r["guess"] and bool(f.get("guess"))
     for r in rows.values():
         r["found"] = candidates(tests, r["technique"], platform, r["text"], tools_in(root, r["text"]), max_risk)
-    steps, left_out = _chain(sorted(rows.values(), key=lambda r: (_place(r["tactic"]), r["technique"])), known, tests,
-                             platform, max_risk, max_steps)
+    steps, left_out = _chain(list(rows.values()), known, tests, platform, max_risk, max_steps)
     if not steps:
         raise ScenarioError("Name at least one technique from the report")
     data: dict[str, Any] = {
         "id": slug(title), "title": title, "source": f"Threat report read by an AI: {title}"[:300], "platform": platform,
         "description": "Techniques an AI found in a threat report, so check each one against its sentence from the report. "
-                       "The steps are in the usual order of an attack.",
+                       "The steps are in the order the AI read from the report.",
         "steps": steps,
     }
     if left_out:
@@ -734,13 +753,17 @@ def _place(tactic: str) -> int:
 
 
 def add_tests(root: Path, data: dict[str, Any], picked: list[TestCase]) -> None:
-    """Add tests a person picked, each after the last step of its tactic or an earlier one. The caller saves it."""
+    """Add tests a person picked, each after the last step of its tactic, or else of an earlier one. The caller saves it."""
     known = (load_catalog(root) or {}).get("techniques") or {}
     for t in picked:
         if t.technique not in known:
             raise ScenarioError(f"{t.technique} is not a technique in this version of ATT&CK")
         step = _by_hand(t, known[t.technique])
-        at = max((n for n, s in enumerate(data["steps"], 1) if _place(s.get("tactic", "")) <= _place(step["tactic"])), default=0)
+        places = [_place(s.get("tactic", "")) for s in data["steps"]]
+        here = _place(step["tactic"])
+        # A chain from a report is not sorted by tactic, so look for the step's own tactic first.
+        at = max((n for n, p in enumerate(places, 1) if p == here), default=0) or \
+            max((n for n, p in enumerate(places, 1) if p < here), default=0)
         data["steps"].insert(at, step)
 
 

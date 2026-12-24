@@ -786,7 +786,7 @@ simtest scenario requests                               # what the library is mi
         "as text.",
         "Open the scenario it made, check every step, then choose **Review and run** and type `RUN`.",
     ])
-    d.p("For a report, each step shows the sentence behind it. A **Guess** label means that the AI wasn't sure: choose **It "
+    d.p("For a report, the steps follow the order the AI read from it, and each step shows the sentence behind it. A **Guess** label means that the AI wasn't sure: choose **It "
         "fits** if the sentence does describe the technique, or remove the step.")
     d.table(["The AI can", "The AI can't"], [
         ["Search tests, coverage and threats", "Run a test or start a scenario"],
@@ -1404,7 +1404,8 @@ export SIMTEST_WINRM_USER='LAB\\purple' SIMTEST_WINRM_PASS='...'
     ])
     d.figure("chat", "A scenario planned from a pasted report. The answer lists the gap and the guess to check.", 0.79)
     d.p("In the scenario, every step shows the sentence of the report behind it. For a **Guess**, read the sentence. Choose "
-        "**It fits** if it describes the technique, or **Remove step** if it doesn't.")
+        "**It fits** if it describes the technique, or **Remove step** if it doesn't. The steps follow the order the AI read "
+        "from the report, so check that it makes sense.")
     d.figure("scenario", "The step the AI wasn't sure about, with the sentence from the report.", 0.79)
     d.h2("Other things to ask")
     d.bullets([

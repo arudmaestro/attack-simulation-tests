@@ -213,7 +213,7 @@ SimTest never asks for your key, never stores it, and removes it from the enviro
 
 **Model and cost:** Anthropic charges your account for what the chat uses. The default is Claude Opus 5.6, for which Anthropic keeps requests for 30 days. If your organization has zero data retention, choose Claude Opus 5.5 in Settings. If the model declines a message, the API may answer with another Claude model instead (not with Haiku).
 
-**Check what it plans.** An AI can miss a technique or read too much into a sentence. SimTest refuses quotes that aren't in the report and techniques that aren't in ATT&CK, but it can't tell whether a sentence was understood correctly.
+**Check what it plans.** An AI can miss a technique or read too much into a sentence. SimTest refuses quotes that aren't in the report and techniques that aren't in ATT&CK, but it can't tell whether a sentence was understood correctly. The steps of a report's scenario follow the order the AI read from the report, so check that too. With a low or medium risk limit, SimTest may pick a safer test that is less like the attack.
 
 ## Run an attack chain
 

@@ -1,0 +1,243 @@
+# A SimTest scenario: an attack chain made of existing tests. Check it with: simtest scenario show nemesiis-windows
+# match: exact = same procedure, adjusted = same test with changed values, close = same technique done differently,
+# gap = no test, nothing runs. Labels were set automatically from the text in 'procedure', so check them.
+id: nemesiis-windows
+title: NemesIIS (CVE-2026-142748) to ransomware
+source: Huntress, Sophos and ThreatDown reports on NemesIIS, December 2026, read by an AI
+platform: windows
+description: 'What attackers did after exploiting the NemesIIS flaw in IIS, combined from several intrusions (the
+  Weaxor and .sorry ransomware cases), so no single attack did all of it. An AI read the reports, described each
+  step in its own words and chose the technique IDs, so check them. The flaw itself is not exploited: step 1 uses
+  a test web app instead of IIS.'
+steps:
+- technique: T1190
+  name: Exploit Public-Facing Application
+  tactic: initial-access
+  procedure: Attackers exploit the NemesIIS flaw (CVE-2026-142748) in the IIS web server, and the worker process
+    w3wp.exe starts running their commands.
+  match: close
+  why: the source names no tool or command to compare with
+  test: 4fd6544d-db99-5988-9cf0-092b795200db
+  test_name: Command injection in a test web app exploited to run commands and drop a file (Windows)
+- technique: T1059.001
+  name: 'Command and Scripting Interpreter: PowerShell'
+  tactic: execution
+  procedure: The IIS worker process starts PowerShell with an encoded command that downloads and runs a script.
+  match: close
+  why: the source names no tool or command to compare with
+  test: 1072d6d1-e596-4e1d-a93b-335d18a34ab9
+  test_name: Encoded PowerShell command
+- technique: T1027.004
+  name: 'Obfuscated Files or Information: Compile After Delivery'
+  tactic: stealth
+  procedure: Injected code is compiled on the server by the .NET compiler started from the IIS worker process.
+  match: close
+  why: the source names no tool or command to compare with
+  test: b997f93d-b02a-4fd9-95ec-21588af13ec7
+  test_name: C# source compiled with csc.exe
+- technique: T1033
+  name: System Owner/User Discovery
+  tactic: discovery
+  procedure: Attackers run whoami under the web server process to see which account they have.
+  match: exact
+  why: both use whoami
+  test: 833f9632-87bb-45f6-9f74-abfcf926d319
+  test_name: Current and logged-on users listed with whoami, quser, qwinsta and wmic
+- technique: T1082
+  name: System Information Discovery
+  tactic: discovery
+  procedure: Attackers run hostname to identify the server.
+  match: close
+  why: the source names no tool or command to compare with
+  test: 49e858a0-26b3-4c02-b08d-88879dd83657
+  test_name: Windows host name with hostname.exe
+- technique: T1016
+  name: System Network Configuration Discovery
+  tactic: discovery
+  procedure: Attackers run ipconfig and route print to see the network configuration.
+  match: exact
+  why: both use ipconfig
+  test: 46a467c3-6d53-42c0-912c-4a7c51bd76a8
+  test_name: Network configuration listed with ipconfig, netsh, arp, nbtstat and net config
+- technique: T1057
+  name: Process Discovery
+  tactic: discovery
+  procedure: Attackers list running processes with tasklist.
+  match: exact
+  why: both use Tasklist
+  test: 95d532ca-2553-47cd-bdf2-c3f0fac27003
+  test_name: Processes listed with tasklist
+- technique: T1049
+  name: System Network Connections Discovery
+  tactic: discovery
+  procedure: Attackers list network connections with netstat -ano.
+  match: exact
+  why: both use netstat
+  test: 34e6c2ed-dfe0-43b9-b642-38edf4838388
+  test_name: Connections, mapped drives and sessions listed with netstat, net use and net sessions
+- technique: T1087.001
+  name: 'Account Discovery: Local Account'
+  tactic: discovery
+  procedure: Attackers list local accounts with net user.
+  match: close
+  why: the source names no tool or command to compare with
+  test: c87f5056-043d-40c3-8794-d7950b9acf54
+  test_name: Local accounts, groups and saved credentials listed with net and cmdkey
+- technique: T1055
+  name: Process Injection
+  tactic: privilege-escalation
+  procedure: The IIS worker process starts notepad.exe with no arguments and an in-memory payload runs inside it.
+  match: close
+  why: the source names no tool or command to compare with
+  test: ec3d87e7-97e5-4920-8620-3b24c461db15
+  test_name: Shellcode mapped into notepad with a shared section (InjectView)
+- technique: T1505.003
+  name: 'Server Software Component: Web Shell'
+  tactic: persistence
+  procedure: ASPX web shells that need a key are written to IIS web folders.
+  match: close
+  why: the source names no tool or command to compare with
+  test: 8e12d2f5-4bac-4a4c-a64d-2946b4056c17
+  test_name: Three web shells copied into the web root
+  note: 'needs your confirmation: --arg confirm_webshell=yes'
+- technique: T1105
+  name: Ingress Tool Transfer
+  tactic: command-and-control
+  procedure: Attackers download a privilege escalation tool to a temp folder with certutil.
+  match: exact
+  why: both use certutil
+  test: 97aac5eb-a6ed-42b2-aea0-fa4ba1457e69
+  test_name: File downloaded with certutil -urlcache
+- technique: T1685
+  name: Disable or Modify Tools
+  tactic: defense-impairment
+  procedure: A Defender exclusion is added for the miner's folder.
+  match: close
+  why: the source names no tool or command to compare with
+  test: 3821a607-0679-46e9-ba73-5b333348ca19
+  test_name: Defender folder exclusion added
+- technique: T1496.001
+  name: 'Resource Hijacking: Compute Hijacking'
+  tactic: impact
+  procedure: An XMRig miner is installed and started on the server.
+  match: close
+  why: the source names no tool or command to compare with
+  test: fff4624b-8731-5c63-aea0-631fca97c4a0
+  test_name: XMRig miner started against a pool on localhost (Windows)
+- technique: T1053.005
+  name: 'Scheduled Task/Job: Scheduled Task'
+  tactic: execution
+  procedure: A hidden scheduled task running as SYSTEM starts MSBuild, and another task with an Edge updater name
+    restarts the miner every five minutes.
+  match: close
+  why: chosen by the user; the source names MSBuild, which this test does not use
+  test: 93cce459-5379-47d8-9f35-9a74cde4f5cd
+  test_name: Hidden scheduled task registered from XML
+- technique: T1136.001
+  name: 'Create Account: Local Account'
+  tactic: persistence
+  procedure: A local administrator account is created to keep access.
+  match: close
+  why: the source names no tool or command to compare with
+  test: 84a5b8fd-adbe-4eee-a9cc-84f618644322
+  test_name: Create a local Windows administrator with net user
+- technique: T1564.002
+  name: 'Hide Artifacts: Hidden Users'
+  tactic: stealth
+  procedure: The new local administrator account is hidden.
+  match: close
+  why: the source names no tool or command to compare with
+  test: baa7471d-b173-4f0c-9949-5901daed6dbf
+  test_name: Local account ending in $ created and hidden from the logon screen
+- technique: T1552.001
+  name: 'Unsecured Credentials: Credentials In Files'
+  tactic: credential-access
+  procedure: Web configuration files are searched with findstr for passwords, connection strings and machine keys.
+  match: close
+  why: the source names no tool or command to compare with
+  test: e296341a-9623-4a7e-aab5-b3c2a8e07ca1
+  test_name: Documents searched for passwords with findstr
+- technique: T1552.004
+  name: 'Unsecured Credentials: Private Keys'
+  tactic: credential-access
+  procedure: A certificate file is copied and user folders are searched for private keys.
+  match: close
+  why: the source names no tool or command to compare with
+  test: 8e092e2a-1786-4e40-af89-816874314df9
+  test_name: Private key files searched for across C:\
+- technique: T1482
+  name: Domain Trust Discovery
+  tactic: discovery
+  procedure: Attackers list the domains, domain administrators, domain computers and subnets.
+  guess: true
+  match: close
+  why: the source names no tool or command to compare with
+  test: b2ef19f8-c804-4cd5-9411-429b63fadc67
+  test_name: Domains, forests and trusts listed with PowerView and the ActiveDirectory module
+- technique: T1546.012
+  name: 'Event Triggered Execution: Image File Execution Options Injection'
+  tactic: persistence
+  procedure: Image File Execution Options values are set for backup programs so that they cannot start.
+  guess: true
+  match: close
+  why: the source names no tool or command to compare with
+  test: c896d5d3-753e-429d-8117-758dee52b26f
+  test_name: Debugger value set for calc.exe under Image File Execution Options
+- technique: T1036.005
+  name: 'Masquerading: Match Legitimate Resource Name or Location'
+  tactic: stealth
+  procedure: The Weaxor ransomware runs as a file named svchost with five random characters in System32.
+  match: close
+  why: the source names no tool or command to compare with
+  test: 5ffa328f-eff7-4e41-ac68-772ee404ff1d
+  test_name: Program named svchost.exe compiled and run from C:\Windows\Temp
+- technique: T1127.001
+  name: 'Trusted Developer Utilities Proxy Execution: MSBuild'
+  tactic: execution
+  procedure: MSBuild.exe runs a project file from ProgramData whose inline C# task decrypts and loads the ransomware.
+  match: close
+  why: same tool (MSBuild.exe), as in every test of this technique
+  test: e6ed317f-4c87-4bef-b136-1cc189321a85
+  test_name: C# inline task run by MSBuild
+- technique: T1489
+  name: Service Stop
+  tactic: impact
+  procedure: SQL Server and MySQL services are stopped with net stop and wmic before encryption.
+  match: close
+  why: the source names wmic, which this test does not use
+  test: 7d451951-a94a-4cef-9ff3-cccb29a31348
+  test_name: Service stopped with net stop
+- technique: T1486
+  name: Data Encrypted for Impact
+  tactic: impact
+  procedure: Databases, backups and documents are encrypted and renamed with the .sorry or .rox extension, and a
+    ransom note is written to the folders.
+  match: close
+  why: the source names no tool or command to compare with
+  test: 16df96dc-f3b4-402d-8bda-acb81bcea81a
+  test_name: Files with the .akira extension and an Akira ransom note written
+- technique: T1685.005
+  name: 'Disable or Modify Tools: Clear Windows Event Logs'
+  tactic: defense-impairment
+  procedure: Windows event logs are cleared while the files are being encrypted.
+  match: close
+  why: the source names no tool or command to compare with
+  test: f248c187-cce9-4883-9475-f9eb8865d119
+  test_name: Event log cleared with wevtutil cl
+- technique: T1071.001
+  name: 'Application Layer Protocol: Web Protocols'
+  tactic: command-and-control
+  procedure: The malware sends the device and account name to a remote web server.
+  guess: true
+  match: close
+  why: the source names no tool or command to compare with
+  test: c6bde79b-9cc6-478a-a60c-c600a495e5cb
+  test_name: Web requests with malware user agents from PowerShell
+- technique: T1070.004
+  name: 'Indicator Removal: File Deletion'
+  tactic: stealth
+  procedure: The payload, the project file and the scheduled task are deleted after encryption.
+  match: close
+  why: the source names no tool or command to compare with
+  test: e75a1ba9-acd6-4988-8e42-5d0871a407de
+  test_name: File deleted with Remove-Item

@@ -16,10 +16,13 @@ const guessTag = () => { const el = tag("gap", "Guess", "warn"); el.title = "The
 export function chain(steps, state) {
   const stages = [];
   for (const s of steps) { if (stages.at(-1)?.[0] === s.tactic) stages.at(-1)[1].push(s); else stages.push([s.tactic, [s]]); }
-  return h("ol", { cls: "chain", "aria-label": "Stages of the attack" }, stages.map(([name, xs], n) => {
+  const list = h("ol", { cls: "chain", "aria-label": "Stages of the attack" }, stages.map(([name, xs], n) => {
     const [cls, ic, about] = state(xs);
     return h("li", { cls, title: `${tactic(name)}: ${plural(xs.length, "step")}${about ? `, ${about}` : ""}` }, h("i", {}, ic ? icon(ic) : n + 1), tactic(name) || "Other", xs.length > 1 && h("small", {}, ` ${xs.length}`));
   }));
+  // A long chain scrolls: during a run, keep the running stage in the middle.
+  requestAnimationFrame(() => { const now = list.querySelector(".n"); if (now) list.scrollLeft = now.offsetLeft - list.offsetLeft - (list.clientWidth - now.offsetWidth) / 2; });
+  return list;
 }
 
 export async function start() {

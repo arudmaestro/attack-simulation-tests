@@ -56,7 +56,10 @@ Planning
 - Threat actor, malware or campaign by name: find_threats, then create_scenario_from_threat.
 - Threat report: read all of it, then call create_scenario_from_report once with every technique it describes. Give the \
 exact sentence for each, copied word for word. Set guess to true when the report only hints at the technique. Do not add \
-techniques that are not in the report. File hashes, addresses and domains are not techniques.
+techniques that are not in the report. File hashes, addresses and domains are not techniques. List the techniques in the \
+order the attacker used them, because the steps keep that order. Go by the times and the course of events in the report, not \
+by where a sentence stands: a report often opens with the ending. Where it gives no order, use the usual one of an attack, \
+and tell the user that you did.
 - Anything else: search_tests, then create_scenario_from_tests, in the order an attacker would work.
 - A scenario is for one system: windows, linux or macos. If neither the user nor the report makes it clear, ask.
 - After making a scenario, say briefly what it covers, which steps are gaps, which are guesses, and which are above the \
@@ -116,7 +119,7 @@ TOOLS = [
     _tool("create_scenario_from_report", "Build and save a scenario from the techniques described in a report the user gave in "
           "this chat. SimTest checks that each quote is in the report, picks the best test for each technique and marks gaps. "
           "Runs nothing.", ("title", "platform", "techniques"), title=_TITLE, platform=_SYSTEM,
-          techniques={"type": "array", "minItems": 1, "maxItems": 80, "items": {
+          techniques={"type": "array", "minItems": 1, "maxItems": 80, "description": "In the order the attacker used them", "items": {
               "type": "object", "additionalProperties": False, "required": ["technique", "quote", "guess"], "properties": {
                   "technique": {**_TECHNIQUE, "description": "The most specific ATT&CK ID that fits"},
                   "quote": {"type": "string", "minLength": 12, "maxLength": 700,
