@@ -11,7 +11,7 @@ import yaml
 
 from simtest.art import ImportError_, check_drafts, import_technique, promote
 from simtest.cli import _record_validations, main
-from simtest.coverage import (VALIDATIONS, compute_status, coverage_markdown, parse_stix, sync_art, sync_attack,
+from simtest.coverage import (VALIDATIONS, compute_status, coverage_markdown, current_id, load_catalog, parse_stix, sync_art, sync_attack,
                               fingerprint)
 from simtest.deps import Resolver
 from simtest.loader import lint, load_all, load_manifest, load_raw
@@ -69,6 +69,24 @@ def test_parse_stix_keeps_only_current_enterprise_techniques():
     assert "T9998" not in techs and "T9997" not in techs and "T9996" not in techs   # deprecated, revoked, mobile
     assert techs["T1003.001"]["display_name"] == "OS Credential Dumping: LSASS Memory"
     assert techs["T1053.005"]["tactics"] == ["execution", "persistence", "privilege-escalation"]
+
+
+def test_retired_technique_ids_lead_to_the_current_one(repo_root):
+    def technique(n, tid, **more):
+        return {"type": "attack-pattern", "id": f"attack-pattern--{n}", "name": tid, **more,
+                "kill_chain_phases": [{"kill_chain_name": "mitre-attack", "phase_name": "execution"}],
+                "external_references": [{"source_name": "mitre-attack", "external_id": tid}]}
+
+    def by(a, b):
+        return {"type": "relationship", "relationship_type": "revoked-by", "source_ref": f"attack-pattern--{a}",
+                "target_ref": f"attack-pattern--{b}"}
+    catalog = parse_stix({"objects": [
+        technique(1, "T1001", revoked=True), technique(2, "T1002", revoked=True), technique(3, "T1003"),
+        technique(4, "T1004", revoked=True), technique(5, "T1005", revoked=True), by(1, 2), by(2, 3), by(4, 5), by(5, 4)]})
+    assert catalog["replaced"] == {"T1001": "T1003", "T1002": "T1003"}   # through two steps, and a loop leads nowhere
+    assert current_id(catalog, "t1001") == "T1003" and current_id(catalog, "T1003") == "T1003" and current_id(None, "T1") == "T1"
+    ours = load_catalog(repo_root)
+    assert current_id(ours, "T1562.001") in ours["techniques"] and not set(ours["replaced"]) & set(ours["techniques"])
 
 
 def test_sync_art_indexes_every_test(repo):

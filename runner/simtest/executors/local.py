@@ -14,6 +14,8 @@ from pathlib import Path
 from ..packaged import clean_child_env, reset_dll_search
 from .base import ExecResult, Target, TargetError
 
+AI_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+
 
 def _local_os() -> str:
     system = platform.system().lower()
@@ -105,6 +107,8 @@ class LocalTarget(Target):
                 if not command.endswith("\n"):
                     fh.write("\n")
             full_env = {**clean_child_env(dict(os.environ)), **(env or {})}
+            for name in AI_KEYS:   # the AI chat's key is not for the tests, whose output ends up in reports
+                full_env.pop(name, None)
             if self.os == "windows" and shell in ("powershell", "cmd"):
                 full_env = windows_tools_first(full_env)
             if shell == "powershell" and self.os == "windows":

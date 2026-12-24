@@ -37,8 +37,11 @@ export async function settings() {
         h("section", { cls: "box tight" }, h("h2", {}, "Tools"),
           line("Download tools from the internet", "Each file is checked against its known fingerprint", toggle("Download tools from the internet", "allow_internet", s.allow_internet)),
           h("form", { cls: "set", onsubmit: (e) => { e.preventDefault(); save("mirror", mirror.value.trim()); } }, h("span", {}, h("b", {}, "Tool mirror"), h("small", {}, "A shared folder or internal web address")), h("span", { cls: "bar" }, mirror, h("button", { cls: "btn sm", type: "submit" }, "Save")))),
-        h("section", { cls: "box tight" }, h("h2", {}, "AI apps"),
-          line("Share command output with AI apps", "Off: an AI app connected with simtest mcp sees results and reasons only. Output can hold private data", toggle("Share command output with AI apps", "share_output", s.share_output))),
+        h("section", { cls: "box tight" }, h("h2", {}, "AI"),
+          line("AI chat", "On: messages, reports and the results Claude looks up go to Anthropic, which charges your account", toggle("AI chat", "chat", s.chat)),
+          line("Model", s.models.find((m) => m.id === s.model)?.about || "Set in the config file", h("select", { cls: "in", "aria-label": "Model", onchange: (e) => save("model", e.target.value) },
+            [...s.models.map((m) => m.id), ...(s.models.some((m) => m.id === s.model) ? [] : [s.model])].map((m) => h("option", { value: m, selected: m === s.model }, m)))),
+          line("Share command output with AI", "Off: the chat, and AI apps connected with simtest mcp, see results and reasons only. Output can hold private data", toggle("Share command output with AI", "share_output", s.share_output))),
         h("section", { cls: "box tight" }, h("h2", {}, "Appearance"),
           line("Theme", "Kept in this browser", seg("Theme", theme, [["light", "Light"], ["dark", "Dark"], ["system", "Match system"]], (v) => { store("theme", v); window.applyTheme(); go("settings"); }))))),
   ];

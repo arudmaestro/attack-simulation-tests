@@ -25,11 +25,14 @@ from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from ..config import ConfigError
-from .api import Api, ApiError, NotFound
+from .api import Api
+from .chat import works
+from .errors import ApiError, NotFound
 
 PORT = 8710
 HEADER = "X-SimTest-Session"
 MAX_BODY = 64 * 1024
+MAX_CHAT_BODY = 2 * 1024 * 1024   # a pasted threat report
 STATIC = Path(__file__).parent / "static"
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".svg": "image/svg+xml"}
@@ -160,7 +163,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._refuse(415, "Send JSON")
         try:
             size = int(self.headers.get("Content-Length") or 0)
-            if not 0 <= size <= MAX_BODY:
+            if not 0 <= size <= (MAX_CHAT_BODY if urlsplit(self.path).path == "/api/chat" else MAX_BODY):
                 return self._refuse(413, "The request is too large")
             data = json.loads(self.rfile.read(size) or b"{}")
             if not isinstance(data, dict):
@@ -206,8 +209,10 @@ def serve(root: Path, config: str | None, port: int | None = None, browser: bool
         return 1
     if not sys.stdin.isatty():
         print("simtest ui needs a terminal: a person opens it, and it closes with that terminal.", file=sys.stderr)
+        print(f"AI chat: {'included' if works() else 'not included in this copy'}.", file=sys.stderr)
         return 2
-    for name in ("SIGTERM", "SIGHUP"):   # closing the terminal must clean up too, not leave a run half done
+    # Closing the terminal must clean up too, not leave a run half done. A script may have started us with Ctrl-C ignored.
+    for name in ("SIGINT", "SIGTERM", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), signal.default_int_handler)
     server = start(root, config, port)

@@ -10,6 +10,8 @@ export const MATCH = {
 };
 const matchTag = (step) => { const [text, cls, about] = MATCH[step.match]; const el = tag(cls, step.by_hand && step.test ? "Picked by you" : text, step.match === "gap" ? "warn" : null); el.title = step.by_hand && step.test ? step.why : about; return el; };
 
+const guessTag = () => { const el = tag("gap", "Guess", "warn"); el.title = "The AI was not sure that the report describes this technique"; return el; };
+
 // One node per tactic, in order. steps need: tactic. state(steps of one tactic) returns [class, icon name or null].
 export function chain(steps, state) {
   const stages = [];
@@ -42,7 +44,7 @@ export async function start() {
   return h("div", { cls: "start" }, h("h1", {}, "Which attack do you want to rehearse?"),
     h("form", { cls: "composer", role: "search", onsubmit: (e) => { e.preventDefault(); search(); } }, icon("find"), input, h("button", { cls: "btn go", type: "submit" }, "Find threat")), hits,
     h("div", { cls: "cards" }, card("user", "Threat actor", "Start from the techniques MITRE lists for a group. Try APT29.", () => example("APT29")),
-      card("bug", "Malware", "Start from a malware family or tool. Try QakBot.", () => example("QakBot")), card("book", "Your own choice", "Pick tests in the library and add them to a scenario.", "#/library")),
+      card("bug", "Malware", "Start from a malware family or tool. Try QakBot.", () => example("QakBot")), card("chat", "Threat report", "Paste a report into the AI chat, which finds the techniques in it.", "#/chat"), card("book", "Your own choice", "Pick tests in the library and add them to a scenario.", "#/library")),
     scenarios.length > 0 && h("section", {}, h("h2", {}, "Recent scenarios"), scenarios.slice(0, 4).map(savedRow)));
 }
 
@@ -90,7 +92,7 @@ async function builder(ref, first) {
     }));
     fill(rows, ...s.steps.map((x) => h("button", { type: "button", cls: `row ${x.number === chosen ? "on" : ""}`, "aria-pressed": String(x.number === chosen), onclick: () => pick(x.number) },
       h("span", { cls: "st" }, tactic(x.tactic)), id(x.technique), h("span", {}, h("b", {}, x.test ? x.test.name : x.name), h("small", {}, x.test ? x.name : cap(x.why))),
-      h("span", { cls: "end" }, x.test?.over_limit && tag("gap", "Above limit", "warn"), matchTag(x), x.test && riskTag(x.test.risk)))),
+      h("span", { cls: "end" }, x.guess && guessTag(), x.test?.over_limit && tag("gap", "Above limit", "warn"), matchTag(x), x.test && riskTag(x.test.risk)))),
       ...(s.left_out.length ? [h("details", { cls: "pad" }, h("summary", {}, `Not in the chain: ${plural(s.left_out.length, "technique")}`), h("ul", { cls: "plain" }, s.left_out.map((x) => h("li", {}, `${x.technique} ${x.name || ""}: ${x.reason}`))))] : []));
   }
 
@@ -108,8 +110,9 @@ async function builder(ref, first) {
   function stepDetail(d) {
     const use = (o) => button("Use", () => (o.related ? relatedDialog(o, () => change(d, { action: "test", test: o.id, related: true })) : change(d, { action: "test", test: o.id })), "sm", "swap", { "aria-label": `Use ${o.name}` });
     return [
-      h("div", {}, h("span", { cls: "bar" }, h("span", { cls: "sp" }, h("small", {}, `Step ${d.number}. `), id(d.technique)), matchTag(d)), h("h2", {}, d.test ? d.test.name : d.name)),
-      d.procedure && h("p", { cls: "small" }, h("b", {}, "What the attacker did "), d.procedure),
+      h("div", {}, h("span", { cls: "bar" }, h("span", { cls: "sp" }, h("small", {}, `Step ${d.number}. `), id(d.technique)), d.guess && guessTag(), matchTag(d)), h("h2", {}, d.test ? d.test.name : d.name)),
+      d.procedure && h("p", { cls: "small" }, h("b", {}, s.source.startsWith("Threat report") ? "The report says " : "What the attacker did "), d.procedure),
+      d.guess && h("p", { cls: "note" }, h("b", {}, "Guess "), "The AI was not sure that this sentence describes the technique. Remove the step if it does not."),
       d.why && h("p", { cls: "small" }, h("b", {}, d.test ? "Match " : "Why it is a gap "), d.why),
       d.note && h("p", { cls: "note" }, d.note),
       d.request && h("p", { cls: "note" }, h("b", {}, "New test requested "), d.request),
@@ -118,6 +121,7 @@ async function builder(ref, first) {
         h("div", { cls: "grid" }, d.others.map((o) => h("div", { cls: "bar small" }, h("span", { cls: "sp" }, o.name, h("small", { cls: "block" }, `${cap(o.risk)} risk. ${cap(o.match)}: ${o.why}`)), use(o))), d.more > 0 && h("small", {}, `${d.more} more in the test library`))),
       d.detail && h("details", {}, h("summary", {}, "What this test does"), h("div", { cls: "stack" }, testDetail(d.detail, false))),
       h("div", { cls: "bar wrap" },
+        d.guess && button("It fits", () => change(d, { action: "sure" }), "sm", "ok"),
         Object.keys(d.changeable).length > 0 && button("Change values", () => valuesDialog(d, change), "sm"),
         d.test && !d.by_hand && (d.match === "exact" || d.match === "close" && d.can_exact) && button(d.match === "close" ? "Mark as exact" : "Mark as close", () => change(d, { action: "match", match: d.match === "close" ? "exact" : "close" }), "sm"),
         d.can_request && button(d.request ? "Change request" : "Request a new test", () => requestDialog(d, change), "sm"),

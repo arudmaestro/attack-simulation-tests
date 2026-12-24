@@ -72,7 +72,7 @@ Requires Python 3.10 or later on the machine you run from, or a [standalone exec
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -e ".[all,dev]"        # or just: pip install -e .   (extras: winrm, ssh, mcp)
+pip install -e ".[all,dev]"        # or just: pip install -e .   (extras: winrm, ssh, mcp, ai)
 cp config/config.example.yaml config/config.yaml
 
 simtest help                       # first steps, commands and short guides
@@ -162,20 +162,50 @@ This opens a local web page that does most of what the commands do, in a dark or
 
 | Page | What you can do |
 |---|---|
+| Plan with AI | Ask for a scenario in your own words, give it a threat report, or have a run explained: see [AI chat](#ai-chat) |
 | New scenario | Find a threat actor, malware or campaign, and plan an [attack chain](#run-an-attack-chain) from it |
 | Scenarios | See the chain with its gaps, swap or remove tests, change names, ask for a new test |
 | Runs | Watch a run step by step, stop it, read the results and open the report |
 | Test library | Search every test, read what it does, and add tests to a scenario |
 | Coverage | See which ATT&CK techniques have tests, by tactic and system |
-| Settings | Risk limit, tool downloads, lab machines, theme |
+| Settings | Risk limit, tool downloads, lab machines, AI chat, theme |
 
 **Nothing starts by itself.** "Review and run" shows what will happen on the target, and a run starts only after you type `RUN`. Only one scenario runs at a time. "Stop and clean up" ends the running step and cleans up the steps that ran. So does Ctrl-C in the terminal. Closing the browser tab doesn't stop a run.
 
-**Who can use it:** only this computer. SimTest listens on `127.0.0.1`, each link works once, and requests from other websites are refused. The pages load nothing from the internet and need no AI account. Keep the terminal open while you use them, and press Enter there for a new link. If an AI app can control your browser, don't let it use this page by itself.
+**Who can use it:** only this computer. SimTest listens on `127.0.0.1`, each link works once, and requests from other websites are refused. The pages load nothing from the internet. Only the AI chat needs an account and sends data out, and it is off until you turn it on. Keep the terminal open while you use them, and press Enter there for a new link. If an AI app can control your browser, don't let it use this page by itself.
 
-**Not in the browser yet:** building a scenario from a threat report, and AI chat. Single tests, saved AI plans and tests that contact live malicious hosts run from the terminal. The 0.1.0-preview.2 executables don't include `simtest ui`; packages built from the current code do.
+**Terminal only:** single tests, saved AI plans and tests that contact live malicious hosts. The 0.1.0-preview.2 executables don't include `simtest ui`; packages built from the current code do.
 
 Logins for lab machines stay in environment variables. Set them in the same terminal before you start `simtest ui`.
+
+### AI chat
+
+**Plan with AI** lets you ask in your own words. It is off until you turn it on, and everything else works without it. You can:
+
+- ask for a scenario: *"Plan a scenario for Akira on Windows and explain the gaps"*
+- paste or attach a **threat report** as text. Each step then shows the sentence behind it, and a **Guess** label where the AI wasn't sure
+- ask about tests, coverage or a finished run
+
+**The AI can't run anything.** It can search, read, and plan or change scenarios made in the same chat. It can't write commands, change settings, raise the risk limit, use live malicious hosts or see logins. You check the scenario and type `RUN` yourself.
+
+To set it up:
+
+1. Install the extra: `pip install -e ".[ai]"`. Packages built from the current code include it.
+2. Sign in, in the terminal where you start SimTest. This needs a [Claude Console](https://platform.claude.com) account with credits, which is separate from a claude.ai account:
+
+   ```bash
+   ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+   ```
+
+3. Run `simtest ui`, open **Plan with AI** and turn it on.
+
+SimTest never asks for your key, never stores it, and removes it from the environment of the tests it runs on this machine.
+
+**What leaves your machine:** your messages, the reports you attach, and the tests, scenarios, target names and results the AI looks up go to Anthropic. Command output goes only if you set `assistant.share_output: true`. Don't send a report you may not share outside your organization. The conversation is kept only while SimTest runs.
+
+**Model and cost:** Anthropic charges your account for what the chat uses. The default is Claude Opus 5.6, for which Anthropic keeps requests for 30 days. If your organization has zero data retention, choose Claude Opus 5.5 in Settings. If the model declines a message, the API may answer with another Claude model instead (not with Haiku).
+
+**Check what it plans.** An AI can miss a technique or read too much into a sentence. SimTest refuses quotes that aren't in the report and techniques that aren't in ATT&CK, but it can't tell whether a sentence was understood correctly.
 
 ## Run an attack chain
 
@@ -343,7 +373,7 @@ A test is accepted into `simulations/` only if it passes the schema and these ru
 - `--profile prod-safe` runs only tests marked `prod_safe: true`.
 - Tests that contact live malicious hosts run only with `--live-destinations`, and opening connections needs its own confirmation.
 - AI apps can search, plan and read results through `simtest mcp`, but no MCP tool runs a test. A plan runs only after a person types `RUN`.
-- The web interface (`simtest ui`) is open only to this computer, and a run there also needs a person to type `RUN`.
+- The web interface (`simtest ui`) is open only to this computer, and a run there also needs a person to type `RUN`. Its AI chat plans scenarios but can't start them.
 - Cleanup is checked with a `verify` command, not assumed.
 - Tools are hash-pinned and come from your mirror. Internet downloads are opt-in.
 - SSH targets reject unknown host keys. WinRM uses TLS with certificate validation by default.

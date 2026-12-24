@@ -20,7 +20,7 @@ DEFAULTS: dict[str, Any] = {
     "runner": {"results_dir": "results", "max_risk": "medium"},
     "deps": {"cache_dir": "~/.simtest/cache", "mirror": "", "allow_internet": False},
     "feeds": {"cache_dir": "~/.simtest/feeds", "max_age_hours": 24, "count": 5, "block_addresses": []},
-    "assistant": {"share_output": False},
+    "assistant": {"share_output": False, "chat": False, "model": "claude-opus-5-6"},
     "targets": {},
 }
 

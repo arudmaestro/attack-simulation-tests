@@ -20,7 +20,7 @@ from typing import Any
 
 import yaml
 
-from .coverage import TACTIC_ORDER, load_catalog, load_threats
+from .coverage import TACTIC_ORDER, current_id, load_catalog, load_threats
 from .loader import CONTROL_PLANE, RISK_ORDER, TestCase, _schema
 
 FOLDER = "scenarios"
@@ -293,6 +293,20 @@ _ALIASES = {"bitsadmin": "bitsadmin", "connectwise": "screenconnect", "cipher.ex
             "bloodhound": "sharphound"}
 
 
+# Commands whose names are also everyday words. In a report they count only together with their options.
+_EVERYDAY = set("at net reg cmd expand route ping arp ftp dig tor page havoc covenant responder ruler".split())
+_PLAIN_COMMAND = re.compile(
+    r"(?<![\w.\\/-])(" + "|".join(sorted({"net", "reg", "arp", "route", "ping", "sc", "schtasks", "netsh", "nltest", "ipconfig",
+                                         "tasklist", "certutil", "attrib", "cipher", "fsutil", *_TOOLS.values()}, key=len, reverse=True))
+    + r")(?:\.exe)?((?:\s+[\w-]+){0,3}(?:\s+[/-][\w:-]+)+)", re.IGNORECASE)
+
+
+# PowerShell commands, and registry keys that clearly end: a key cut at a space would match far too much.
+_PLAIN_NAME = re.compile(
+    r"\b(?:Get|Set|Add|New|Remove|Invoke|Start|Stop|Disable|Enable|Import|Export|Clear|Copy|Register)-[A-Z][A-Za-z0-9]{3,}\b"
+    r"|\b(?:HKCU|HKLM|HKEY_[A-Z_]+):?(?:\\[\w-]+){4,}(?=[,.;:)]*(?:$|\s+(?:key|registry|value|to|for|and|was|in|with)\b))")
+
+
 def _has(word: str, text: str) -> bool:
     return re.search(r"(?<![a-z0-9_])" + re.escape(word) + r"(\.exe|64|32|1)?(?![a-z0-9_])", text) is not None
 
@@ -323,6 +337,10 @@ def clues(text: str, linked: list[str]) -> Clues:
             out.strings.append(span)
         elif len(words) == 1 and re.fullmatch(r"[a-z0-9_-]+(\.exe)?", words[0]) and (words[0].endswith(".exe") or first in _TOOLS):
             out.tools[first] = span
+    if "`" not in text:   # a report does not mark its commands: find a known one followed by its options
+        for m in _PLAIN_COMMAND.finditer(text):
+            out.commands.append([m[1].lower(), *_command_words(m[2])])
+        out.strings += [m[0] for m in _PLAIN_NAME.finditer(text)]
     for name, word in _TOOLS.items():
         found = re.search(r"(?<![a-z0-9])" + re.escape(name) + r"(?![a-z0-9])", text, re.IGNORECASE)
         if found:
@@ -423,7 +441,7 @@ def candidates(tests: list[TestCase], technique: str, platform: str, procedure: 
     for t in pool:
         label, why = compare(t, c, [x for x in tests if x.technique == t.technique and platform in x.platforms])
         if t.technique != technique:
-            label, why = CLOSE, f"MITRE names {technique}; this is a test for {t.technique} {t.display_name.split(': ')[-1]}"
+            label, why = CLOSE, f"the source names {technique}; this is a test for {t.technique} {t.display_name.split(': ')[-1]}"
         over = RISK_ORDER[t.risk] > RISK_ORDER[max_risk]
         effort, note = _ready(t)
         same_tool = why.startswith("same tool")
@@ -433,11 +451,23 @@ def candidates(tests: list[TestCase], technique: str, platform: str, procedure: 
     return [r[1:] for r in sorted(rows, key=lambda r: r[0])]
 
 
+def tools_in(root: Path, text: str) -> list[str]:
+    """Tools of MITRE's list that a report names. It has no links or marked commands, as MITRE's own texts do."""
+    out = []
+    for x in (load_threats(root) or {}).get("threats", {}).values():
+        if x["type"] != "tool":
+            continue
+        name = re.sub(r"\.exe$", "", x["name"], flags=re.IGNORECASE)
+        if name.lower() not in _EVERYDAY and re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])", text, re.IGNORECASE):
+            out.append(name)
+    return out
+
+
 def named_software(root: Path, step: dict[str, Any]) -> list[str]:
-    """The software that MITRE's text for this step links to."""
+    """The software that MITRE's text for this step links to, or that a report's sentence names."""
     source = (load_threats(root) or {}).get("threats", {})
     if step.get("from") not in source:
-        return []
+        return tools_in(root, step.get("procedure", "")) if step.get("procedure") else []
     return [source[i]["name"] for i in source[step["from"]]["named_tools"].get(step["technique"], []) if i in source]
 
 
@@ -458,6 +488,67 @@ def _tactic(info: dict[str, Any]) -> str:
 
 def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60].strip("-") or "scenario"
+
+
+def _chain(in_order: list[dict[str, Any]], known: dict[str, Any], tests: list[TestCase], platform: str, max_risk: str,
+           max_steps: int) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """(steps, left_out) from one row per technique, each with the source's text and the tests found for it."""
+    left_out: list[dict[str, str]] = []
+
+    def leave(r, reason):
+        left_out.append({"technique": r["technique"], "name": known[r["technique"]]["display_name"], "reason": reason})
+
+    # A parent technique adds nothing when one of its sub-techniques is already a step with a test.
+    with_tests = {r["technique"] for r in in_order if r["found"]}
+    kept = []
+    for r in in_order:
+        child = next((x for x in sorted(with_tests) if x.startswith(r["technique"] + ".")), None)
+        if child:
+            leave(r, f"covered by the step for {child}")
+        else:
+            kept.append(r)
+
+    # Too many steps: take turns between the tactics, so that the chain still runs from start to end.
+    testable = [r for r in kept if r["found"]]
+    if len(testable) > max_steps:
+        turns = defaultdict(list)
+        for r in sorted(testable, key=lambda r: (r["found"][0][1] != EXACT, RISK_ORDER[r["found"][0][0].risk] > RISK_ORDER[max_risk],
+                                                 _ready(r["found"][0][0])[0], r["technique"])):
+            turns[r["tactic"]].append(r)
+        picked: list[str] = []
+        while len(picked) < max_steps:
+            for tactic in sorted(turns, key=lambda t: TACTIC_ORDER.index(t) if t in TACTIC_ORDER else 99):
+                if turns[tactic] and len(picked) < max_steps:
+                    picked.append(turns[tactic].pop(0)["technique"])
+        for r in testable:
+            if r["technique"] not in picked:
+                leave(r, f"over the limit of {max_steps} steps")
+        kept = [r for r in kept if not r["found"] or r["technique"] in picked]
+
+    steps, used = [], set()
+    for r in kept:
+        tech, info = r["technique"], known[r["technique"]]
+        step: dict[str, Any] = {"technique": tech, "name": info["display_name"], "tactic": r["tactic"],
+                                "procedure": r["text"], **({"from": r["from"]} if r.get("from") else {}),
+                                **({"guess": True} if r.get("guess") else {})}
+        free = [f for f in r["found"] if f[0].id not in used]
+        if free:
+            t, label, why, note = free[0]
+            used.add(t.id)
+            notes = [note] if note else []
+            if RISK_ORDER[t.risk] > RISK_ORDER[max_risk]:
+                notes.append(f"{t.risk} risk: runs only with --max-risk {t.risk}")
+            better = next((f for f in free[1:] if f[1] == EXACT), None) if label != EXACT else None
+            if better:
+                extra = f"{better[0].risk} risk" if RISK_ORDER[better[0].risk] > RISK_ORDER[max_risk] else better[3]
+                notes.append(f"a closer test exists: {better[0].id[:8]} {better[0].name} ({better[2]}; {extra or 'not chosen'})")
+            step.update(match=label, why=why, test=t.id, test_name=t.name)
+            if notes:
+                step["note"] = "; ".join(notes)
+        else:
+            step.update(match=GAP, why=gap_reason(tests, tech, info, platform))
+        steps.append(step)
+    return steps, left_out
 
 
 def build(root: Path, tests: list[TestCase], wanted: list[str], platform: str = "windows", max_risk: str = "medium",
@@ -488,60 +579,7 @@ def build(root: Path, tests: list[TestCase], wanted: list[str], platform: str = 
                      "found": found})
 
     in_order = sorted(rows, key=lambda r: (TACTIC_ORDER.index(r["tactic"]) if r["tactic"] in TACTIC_ORDER else 99, r["technique"]))
-    left_out: list[dict[str, str]] = []
-
-    def leave(r, reason):
-        left_out.append({"technique": r["technique"], "name": known[r["technique"]]["display_name"], "reason": reason})
-
-    # A parent technique adds nothing when one of its sub-techniques is already a step with a test.
-    with_tests = {r["technique"] for r in rows if r["found"]}
-    kept = []
-    for r in in_order:
-        child = next((x for x in sorted(with_tests) if x.startswith(r["technique"] + ".")), None)
-        if child:
-            leave(r, f"covered by the step for {child}")
-        else:
-            kept.append(r)
-
-    # Too many steps: take turns between the tactics, so that the chain still runs from start to end.
-    testable = [r for r in kept if r["found"]]
-    if len(testable) > max_steps:
-        turns = defaultdict(list)
-        for r in sorted(testable, key=lambda r: (r["found"][0][1] != EXACT, RISK_ORDER[r["found"][0][0].risk] > RISK_ORDER[max_risk],
-                                                 _ready(r["found"][0][0])[0], r["technique"])):
-            turns[r["tactic"]].append(r)
-        picked: list[str] = []
-        while len(picked) < max_steps:
-            for tactic in sorted(turns, key=lambda t: TACTIC_ORDER.index(t) if t in TACTIC_ORDER else 99):
-                if turns[tactic] and len(picked) < max_steps:
-                    picked.append(turns[tactic].pop(0)["technique"])
-        for r in testable:
-            if r["technique"] not in picked:
-                leave(r, f"over the limit of {max_steps} steps")
-        kept = [r for r in kept if not r["found"] or r["technique"] in picked]
-
-    steps, used = [], set()
-    for r in kept:
-        tech, info = r["technique"], known[r["technique"]]
-        step: dict[str, Any] = {"technique": tech, "name": info["display_name"], "tactic": r["tactic"],
-                                "procedure": r["text"], "from": r["from"]}
-        free = [f for f in r["found"] if f[0].id not in used]
-        if free:
-            t, label, why, note = free[0]
-            used.add(t.id)
-            notes = [note] if note else []
-            if RISK_ORDER[t.risk] > RISK_ORDER[max_risk]:
-                notes.append(f"{t.risk} risk: runs only with --max-risk {t.risk}")
-            better = next((f for f in free[1:] if f[1] == EXACT), None) if label != EXACT else None
-            if better:
-                extra = f"{better[0].risk} risk" if RISK_ORDER[better[0].risk] > RISK_ORDER[max_risk] else better[3]
-                notes.append(f"a closer test exists: {better[0].id[:8]} {better[0].name} ({better[2]}; {extra or 'not chosen'})")
-            step.update(match=label, why=why, test=t.id, test_name=t.name)
-            if notes:
-                step["note"] = "; ".join(notes)
-        else:
-            step.update(match=GAP, why=gap_reason(tests, tech, info, platform))
-        steps.append(step)
+    steps, left_out = _chain(in_order, known, tests, platform, max_risk, max_steps)
     if not steps:
         raise ScenarioError("Nothing to build: MITRE's techniques for this threat are not in the ATT&CK catalog")
 
@@ -555,6 +593,40 @@ def build(root: Path, tests: list[TestCase], wanted: list[str], platform: str = 
                        "because ATT&CK does not record the order each attacker used."[:2000],
         "source": f"MITRE ATT&CK v{catalog.get('attack_version', '?')}: " + ", ".join(ids[:20]),
         "threats": ids, "platform": platform, "steps": steps,
+    }
+    if left_out:
+        data["left_out"] = left_out
+    return data
+
+
+def from_report(root: Path, tests: list[TestCase], title: str, platform: str, found: list[dict[str, Any]],
+                max_risk: str = "medium", max_steps: int = 60) -> dict[str, Any]:
+    """A scenario from techniques someone found in a threat report: [{technique, quote, guess}]. The quote is the report's
+    own sentence, and guess means that the reader was not sure. The caller checks the quotes and saves the result."""
+    known = (load_catalog(root) or {}).get("techniques") or {}
+    catalog = load_catalog(root)
+    found = [{**f, "technique": current_id(catalog, f["technique"])} for f in found]
+    unknown = sorted({f["technique"] for f in found} - set(known))
+    if unknown:
+        raise ScenarioError(f"Not in this version of ATT&CK Enterprise: {', '.join(unknown)}")
+    rows: dict[str, dict[str, Any]] = {}
+    for f in found:
+        r = rows.setdefault(f["technique"], {"technique": f["technique"], "tactic": _tactic(known[f["technique"]]),
+                                             "text": "", "guess": True})
+        if f["quote"] not in r["text"]:
+            r["text"] = f"{r['text']} [...] {f['quote']}" if r["text"] else f["quote"]
+        r["guess"] = r["guess"] and bool(f.get("guess"))
+    for r in rows.values():
+        r["found"] = candidates(tests, r["technique"], platform, r["text"], tools_in(root, r["text"]), max_risk)
+    steps, left_out = _chain(sorted(rows.values(), key=lambda r: (_place(r["tactic"]), r["technique"])), known, tests,
+                             platform, max_risk, max_steps)
+    if not steps:
+        raise ScenarioError("Name at least one technique from the report")
+    data: dict[str, Any] = {
+        "id": slug(title), "title": title, "source": f"Threat report read by an AI: {title}"[:300], "platform": platform,
+        "description": "Techniques an AI found in a threat report, so check each one against its sentence from the report. "
+                       "The steps are in the usual order of an attack.",
+        "steps": steps,
     }
     if left_out:
         data["left_out"] = left_out

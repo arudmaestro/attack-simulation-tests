@@ -316,7 +316,7 @@ def quick_start() -> Doc:
 git clone https://github.com/arudmaestro/attack-simulation-tests.git
 cd attack-simulation-tests
 python3 -m venv .venv && source .venv/bin/activate     # Windows: .venv\\Scripts\\activate
-pip install -e ".[all]"                                # extras: winrm, ssh
+pip install -e ".[all]"                                # extras: winrm, ssh, mcp, ai
 cp config/config.example.yaml config/config.yaml
 """)
     d.h2("2. Check the library and look around")
@@ -365,6 +365,8 @@ simtest run --target ubuntu-lab -t T1053.003
         "`simtest run -t T1071.004 --live-destinations`. Read User Guide chapter 4 first.",
         "**Use SimTest in your browser**: `simtest ui` opens pages for planning, running and reading results. See User "
         "Guide chapter 4.",
+        "**Plan with AI** in the browser: ask for a scenario in your own words or give it a threat report. You still approve "
+        "every run. See User Guide chapter 4.",
         "**Copy a threat actor or malware** with an attack chain: `simtest scenario create Akira`, then "
         "`simtest scenario run akira-windows --dry-run`. See User Guide chapter 4.",
         "**Ask an AI app to plan runs for you**: `simtest mcp` prints the setup steps. You still approve every run. See "
@@ -383,6 +385,7 @@ simtest run --target ubuntu-lab -t T1053.003
         ["Run production-safe tests", "`simtest run --profile prod-safe --max-risk low`"],
         ["Run on a lab VM", "`simtest run --target win10-lab -t T1082`"],
         ["Use it in your browser", "`simtest ui`"],
+        ["Plan from a threat report", "`simtest ui`, then **Plan with AI**"],
         ["Find a threat actor or malware", "`simtest scenario threats akira`"],
         ["Build an attack chain", "`simtest scenario create Akira --platform windows`"],
         ["Run an attack chain", "`simtest scenario run akira-windows --target win10-lab`"],
@@ -531,7 +534,7 @@ def user_guide() -> Doc:
     d.bullets([
         "Python 3.10 or later on the operator machine. Targets need no Python.",
         "Extras: `winrm` (pypsrp) for Windows targets, `ssh` (paramiko) for Linux and macOS targets, and `mcp` for AI "
-        "apps (Python 3.11 or later); `all` installs all three.",
+        "apps (Python 3.11 or later), and `ai` (anthropic) for the AI chat in the browser; `all` installs all four.",
         "To run PowerShell tests on the local machine you need Windows (Windows PowerShell 5.1); on Linux and macOS "
         "the local runner uses `pwsh` if it is installed.",
     ])
@@ -568,7 +571,9 @@ simtest --version
         ["feeds.max_age_hours", "24", "Oldest threat feed download that live-destination tests accept."],
         ["feeds.count", "5", "Live destinations per test (1 to 20)."],
         ["feeds.block_addresses", "(empty)", "Your DNS sinkhole or block page IPs, so reports can say 'blocked'."],
-        ["assistant.share_output", "false", "Let AI apps read command output through simtest mcp. It can hold private data."],
+        ["assistant.chat", "false", "Turn on the AI chat of simtest ui. What you send it goes to Anthropic."],
+        ["assistant.model", "claude-opus-5-6", "The Claude model of the AI chat. See User Guide chapter 4."],
+        ["assistant.share_output", "false", "Let the AI chat, and AI apps through simtest mcp, read command output. It can hold private data."],
         ["targets.<name>", "-", "Remote hosts. 'local' always exists and needs no entry."],
     ], [1.7, 1.2, 4])
     d.h2("Remote Windows targets (WinRM)")
@@ -729,10 +734,11 @@ simtest scenario requests                               # what the library is mi
     d.table(["Page", "What you can do"], [
         ["New scenario", "Find a threat actor, malware or campaign, and plan an attack chain from it."],
         ["Scenarios", "See the chain with its gaps, swap or remove tests, change names, ask for a new test."],
+        ["Plan with AI", "Ask for a scenario in your own words, give it a threat report, or have a run explained."],
         ["Runs", "Watch a run step by step, stop it, read the results and open the report."],
         ["Test library", "Search every test, read what it does, and add tests to a scenario."],
         ["Coverage", "See which ATT&CK techniques have tests, by tactic and system."],
-        ["Settings", "Risk limit, tool downloads and lab machines, saved in config/config.yaml. The theme is kept in the browser."],
+        ["Settings", "Risk limit, tool downloads, lab machines and the AI chat, saved in config/config.yaml. The theme is kept in the browser."],
     ], [1.2, 5])
     d.steps([
         "Set the logins of your lab machines as environment variables in the terminal, then start `simtest ui`.",
@@ -742,9 +748,39 @@ simtest scenario requests                               # what the library is mi
         "the same. Closing the browser tab doesn't stop a run.",
     ])
     d.p("Only this computer can open the pages: SimTest listens on 127.0.0.1, each link works once, and requests from other "
-        "websites are refused. Press Enter in the terminal for a new link. The pages load nothing from the internet.")
+        "websites are refused. Press Enter in the terminal for a new link. The pages load nothing from the internet, "
+        "and only the AI chat sends data out.")
     d.note("warn", "If an AI app can control your browser, don't let it use this page by itself. SimTest can't tell who typed "
                    "RUN. Single tests, saved AI plans and tests that contact live malicious hosts run from the terminal only.")
+
+    d.h2("Planning with the AI chat")
+    d.p("**Plan with AI** in `simtest ui` lets you ask in your own words. It is off until you turn it on, and everything else "
+        "works without it. It uses Claude, an AI model from Anthropic.")
+    d.steps([
+        "With Python, install the extra: `pip install -e \".[ai]\"`. Packages built from the current code include it.",
+        "Sign in, in the terminal where you start SimTest: `ant auth login`, or set `ANTHROPIC_API_KEY`. This needs a Claude "
+        "Console account with credits, which is separate from a claude.ai account. To install ant, see "
+        "platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart.",
+        "Run `simtest ui`, open **Plan with AI**, read what leaves your computer, and turn it on.",
+        "Ask, for example: \"Plan a scenario for Akira on Windows and explain the gaps\". Or paste or attach a threat report "
+        "as text.",
+        "Open the scenario it made, check every step, then choose **Review and run** and type `RUN`.",
+    ])
+    d.p("For a report, each step shows the sentence behind it. A **Guess** label means that the AI wasn't sure: choose **It "
+        "fits** if the sentence does describe the technique, or remove the step.")
+    d.table(["The AI can", "The AI can't"], [
+        ["Search tests, coverage and threats", "Run a test or start a scenario"],
+        ["Plan scenarios, and change those made in the same chat", "Write commands, or change your other scenarios"],
+        ["Explain a finished run", "Change settings, targets or the risk limit, or use live malicious hosts"],
+        ["See target names, results and reasons", "See logins, host addresses or your key"],
+    ], [3, 3])
+    d.p("**Model and cost:** Anthropic charges your account for what the chat uses. The default is Claude Opus 5.6, for which "
+        "Anthropic keeps requests for 30 days. If your organization has zero data retention, choose Claude Opus 5.5 in "
+        "Settings. If the model declines a message, the API may answer with another Claude model instead (not with Haiku).")
+    d.note("warn", "Your messages, the reports you attach, and the tests, scenarios, target names and results the AI looks up go "
+                   "to Anthropic. Command output goes only if you set assistant.share_output to true. Don't send a report you "
+                   "may not share outside your organization. An AI can also miss a technique or misread a sentence, so check "
+                   "what it plans.")
 
     d.h2("Using SimTest from an AI app")
     d.p("`simtest mcp` lets an AI app such as Claude Desktop or Claude Code work with SimTest through the Model Context "
@@ -902,7 +938,8 @@ simtest promote 5add499f                           # refused until every rule pa
         "explicit `confirm_...=yes` input.",
         "Tests that contact live malicious hosts need `--live-destinations`, and connecting needs its own confirmation.",
         "AI apps can search, plan and read results through `simtest mcp`, but no MCP tool runs a test.",
-        "The web interface is open only to this computer, and a run there also needs a person to type `RUN`.",
+        "The web interface is open only to this computer, and a run there also needs a person to type `RUN`. "
+        "Its AI chat plans scenarios but can't start them.",
         "Tests stop only processes they started, restore settings exactly, and prove cleanup with `verify`.",
         "Destructive tests work only on data or disk images they create, and check that before writing.",
         "Tools are hash-pinned and come from your mirror; internet downloads are opt-in.",
@@ -1050,6 +1087,12 @@ FAQ = [
      "is running, and open the link it prints."),
     ("simtest ui says it needs a terminal",
      "It only starts where a person can type, so scripts and AI apps can't open it. Start it in a normal terminal window."),
+    ("The AI chat says SimTest could not sign in",
+     "In a terminal, run 'ant auth login' and sign in to the Claude Console, or set ANTHROPIC_API_KEY. If you set a key, start "
+     "simtest ui again from that terminal. Never paste a key into the chat."),
+    ("The AI chat says Claude declined the message",
+     "Its safety checks sometimes stop harmless security questions. Ask for tests by technique or name. Everything else in "
+     "SimTest works without the chat."),
     ("PowerShell tests fail or skip on Linux or macOS",
      "Local PowerShell tests are for Windows targets. Run them with --target against a Windows host over WinRM."),
     ("WinRM connection errors",
@@ -1118,6 +1161,7 @@ GLOSSARY = [
     ["Live destination", "A server that is malicious today, taken from the threat feed for one run."],
     ["MCP", "Model Context Protocol, the standard that AI apps use to work with other software."],
     ["Scenario", "An attack chain: tests in order, each labelled Exact, Adjusted, Close or Gap."],
+    ["Guess", "A step whose sentence in the report only hints at the technique, as the AI chat marked it."],
     ["Plan", "A list of tests and a target that an AI app proposes and a person runs with --plan."],
     ["Navigator layer", "A JSON file that colours techniques in MITRE's ATT&CK Navigator."],
 ]

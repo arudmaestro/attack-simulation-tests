@@ -24,7 +24,7 @@ from typing import Any
 
 from . import __version__
 from .config import ConfigError, load_config
-from .coverage import fingerprint, load_catalog
+from .coverage import current_id, fingerprint, load_catalog
 from .deps import DependencyError, Resolver
 from .engine import EXECUTED, OUTCOME_ORDER, SKIPPED
 from .executors.local import _local_os
@@ -205,7 +205,8 @@ class Assistant:
         platforms = self._known(platform, {x for t in tests for x in t.platforms}, "platform")
         if max_risk and max_risk not in RISK_ORDER:
             raise AssistantError("max_risk must be low, medium or high")
-        found = filter_tests(tests, [technique.strip()] if technique else None, tactics, platforms,
+        now = current_id(load_catalog(self.root), technique) if technique else None
+        found = filter_tests(tests, [now] if now else None, tactics, platforms,
                              max_risk=max_risk, prod_safe_only=prod_safe_only)
         if text and text.strip():
             found = index.rank(text, found)
@@ -213,6 +214,8 @@ class Assistant:
         page = found[offset:offset + limit]
         out: dict[str, Any] = {"total_matches": len(found), "returned": len(page), "offset": offset,
                                "tests": [self._brief(t) for t in page]}
+        if now and now != technique.strip().upper():
+            out["renamed"] = f"MITRE replaced {plain(technique, 12)} with {now}"
         if not found:
             out["hint"] = "Nothing matched. Try fewer or different words, a technique ID or a tactic, or fewer filters."
         elif offset + len(page) < len(found):
@@ -441,7 +444,7 @@ class Assistant:
             raise AssistantError("The ATT&CK catalog is missing (coverage/attack-techniques.json)")
         counts = Counter(t.technique for t in self.tests)
         if technique:
-            tid = technique.strip().upper()
+            tid = current_id(load_catalog(self.root), technique)
             if tid not in catalog:
                 raise AssistantError(f"{plain(tid, 30)} is not in this version of ATT&CK Enterprise")
             rows = [x for x in sorted(catalog) if x == tid or x.startswith(tid + ".")]

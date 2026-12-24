@@ -67,7 +67,7 @@ def freeze(out: Path, work: Path) -> None:
 
 def third_party_licences() -> str:
     """Licence texts of Python and every package that goes into the executable."""
-    todo, seen = ["PyYAML", "jsonschema", "requests", "pypsrp", "paramiko", "mcp", "pyinstaller"], {}
+    todo, seen = ["PyYAML", "jsonschema", "requests", "pypsrp", "paramiko", "mcp", "anthropic", "pyinstaller"], {}
     while todo:
         name = re.sub(r"[-_.]+", "-", todo.pop()).lower()
         if name in seen:
@@ -156,10 +156,11 @@ def smoke_test(archive: Path, version: str) -> None:
                 raise SystemExit(f"smoke test failed: simtest {' '.join(args)} (exit {r.returncode})\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
             print(f"  ok  simtest {' '.join(args)}")
         try_mcp(exe, tmp, env)
-        # A build has no terminal, so the web interface refuses to start. It checks first that its pages are there.
+        # A build has no terminal, so the web interface refuses to start. It checks first that its pages are there, and
+        # says whether the AI chat was packed. No request is sent.
         r = subprocess.run([str(exe), "ui"], cwd=tmp, env=env, capture_output=True, text=True, errors="replace",
                            stdin=subprocess.DEVNULL)
-        if r.returncode != 2 or "needs a terminal" not in r.stderr:
+        if r.returncode != 2 or "needs a terminal" not in r.stderr or "AI chat: included" not in r.stderr:
             raise SystemExit(f"smoke test failed: simtest ui (exit {r.returncode})\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
         print("  ok  simtest ui")
 

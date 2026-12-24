@@ -125,7 +125,7 @@ def test_labels_follow_the_source_text(akira):
     assert steps["T1021.001"]["match"] == "close"          # "has used RDP": nothing to compare with
     assert steps["T1213.002"]["match"] == "gap" and "test" not in steps["T1213.002"]
     # MITRE names only the parent technique: a sub-technique's test is never exact.
-    assert steps["T1558"]["match"] == "close" and "MITRE names T1558" in steps["T1558"]["why"]
+    assert steps["T1558"]["match"] == "close" and "the source names T1558" in steps["T1558"]["why"]
 
 
 @pytest.mark.parametrize("threat, platform", [("G0010", "windows"), ("G0032", "linux"), ("G0096", "macos")])
@@ -496,3 +496,33 @@ def test_a_run_needs_a_terminal_and_the_word_run(workspace, monkeypatch, capsys,
     assert "Cancelled" in capsys.readouterr().out
     with pytest.raises(SystemExit):      # there is no way to skip the question
         _cli(workspace, "scenario", "run", "one", "-y")
+
+
+# ------------------------------------------------------------------ reports
+@pytest.mark.parametrize("sentence, commands, strings", [
+    ("They ran vssadmin.exe delete shadows /all /quiet.", [["vssadmin", "delete", "shadows", "/all", "/quiet"]], []),
+    ("The operators ran net user /domain to list accounts", [["net", "user", "/domain"]], []),
+    ("The net effect was a loss of data at the page level", [], []),
+    ("Defender was turned off with Set-MpPreference.", [], ["Set-MpPreference"]),
+    (r"A value was added under HKCU\Software\Microsoft\Windows\CurrentVersion\Run.", [],
+     [r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"]),
+    (r"They changed HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon", [], []),
+])
+def test_commands_in_a_plain_sentence(sentence, commands, strings):
+    found = sc.clues(sentence, [])
+    assert found.commands == commands and found.strings == strings
+
+
+def test_tools_in_a_plain_sentence(repo_root):
+    assert set(sc.tools_in(repo_root, "They used AdFind, then Rclone and mimikatz.exe.")) >= {"AdFind", "Rclone", "Mimikatz"}
+    assert sc.tools_in(repo_root, "At first the net page did not expand.") == []
+
+
+def test_a_report_with_old_technique_ids(repo_root, library):
+    found = [{"technique": "T1562.001", "quote": "Defender was turned off with Set-MpPreference.", "guess": False}]
+    made = sc.from_report(repo_root, library, "Old IDs", "windows", found)
+    # The test that does exactly this is above the default risk limit, so it is only pointed out.
+    assert [x["technique"] for x in made["steps"]] == ["T1685"] and made["steps"][0]["match"] == "close"
+    assert "a closer test exists" in made["steps"][0]["note"]
+    assert sc.from_report(repo_root, library, "Old IDs", "windows", found, max_risk="high")["steps"][0]["match"] == "exact"
+    assert sc.problems(made, repo_root, {t.id: t for t in library}, sc.load_catalog(repo_root)["techniques"]) == []

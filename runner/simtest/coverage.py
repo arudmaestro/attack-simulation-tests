@@ -64,6 +64,12 @@ def load_catalog(root: Path) -> dict | None:
     return _read_json(root, CATALOG)
 
 
+def current_id(catalog: dict | None, technique: str) -> str:
+    """The technique's ID in this version of ATT&CK. Older reports, and AI models, use IDs that MITRE has replaced."""
+    technique = technique.strip().upper()
+    return ((catalog or {}).get("replaced") or {}).get(technique, technique)
+
+
 def load_threats(root: Path) -> dict | None:
     return _read_json(root, THREATS)
 
@@ -140,7 +146,24 @@ def parse_stix(bundle: dict) -> dict:
         "domain": "enterprise-attack",
         "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "techniques": dict(sorted(patterns.items())),
+        "replaced": _replaced(bundle, patterns),
     }
+
+
+def _replaced(bundle: dict, live: dict[str, dict]) -> dict[str, str]:
+    """Retired technique ID -> the ID that took its place."""
+    ids = {o["id"]: _attack_id(o) for o in bundle.get("objects", []) if o.get("type") == "attack-pattern" and o.get("id")}
+    step = {ids.get(o.get("source_ref")): ids.get(o.get("target_ref")) for o in bundle.get("objects", [])
+            if o.get("type") == "relationship" and o.get("relationship_type") == "revoked-by"}
+    out = {}
+    for old in step:
+        new, seen = old, set()
+        while new in step and new not in live and new not in seen:
+            seen.add(new)
+            new = step[new]
+        if old and old != new and old not in live and new in live:
+            out[old] = new
+    return dict(sorted(out.items()))
 
 
 THREAT_TYPES = {"intrusion-set": "group", "malware": "malware", "tool": "tool", "campaign": "campaign"}

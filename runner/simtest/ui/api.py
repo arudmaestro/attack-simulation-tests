@@ -7,29 +7,22 @@ import re
 import threading
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable
 
 from .. import __version__
 from .. import scenario as sc
-from ..assistant import RUN_ID, TRANSPORT_SYSTEMS, Assistant, AssistantError, plain, results_root
-from ..config import ConfigError, load_config, save_option
-from ..coverage import TACTIC_ORDER, CoverageError, current_validations, load_catalog
-from ..deps import DependencyError
-from ..executors import TargetError, get_target
+from ..assistant import RUN_ID, TRANSPORT_SYSTEMS, Assistant, plain, results_root
+from ..config import load_config, save_option
+from ..coverage import TACTIC_ORDER, current_validations, load_catalog
+from ..executors import get_target
 from ..executors.local import _local_os
 from ..htmlreport import write_html
-from ..loader import CONTROL_PLANE, RISK_ORDER, SimulationError, TestCase
+from ..loader import CONTROL_PLANE, RISK_ORDER, TestCase
 from ..reporters import navigator_coverage, read_json
+from .chat import MODELS, Chat, Tools
+from .errors import KNOWN, ApiError, NotFound
 from .jobs import JobError, Jobs
-
-
-class ApiError(Exception):
-    """A request that cannot be done, with a message for the person at the page."""
-
-
-class NotFound(ApiError):
-    pass
-
 
 SYSTEMS = ("windows", "linux", "macos")
 # Coverage filter -> (library platforms, ATT&CK platforms).
@@ -44,6 +37,8 @@ OPTIONS: dict[str, tuple[str, str, Callable[[Any], bool]]] = {
     "allow_internet": ("deps", "allow_internet", lambda v: isinstance(v, bool)),
     "mirror": ("deps", "mirror", lambda v: isinstance(v, str) and len(v) <= 300 and (v.isprintable() or not v)),
     "share_output": ("assistant", "share_output", lambda v: isinstance(v, bool)),
+    "chat": ("assistant", "chat", lambda v: isinstance(v, bool)),
+    "model": ("assistant", "model", lambda v: isinstance(v, str) and v in MODELS),
 }
 
 
@@ -73,6 +68,10 @@ class Api:
         self.assistant = Assistant(root, config)
         self.jobs = Jobs(root)
         self._edit = threading.Lock()
+        # All the AI chat gets. It has no way to reach self.jobs, which starts runs.
+        pages = SimpleNamespace(**{do.__name__: do for do in (
+            self.threats, self.scenarios, self.scenario, self.step, self.create, self.create_from_report, self.edit_step)})
+        self.chat = Chat(self._cfg, lambda: Tools(self.assistant, pages))
         name = r"([a-z0-9][a-z0-9-]{0,59})"
         self.routes: list[tuple[str, re.Pattern[str], Callable[..., Any]]] = [
             (method, re.compile(path), do) for method, path, do in [
@@ -95,6 +94,10 @@ class Api:
                 ("GET", "/api/runs", self.runs),
                 ("GET", r"/api/runs/([A-Za-z0-9][A-Za-z0-9_-]{0,100})", self.run),
                 ("POST", r"/api/runs/([A-Za-z0-9][A-Za-z0-9_-]{0,100})/report", self.report),
+                ("GET", "/api/chat", self.chat_state),
+                ("POST", "/api/chat", lambda data: self.chat.send(data.get("text", ""), data.get("report", ""), data.get("name", ""))),
+                ("POST", "/api/chat/stop", lambda _data: self.chat.stop()),
+                ("POST", "/api/chat/new", lambda _data: self.chat.new()),
                 ("GET", "/api/settings", self.settings),
                 ("POST", "/api/settings", self.change_setting),
                 ("POST", "/api/targets", self.add_target),
@@ -107,8 +110,7 @@ class Api:
             if found and wanted == method:
                 try:
                     return do(data, *found.groups())
-                except (AssistantError, ConfigError, CoverageError, DependencyError, JobError, SimulationError, TargetError,
-                        sc.ScenarioError) as exc:
+                except (JobError, *KNOWN) as exc:
                     raise ApiError(str(exc)) from exc
         raise NotFound("SimTest has no such page")
 
@@ -243,11 +245,20 @@ class Api:
                     wanted = picked
                 made = sc.build(self.root, tests, [wanted], platform, self._cfg()["runner"]["max_risk"],
                                 _number(data.get("steps", sc.DEFAULT_STEPS), 1, 100, "Steps"), data.get("software") is True)
-            base = made["id"]
-            made["id"] = self._free_id(base)
-            if made["id"] != base:
-                made["title"] += f" ({made['id'].rsplit('-', 1)[-1]})"
-            sc.write(self.root, made, tests)
+            return self._save_new(made)
+
+    def create_from_report(self, title: str, platform: str, found: list[dict[str, Any]]) -> dict[str, Any]:
+        """For the AI chat, which checks the quotes first."""
+        with self._edit:
+            return self._save_new(sc.from_report(self.root, self.assistant.tests, _text({"title": title}, "title", 100), platform,
+                                                 found, self._cfg()["runner"]["max_risk"]))
+
+    def _save_new(self, made: dict[str, Any]) -> dict[str, Any]:
+        base = made["id"]
+        made["id"] = self._free_id(base)
+        if made["id"] != base:
+            made["title"] += f" ({made['id'].rsplit('-', 1)[-1]})"
+        sc.write(self.root, made, self.assistant.tests)
         return self.scenario({}, made["id"])
 
     def _picked(self, ids: Any) -> list[TestCase]:
@@ -270,6 +281,7 @@ class Api:
         d = x.data
         return {"number": x.number, "technique": x.technique, "match": x.match, "inputs": x.inputs,
                 **{k: d.get(k, "") for k in ("name", "tactic", "why", "note", "procedure", "from", "request")},
+                "guess": d.get("guess") is True,
                 "by_hand": d.get("why", "").startswith("picked by hand"),
                 "test": {"id": x.test.id, "name": x.test.name, "risk": x.test.risk,
                          "over_limit": RISK_ORDER[x.test.risk] > RISK_ORDER[max_risk]} if x.test else None}
@@ -314,6 +326,8 @@ class Api:
                                linked=linked)
             elif action == "gap":
                 sc.change_step(s.data, n, tests, gap=True)
+            elif action == "sure":   # a person checked the sentence behind the AI's guess
+                s.data["steps"][n - 1].pop("guess", None)
             elif action == "request":
                 sc.change_step(s.data, n, tests, request=_text(data, "text", 1000))
             elif action == "match" and data.get("match") in (sc.EXACT, sc.CLOSE):
@@ -401,6 +415,10 @@ class Api:
             write_html(html, read_json(path))
         return html
 
+    # -------------------------------------------------------------- AI chat
+    def chat_state(self, data) -> dict[str, Any]:
+        return self.chat.state(_number(data["seen"], 0, 10**9, "seen") if data.get("seen") else None)
+
     # -------------------------------------------------------------- settings
     def settings(self, _data) -> dict[str, Any]:
         cfg = self._cfg()
@@ -418,7 +436,9 @@ class Api:
         path = Path(cfg["_path"]) if cfg["_path"] else self._config_path()
         return {"file": str(path.relative_to(self.root) if path.is_relative_to(self.root) else path), "targets": targets,
                 "max_risk": cfg["runner"]["max_risk"], "allow_internet": cfg["deps"].get("allow_internet") is True,
-                "mirror": str(cfg["deps"].get("mirror") or ""), "share_output": cfg["assistant"].get("share_output") is True}
+                "mirror": str(cfg["deps"].get("mirror") or ""), "share_output": cfg["assistant"].get("share_output") is True,
+                "chat": cfg["assistant"].get("chat") is True, "model": str(cfg["assistant"].get("model") or ""),
+                "models": [{"id": k, "about": v} for k, v in MODELS.items()]}
 
     def _config_path(self) -> Path:
         return Path(self.config).expanduser() if self.config else self.root / "config" / "config.yaml"

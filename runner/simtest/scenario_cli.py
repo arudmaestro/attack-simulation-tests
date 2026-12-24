@@ -119,6 +119,8 @@ def _show_step(s: sc.Scenario, number: int, tests, max_risk: str, root: Path) ->
     print(f"Step {number}: {step.technique} {d.get('name', '')} ({d.get('tactic', '')})")
     if d.get("procedure"):
         print(_wrap(f"Attacker ({d.get('from', 'source')}): {d['procedure']}"))
+    if d.get("guess"):
+        print(_wrap("Guess: the AI was not sure that the report describes this technique, so check the sentence above"))
     if step.test:
         print(_wrap(f"Test: {step.test.name} [{step.test.id[:8]}], {step.test.risk} risk"))
     print(_wrap(f"Match: {step.match}" + (f" ({d['why']})" if d.get("why") else "")))

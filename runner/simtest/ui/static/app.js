@@ -1,4 +1,5 @@
 import { h, icon, button, tag, get, openSession, toast, store, cap, targetName } from "./lib.js";
+import * as chat from "./chat.js";
 import * as plan from "./plan.js";
 import * as run from "./run.js";
 import * as library from "./library.js";
@@ -7,7 +8,7 @@ import * as settings from "./settings.js";
 export const app = { state: null, target: store("target") || "local", leave: null, view: 0 };
 
 const PAGES = [
-  ["new", "New scenario", "plus", plan.start], ["scenarios", "Scenarios", "chain", plan.scenarios], ["runs", "Runs", "play", run.runs],
+  ["new", "New scenario", "plus", plan.start], ["chat", "Plan with AI", "chat", chat.chat], ["scenarios", "Scenarios", "chain", plan.scenarios], ["runs", "Runs", "play", run.runs],
   ["library", "Test library", "book", library.library], ["coverage", "Coverage", "grid", library.coverage], ["settings", "Settings", "gear", settings.settings],
 ];
 

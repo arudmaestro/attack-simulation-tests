@@ -103,7 +103,7 @@ async function results(ref) {
   const figure = (key, text, cls) => (count[key] ? h("div", { cls }, h("b", {}, count[key]), h("span", {}, text)) : null);
   return [
     h("header", {}, h("div", {}, h("h1", {}, headline(r, count)), h("p", {}, `${r.title} on ${targetName(r.target)} (${system(r.system)}), ${when(r.started)}, finished in ${duration((new Date(r.finished) - new Date(r.started)) / 1000)}`)),
-      r.scenario && h("a", { cls: "btn", href: `#/scenarios/${r.scenario}` }, "Open scenario"), h("a", { cls: "btn go", href: `#/runs/${ref}/report` }, "Open report")),
+      r.scenario && h("a", { cls: "btn", href: `#/scenarios/${r.scenario}` }, "Open scenario"), h("a", { cls: "btn", href: `#/chat?run=${ref}` }, "Explain with AI"), h("a", { cls: "btn go", href: `#/runs/${ref}/report` }, "Open report")),
     h("div", { cls: "fig" }, figure("EXECUTED", "got through", "hit"), figure("PREVENTED", "blocked", "stop"), figure("FAILED", "failed, not proof of a block", "gap"), figure("SKIPPED", "skipped", "mute"), figure("GAP", count.GAP === 1 ? "gap, not tested" : "gaps, not tested", "gap"), h("span", { cls: "sp" }),
       !ran.length ? null : dirty.length ? tag("hit", `${plural(dirty.length, "step")} not cleaned up`, "warn") : kept.length ? tag("gap", `${plural(kept.length, "step")} left for you to clean up`, "warn") : tag("stop", "Cleanup finished", "ok")),
     dirty.length > 0 && h("p", { cls: "note bad inset" }, h("b", {}, "Check the target. "), `Cleanup could not be confirmed for: ${dirty.map((s) => s.test).join(", ")}.`),

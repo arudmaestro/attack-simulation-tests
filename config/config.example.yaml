@@ -18,9 +18,11 @@ feeds:
   count: 5                   # destinations per test, 1 to 20
   block_addresses: []        # your DNS sinkhole or block page IPs, so reports can say blocked
 
-# What AI apps may see through "simtest mcp". They get outcomes and reasons, never logins
-# or host addresses.
+# AI: the chat in "simtest ui", and AI apps connected with "simtest mcp". They get
+# outcomes and reasons, never logins or host addresses.
 assistant:
+  chat: false                # true: turn on the AI chat. What you send it goes to Anthropic
+  model: claude-opus-5-6     # or claude-opus-5-5, claude-sonnet-5-6, claude-haiku-5-5
   share_output: false        # true: also command output, which can hold private data
 
 # Remote hosts the runner can drive. "local" always exists and needs no entry.

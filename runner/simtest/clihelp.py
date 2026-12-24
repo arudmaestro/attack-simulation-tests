@@ -216,12 +216,20 @@ TOPICS: dict[str, tuple[str, list]] = {
         "3. To stop SimTest, press Ctrl-C in the terminal. If a run is going, it is stopped and cleaned up first. "
         "Closing only the browser tab does not stop a run.",
         "Only this computer can open the pages, and each link works once. Press Enter in the terminal for a new link. The "
-        "pages load nothing from the internet and need no AI account.",
+        "pages load nothing from the internet.",
+        "Plan with AI, in the menu, plans a scenario from your own words or a threat report. It is off until you turn it on: "
+        "see 'simtest help ai'.",
         "Give logins for other machines in environment variables, in the same terminal, before you start: see "
         "'simtest help remote'.",
     ]),
-    "ai": ("use SimTest from an AI app such as Claude Desktop", [
-        "Ask for tests in plain words. The AI finds them and saves a plan, you run the plan, and the AI explains the "
+    "ai": ("plan with AI, in the browser or from an AI app such as Claude Desktop", [
+        "In the browser: open Plan with AI. Ask in your own words, or paste a threat report. The AI "
+        "plans a scenario; you check it and type RUN.",
+        [("simtest ui", "")],
+        "First sign in to a Claude Console account in the same terminal: run 'ant auth login', or set ANTHROPIC_API_KEY. "
+        "The chat uses your account, which Anthropic charges. Your messages, reports and the results the AI looks up go to "
+        "Anthropic. With Python, install the extra first: pip install -e \".[ai]\"",
+        "From an AI app: the AI finds tests and saves a plan, you run the plan, and the AI explains the "
         "results. It cannot run tests, change them or see your logins.",
         "1. Print the setup steps for this machine, and follow them once:",
         [("simtest mcp", "")],
