@@ -112,9 +112,9 @@ Each run writes four files to `results/<run_id>/`:
 
 ## Standalone executables
 
-SimTest can be packaged as a folder with a `simtest` executable, the whole test library and the PDF guides. It runs without Python or anything else installed, and includes WinRM and SSH support.
+SimTest can be packaged as a folder with a `simtest` executable, the whole test library and the PDF guides. It runs without Python or anything else installed, and includes WinRM and SSH support, the web interface, the AI chat and `simtest mcp`.
 
-**[Download the preview (0.1.0-preview.2)](https://github.com/arudmaestro/attack-simulation-tests/releases/tag/0.1.0-preview.2)**. It is an early, unsigned build. The low-risk, prod-safe tests passed with every package on a fresh machine, except macOS ARM64, which has only passed a start-up check. Check your download against `SHA256SUMS`.
+**[Download the latest preview](https://github.com/arudmaestro/attack-simulation-tests/releases)**. Previews are early, unsigned builds, and each one says how its packages were tested. Check your download against `SHA256SUMS`.
 
 | System | x86_64 | ARM64 |
 |---|---|---|
@@ -174,7 +174,7 @@ This opens a local web page that does most of what the commands do, in a dark or
 
 **Who can use it:** only this computer. SimTest listens on `127.0.0.1`, each link works once, and requests from other websites are refused. The pages load nothing from the internet. Only the AI chat needs an account and sends data out, and it is off until you turn it on. Keep the terminal open while you use them, and press Enter there for a new link. If an AI app can control your browser, don't let it use this page by itself.
 
-**Terminal only:** single tests, saved AI plans and tests that contact live malicious hosts. The 0.1.0-preview.2 executables don't include `simtest ui`; packages built from the current code do.
+**Terminal only:** single tests, saved AI plans and tests that contact live malicious hosts.
 
 Logins for lab machines stay in environment variables. Set them in the same terminal before you start `simtest ui`.
 
@@ -190,7 +190,7 @@ Logins for lab machines stay in environment variables. Set them in the same term
 
 To set it up:
 
-1. Install the extra: `pip install -e ".[ai]"`. Packages built from the current code include it.
+1. Install the extra: `pip install -e ".[ai]"`. The standalone executables include it from 0.1.0-preview.3 on.
 2. Sign in, in the terminal where you start SimTest. This needs a [Claude Console](https://platform.claude.com) account with credits, which is separate from a claude.ai account:
 
    ```bash
@@ -238,7 +238,7 @@ Every step says how closely its test copies the attacker:
 
 `simtest mcp` lets an AI app such as Claude Desktop or Claude Code work with SimTest through the Model Context Protocol (MCP). You ask in plain words, the AI finds the tests and saves a plan, and **you** run it.
 
-1. Install the extra (Python 3.11 or later): `pip install -e ".[mcp]"`. The 0.1.0-preview.2 executables don't include it yet; packages built from the current code do.
+1. Install the extra (Python 3.11 or later): `pip install -e ".[mcp]"`. The standalone executables include it from 0.1.0-preview.3 on.
 2. Run `simtest mcp` in a terminal. It prints the settings for your AI app, with the right paths for your machine.
 3. Ask your AI app, for example: *"Plan low-risk credential access tests for win10-lab."*
 4. Run the plan it gives you. SimTest shows the tests and waits until you type `RUN`:

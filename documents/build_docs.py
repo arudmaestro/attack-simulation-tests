@@ -757,7 +757,7 @@ simtest scenario requests                               # what the library is mi
     d.p("**Plan with AI** in `simtest ui` lets you ask in your own words. It is off until you turn it on, and everything else "
         "works without it. It uses Claude, an AI model from Anthropic.")
     d.steps([
-        "With Python, install the extra: `pip install -e \".[ai]\"`. Packages built from the current code include it.",
+        "With Python, install the extra: `pip install -e \".[ai]\"`. The standalone packages include it from 0.1.0-preview.3 on.",
         "Sign in, in the terminal where you start SimTest: `ant auth login`, or set `ANTHROPIC_API_KEY`. This needs a Claude "
         "Console account with credits, which is separate from a claude.ai account. To install ant, see "
         "platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart.",
