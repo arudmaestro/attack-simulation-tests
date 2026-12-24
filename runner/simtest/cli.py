@@ -20,6 +20,7 @@ from .coverage import CoverageError
 from .loader import SimulationError, filter_tests, lint, load_all, load_manifest, load_raw
 from .htmlreport import write_html
 from .scenario import ScenarioError, check_all
+from .terminal import at_terminal
 from .reporters import (navigator_coverage, navigator_from_results, read_json, summary, write_csv, write_json,
                         write_navigator)
 
@@ -240,7 +241,7 @@ def cmd_feeds(args, root, cfg) -> int:
 def _confirm(tests, target, args) -> bool:
     if args.yes or args.dry_run:
         return True
-    if not sys.stdin.isatty():
+    if not at_terminal():
         print("Refusing to run without a terminal. Pass --yes to confirm.")
         return False
     answer = input(f"\nType RUN to execute {len(tests)} test(s) on {target.describe()}: ")
@@ -335,7 +336,7 @@ def cmd_run(args, root, cfg) -> int:
     if not tests:
         print("No tests match the selection.")
         return 1
-    if args.include_manual and not args.dry_run and not sys.stdin.isatty():
+    if args.include_manual and not args.dry_run and not at_terminal():
         print("--include-manual needs a terminal: you are asked to confirm each manual step.")
         return 2
     overrides = {}

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import re
 import shutil
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -463,3 +466,10 @@ def test_setting_one_option_in_many_shapes_of_file(tmp_path, text):
     before, after = yaml.safe_load(text) or {}, yaml.safe_load(path.read_text(encoding="utf-8"))
     assert after == {**before, "runner": {**(before.get("runner") or {}), "max_risk": "low"}}
     assert text.count("#") == path.read_text(encoding="utf-8").count("#")
+
+
+def test_no_input_is_not_a_terminal(repo_root):
+    """With nobody to type RUN, the page must not open. On Windows, NUL looks like a terminal to isatty()."""
+    r = subprocess.run([sys.executable, "-m", "simtest.cli", "ui", "--no-browser"], cwd=repo_root, stdin=subprocess.DEVNULL,
+                       env={**os.environ, "PYTHONPATH": str(repo_root / "runner")}, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 2 and "needs a terminal" in r.stderr and "#code=" not in r.stdout

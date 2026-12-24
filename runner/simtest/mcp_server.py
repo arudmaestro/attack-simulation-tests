@@ -20,6 +20,7 @@ from .assistant import MAX_PLAN_TESTS, MAX_RESULTS, Assistant, AssistantError
 from .config import ConfigError
 from .loader import SimulationError
 from .packaged import is_packaged
+from .terminal import at_terminal
 
 INSTRUCTIONS = f"""\
 SimTest runs MITRE ATT&CK attack simulations so that security teams can check their detections. You help the user
@@ -170,7 +171,7 @@ def setup_text(root: Path, config: str | None) -> str:
 def serve(root: Path, config: str | None) -> int:
     assistant = Assistant(root, config)
     server = build_server(assistant)
-    if sys.stdin is None or sys.stdin.isatty():
+    if sys.stdin is None or at_terminal():
         print(setup_text(root, config))
         return 0
 

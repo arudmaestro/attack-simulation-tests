@@ -25,6 +25,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from ..config import ConfigError
+from ..terminal import at_terminal
 from .api import Api
 from .chat import works
 from .errors import ApiError, NotFound
@@ -207,7 +208,7 @@ def serve(root: Path, config: str | None, port: int | None = None, browser: bool
     if not (STATIC / "index.html").is_file():
         print(f"The pages of the web interface are missing from {STATIC}. Install SimTest again.", file=sys.stderr)
         return 1
-    if not sys.stdin.isatty():
+    if not at_terminal():
         print("simtest ui needs a terminal: a person opens it, and it closes with that terminal.", file=sys.stderr)
         print(f"AI chat: {'included' if works() else 'not included in this copy'}.", file=sys.stderr)
         return 2

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import sys
 import textwrap
 from collections import Counter
 from datetime import datetime, timezone
@@ -14,6 +13,7 @@ from . import scenario as sc
 from .engine import FAILED, RunOptions, Runner, new_run_id
 from .executors import get_target
 from .loader import RISK_ORDER, load_all
+from .terminal import at_terminal
 
 
 def _wrap(text: str, indent: str = "  ") -> str:
@@ -247,7 +247,7 @@ def cmd_run(args, root, cfg) -> int:
 
     s = sc.read(root, args.id, load_all(root))
     overrides = _pairs(args.arg, "--arg")
-    if not args.dry_run and not sys.stdin.isatty():
+    if not args.dry_run and not at_terminal():
         print("A scenario needs a terminal: you check the chain and type RUN.")
         return 2
     target = get_target(args.target or "local", cfg)
