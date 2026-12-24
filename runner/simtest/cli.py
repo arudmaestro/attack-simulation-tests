@@ -427,6 +427,12 @@ def cmd_run(args, root, cfg) -> int:
     return 0
 
 
+def cmd_ui(args, root, cfg) -> int:
+    from .ui.server import serve
+
+    return serve(root, args.config, args.port, not args.no_browser)
+
+
 def cmd_mcp(args, root, cfg) -> int:
     from .mcp_server import serve
 
@@ -718,6 +724,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_run)
 
     scenario_cli.add_parser(sub, _add_run_options)
+
+    s = sub.add_parser("ui", help="open SimTest in your browser: plan scenarios, run them and read the results")
+    s.add_argument("--port", type=int, metavar="N", help="port on this computer (default: 8710, or a free one)")
+    s.add_argument("--no-browser", action="store_true", help="print the link only; do not open a browser")
+    s.set_defaults(func=cmd_ui)
 
     s = sub.add_parser("mcp", help="let an AI app find tests, plan runs and read results (run it once for the setup steps)")
     s.set_defaults(func=cmd_mcp)

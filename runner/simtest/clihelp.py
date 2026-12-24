@@ -44,6 +44,10 @@ EXAMPLES: dict[str, list[tuple[str, str]]] = {
         ("simtest scenario run akira-windows --dry-run", "print the commands; run nothing"),
         ("simtest scenario run akira-windows --target win10-lab", "run the chain (asks you to type RUN)"),
     ],
+    "ui": [
+        ("simtest ui", "open SimTest in your browser"),
+        ("simtest ui --no-browser", "print the link only"),
+    ],
     "mcp": [("simtest mcp", "print the setup steps for your AI app")],
     "report": [
         ("simtest report results/simtest-20261221T075925Z-839121", "rebuild report.html for an earlier run"),
@@ -87,6 +91,7 @@ MAINTAIN = "Maintain the test library"
 
 # Commands by purpose, in the order the overview and the PDF show them.
 GROUPS: list[tuple[str, list[str]]] = [
+    ("Use it in a browser", ["ui"]),
     ("Find and run tests", ["list", "show", "run"]),
     ("Copy a threat", ["scenario"]),
     ("Reports", ["report", "navigator"]),
@@ -200,6 +205,20 @@ TOPICS: dict[str, tuple[str, list]] = {
         [("simtest scenario run akira-windows --target win10-lab", "")],
         "A scenario file cannot contain commands, hosts, logins or confirmations. Tests that need those say so, and you "
         "give them with --arg when you run it.",
+    ]),
+    "browser": ("use SimTest in your browser instead of typing commands", [
+        "The pages do most of what the commands do: plan an attack chain from a threat actor or malware, change its steps, "
+        "run it, and read the results. They also show the test library, your ATT&CK coverage and the settings.",
+        "1. Start it, and keep the terminal open while you use it:",
+        [("simtest ui", "")],
+        "2. Find a threat, plan a scenario, then choose Review and run. The page shows what will happen on the target. "
+        "Nothing starts until you type RUN.",
+        "3. To stop SimTest, press Ctrl-C in the terminal. If a run is going, it is stopped and cleaned up first. "
+        "Closing only the browser tab does not stop a run.",
+        "Only this computer can open the pages, and each link works once. Press Enter in the terminal for a new link. The "
+        "pages load nothing from the internet and need no AI account.",
+        "Give logins for other machines in environment variables, in the same terminal, before you start: see "
+        "'simtest help remote'.",
     ]),
     "ai": ("use SimTest from an AI app such as Claude Desktop", [
         "Ask for tests in plain words. The AI finds them and saves a plan, you run the plan, and the AI explains the "

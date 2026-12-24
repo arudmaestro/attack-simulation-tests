@@ -47,7 +47,7 @@ Per-platform layers (Windows, Linux, macOS, cloud, containers), coverage by tact
 simulations/<Txxxx.yyy>/<Txxxx.yyy>.yaml   The tests: one file per technique, one or more tests per file
 simulations/<Txxxx.yyy>/<Txxxx.yyy>.md     Generated page: description, and automated and manual procedure for every test
 drafts/<Txxxx.yyy>/<Txxxx.yyy>.yaml        Imported ART tests awaiting review. Never run, never documented
-scenarios/<name>.yaml                      Attack chains built with `simtest scenario create`: which tests, in which order, and why
+scenarios/<name>.yaml                      Attack chains built with `simtest scenario create` or `simtest ui`: which tests, in which order, and why
 coverage/                                  ATT&CK catalog, threat actors and malware, ART index, exclusions, lab validations, priorities
 coverage/attack-coverage-*.json            Generated: ATT&CK Navigator coverage layers (all, Windows, Linux, macOS, cloud, containers)
 coverage/README.md                         Generated: the coverage layers with Open in Navigator links, by tactic, and the gaps
@@ -59,6 +59,7 @@ schema/scenario.schema.json               The format of a scenario file
 deps/manifest.yaml                        Third-party tools: sources, pinned sha256, entrypoint
 config/config.example.yaml                Tool cache and mirror, threat feed settings, AI app settings, and remote targets
 runner/simtest/                           The Python runner (CLI: simtest)
+runner/simtest/ui/                        The web interface (simtest ui): local server, and its pages in static/
 runner/tests/                             Unit tests for the runner and the test library
 packaging/                                 Builds the standalone executables (no Python needed to run them)
 .github/workflows/ci.yml                  Checks every test file, and really runs the prod-safe tests
@@ -150,6 +151,31 @@ Override any input argument with `--arg name=value`, for example `--arg dump_fil
 **Manual tests** (`shell: manual`), such as dumping LSASS from Task Manager, are skipped by default. Add `--include-manual` and the runner shows each step, waits for you to press Enter (or `b` if it was blocked, `s` to skip), then runs the cleanup and verify commands automatically.
 
 **Tests that print secrets or private data** (Mimikatz, pypykatz, keychain and browser dumps, the macOS TCC permission list) are marked `sensitive_output: true`. The runner never stores or prints their output; the report records only its length. They still pass or fail on whether credentials were actually read.
+
+## Use SimTest in your browser
+
+```bash
+simtest ui
+```
+
+This opens a local web page that does most of what the commands do, in a dark or light theme:
+
+| Page | What you can do |
+|---|---|
+| New scenario | Find a threat actor, malware or campaign, and plan an [attack chain](#run-an-attack-chain) from it |
+| Scenarios | See the chain with its gaps, swap or remove tests, change names, ask for a new test |
+| Runs | Watch a run step by step, stop it, read the results and open the report |
+| Test library | Search every test, read what it does, and add tests to a scenario |
+| Coverage | See which ATT&CK techniques have tests, by tactic and system |
+| Settings | Risk limit, tool downloads, lab machines, theme |
+
+**Nothing starts by itself.** "Review and run" shows what will happen on the target, and a run starts only after you type `RUN`. Only one scenario runs at a time. "Stop and clean up" ends the running step and cleans up the steps that ran. So does Ctrl-C in the terminal. Closing the browser tab doesn't stop a run.
+
+**Who can use it:** only this computer. SimTest listens on `127.0.0.1`, each link works once, and requests from other websites are refused. The pages load nothing from the internet and need no AI account. Keep the terminal open while you use them, and press Enter there for a new link. If an AI app can control your browser, don't let it use this page by itself.
+
+**Not in the browser yet:** building a scenario from a threat report, and AI chat. Single tests, saved AI plans and tests that contact live malicious hosts run from the terminal. The 0.1.0-preview.2 executables don't include `simtest ui`; packages built from the current code do.
+
+Logins for lab machines stay in environment variables. Set them in the same terminal before you start `simtest ui`.
 
 ## Run an attack chain
 
@@ -317,6 +343,7 @@ A test is accepted into `simulations/` only if it passes the schema and these ru
 - `--profile prod-safe` runs only tests marked `prod_safe: true`.
 - Tests that contact live malicious hosts run only with `--live-destinations`, and opening connections needs its own confirmation.
 - AI apps can search, plan and read results through `simtest mcp`, but no MCP tool runs a test. A plan runs only after a person types `RUN`.
+- The web interface (`simtest ui`) is open only to this computer, and a run there also needs a person to type `RUN`.
 - Cleanup is checked with a `verify` command, not assumed.
 - Tools are hash-pinned and come from your mirror. Internet downloads are opt-in.
 - SSH targets reject unknown host keys. WinRM uses TLS with certificate validation by default.

@@ -650,7 +650,78 @@ def requests(scenarios: list[Scenario], tests: list[TestCase]) -> list[dict[str,
     return sorted(rows.values(), key=lambda r: (-len(set(r["scenarios"])), not r["asked"], r["technique"]))
 
 
+def _by_hand(t: TestCase, info: dict[str, Any]) -> dict[str, Any]:
+    note = _ready(t)[1]
+    return {"technique": t.technique, "name": info["display_name"], "tactic": _tactic(info), "match": CLOSE,
+            "why": "picked by hand, so there is no attacker's procedure to compare it with",
+            "test": t.id, "test_name": t.name, **({"note": note} if note else {})}
+
+
+def _place(tactic: str) -> int:
+    return TACTIC_ORDER.index(tactic) if tactic in TACTIC_ORDER else 99
+
+
+def add_tests(root: Path, data: dict[str, Any], picked: list[TestCase]) -> None:
+    """Add tests a person picked, each after the last step of its tactic or an earlier one. The caller saves it."""
+    known = (load_catalog(root) or {}).get("techniques") or {}
+    for t in picked:
+        if t.technique not in known:
+            raise ScenarioError(f"{t.technique} is not a technique in this version of ATT&CK")
+        step = _by_hand(t, known[t.technique])
+        at = max((n for n, s in enumerate(data["steps"], 1) if _place(s.get("tactic", "")) <= _place(step["tactic"])), default=0)
+        data["steps"].insert(at, step)
+
+
+def from_tests(root: Path, title: str, platform: str, picked: list[TestCase]) -> dict[str, Any]:
+    """A scenario made of tests a person picked."""
+    if not picked:
+        raise ScenarioError("Pick at least one test")
+    data: dict[str, Any] = {"id": slug(title), "title": title, "source": "Tests picked by hand", "platform": platform,
+                            "steps": []}
+    add_tests(root, data, picked)
+    return data
+
+
+def remove_step(data: dict[str, Any], number: int) -> None:
+    """Take a step out of the chain. It stays listed in left_out, so that the file hides nothing."""
+    if not 1 <= number <= len(data["steps"]):
+        raise ScenarioError(f"There is no step {number}: this scenario has {len(data['steps'])}")
+    if len(data["steps"]) == 1:
+        raise ScenarioError("A scenario needs at least one step")
+    s = data["steps"].pop(number - 1)
+    if s.get("procedure") and not any(x["technique"] == s["technique"] for x in data.get("left_out") or []):
+        data.setdefault("left_out", []).append(
+            {"technique": s["technique"], "name": s.get("name", ""), "reason": "removed by the user"})
+
+
 # ---------------------------------------------------------------------- before and after a run
+def asks(t: TestCase) -> list[str]:
+    """Inputs only the person who runs the test can give: confirmations, and values without a default it checks for."""
+    inputs = t.data.get("input_arguments") or {}
+    checks = "".join(d.get("check", "") for d in t.dependencies)
+    command = t.data["execute"]["command"] + checks
+    return [k for k, v in inputs.items() if (k.startswith("confirm_") and "#{" + k + "}" in command)
+            or (str(v["default"]) == "" and "#{" + k + "}" in checks)]
+
+
+def before_start(s: Scenario, skipped: dict[int, str], cleanup: bool = True) -> tuple[list[Step], list[str]]:
+    """(the steps that will run, what a person should know before starting them)."""
+    will_run = [x for x in s.runnable if x.number not in skipped]
+    notes = warnings(s, skipped)
+    gaps = sum(1 for x in s.steps if not x.test)
+    if gaps:
+        notes.append(f"{gaps} {'step is a gap: nothing runs for it' if gaps == 1 else 'steps are gaps: nothing runs for them'}")
+    destructive = [str(x.number) for x in will_run if x.test.safety["destructive"]]
+    if destructive:
+        notes.append(f"Marked destructive: step{'' if len(destructive) == 1 else 's'} {', '.join(destructive)}. Take a snapshot first")
+    unsafe = sum(1 for x in will_run if not x.test.safety["prod_safe"])
+    if unsafe:
+        notes.append(f"{unsafe} {'step is' if unsafe == 1 else 'steps are'} not marked safe for production: use a lab machine")
+    if not cleanup:
+        notes.append("Nothing is cleaned up, so the machine stays changed")
+    return will_run, notes
+
+
 def warnings(sc: Scenario, skipped: dict[int, str]) -> list[str]:
     """Steps that build on something that will not be there. skipped: {step number: why it will not run}."""
     runs = {s.technique for s in sc.steps if s.test and s.number not in skipped}

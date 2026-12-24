@@ -7,6 +7,8 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from ..packaged import clean_child_env, reset_dll_search
@@ -107,12 +109,12 @@ class LocalTarget(Target):
                 full_env = windows_tools_first(full_env)
             if shell == "powershell" and self.os == "windows":
                 full_env = windows_powershell_env(full_env)
-            return self._run_group(self._argv(shell, script), timeout, full_env)
+            return self._run_group(self._argv(shell, script), timeout, full_env, self.stop)
         finally:
             script.unlink(missing_ok=True)
 
     @staticmethod
-    def _run_group(argv: list[str], timeout: float, env: dict) -> ExecResult:
+    def _run_group(argv: list[str], timeout: float, env: dict, stop: threading.Event | None = None) -> ExecResult:
         """Run argv in its own process group with no stdin, and kill the whole group on timeout.
 
         subprocess.run(timeout=...) kills only the direct child and then waits for its pipes,
@@ -136,8 +138,21 @@ class LocalTarget(Target):
                 except (ProcessLookupError, PermissionError):
                     pass
 
+        def wait() -> tuple[str, str]:
+            if stop is None:
+                return proc.communicate(timeout=timeout)
+            end = time.monotonic() + timeout
+            while True:
+                if stop.is_set():
+                    raise KeyboardInterrupt   # the same as Ctrl-C, which only reaches the main thread
+                try:
+                    return proc.communicate(timeout=max(0.01, min(0.25, end - time.monotonic())))
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= end:
+                        raise
+
         try:
-            out, err = proc.communicate(timeout=timeout)
+            out, err = wait()
             return ExecResult(proc.returncode, out, err)
         except KeyboardInterrupt:
             # The group does not get the terminal's Ctrl-C, so the test would carry on during its own cleanup.

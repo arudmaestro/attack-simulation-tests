@@ -363,6 +363,8 @@ simtest run --target ubuntu-lab -t T1053.003
         "**Record lab validation** with `--record-validation` when a test worked and cleaned up.",
         "**Test against live C2 servers** from a lab host, after telling your SOC: `simtest feeds fetch`, then "
         "`simtest run -t T1071.004 --live-destinations`. Read User Guide chapter 4 first.",
+        "**Use SimTest in your browser**: `simtest ui` opens pages for planning, running and reading results. See User "
+        "Guide chapter 4.",
         "**Copy a threat actor or malware** with an attack chain: `simtest scenario create Akira`, then "
         "`simtest scenario run akira-windows --dry-run`. See User Guide chapter 4.",
         "**Ask an AI app to plan runs for you**: `simtest mcp` prints the setup steps. You still approve every run. See "
@@ -380,6 +382,7 @@ simtest run --target ubuntu-lab -t T1053.003
         ["Preview commands", "`simtest run -t T1059.001 --dry-run`"],
         ["Run production-safe tests", "`simtest run --profile prod-safe --max-risk low`"],
         ["Run on a lab VM", "`simtest run --target win10-lab -t T1082`"],
+        ["Use it in your browser", "`simtest ui`"],
         ["Find a threat actor or malware", "`simtest scenario threats akira`"],
         ["Build an attack chain", "`simtest scenario create Akira --platform windows`"],
         ["Run an attack chain", "`simtest scenario run akira-windows --target win10-lab`"],
@@ -721,6 +724,28 @@ simtest scenario requests                               # what the library is mi
         "commands, hosts, logins or confirmations. Tests that need those say so, and you give them with `--arg`. Tests above "
         "your risk limit are listed as skipped.")
 
+    d.h2("Using SimTest in your browser")
+    d.p("`simtest ui` opens a local web page that does most of what the commands do. Keep the terminal open while you use it.")
+    d.table(["Page", "What you can do"], [
+        ["New scenario", "Find a threat actor, malware or campaign, and plan an attack chain from it."],
+        ["Scenarios", "See the chain with its gaps, swap or remove tests, change names, ask for a new test."],
+        ["Runs", "Watch a run step by step, stop it, read the results and open the report."],
+        ["Test library", "Search every test, read what it does, and add tests to a scenario."],
+        ["Coverage", "See which ATT&CK techniques have tests, by tactic and system."],
+        ["Settings", "Risk limit, tool downloads and lab machines, saved in config/config.yaml. The theme is kept in the browser."],
+    ], [1.2, 5])
+    d.steps([
+        "Set the logins of your lab machines as environment variables in the terminal, then start `simtest ui`.",
+        "Plan a scenario, or open one from **Scenarios**, and check its steps.",
+        "Choose **Review and run**. The page connects to the target and shows what will happen, what is left out and why.",
+        "Type `RUN`. **Stop and clean up** ends the running step and cleans up the steps that ran. Ctrl-C in the terminal does "
+        "the same. Closing the browser tab doesn't stop a run.",
+    ])
+    d.p("Only this computer can open the pages: SimTest listens on 127.0.0.1, each link works once, and requests from other "
+        "websites are refused. Press Enter in the terminal for a new link. The pages load nothing from the internet.")
+    d.note("warn", "If an AI app can control your browser, don't let it use this page by itself. SimTest can't tell who typed "
+                   "RUN. Single tests, saved AI plans and tests that contact live malicious hosts run from the terminal only.")
+
     d.h2("Using SimTest from an AI app")
     d.p("`simtest mcp` lets an AI app such as Claude Desktop or Claude Code work with SimTest through the Model Context "
         "Protocol (MCP). You ask in plain words, the AI finds the tests and saves a plan, and you run it.")
@@ -877,6 +902,7 @@ simtest promote 5add499f                           # refused until every rule pa
         "explicit `confirm_...=yes` input.",
         "Tests that contact live malicious hosts need `--live-destinations`, and connecting needs its own confirmation.",
         "AI apps can search, plan and read results through `simtest mcp`, but no MCP tool runs a test.",
+        "The web interface is open only to this computer, and a run there also needs a person to type `RUN`.",
         "Tests stop only processes they started, restore settings exactly, and prove cleanup with `verify`.",
         "Destructive tests work only on data or disk images they create, and check that before writing.",
         "Tools are hash-pinned and come from your mirror; internet downloads are opt-in.",
@@ -909,7 +935,7 @@ def command_reference(d: Doc):
     parser = build_parser()
     sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     helps = {a.dest: a.help for a in sub._choices_actions}
-    order = ["help", "run", "list", "show", "scenario", "mcp", "validate", "lint-scripts", "deps", "feeds", "report", "navigator", "docs",
+    order = ["help", "run", "list", "show", "scenario", "ui", "mcp", "validate", "lint-scripts", "deps", "feeds", "report", "navigator", "docs",
              "coverage", "status", "import-art", "drafts", "promote", "sync-attack", "sync-art"]
 
     def examples(name):
@@ -1019,6 +1045,11 @@ FAQ = [
      "change the limit, in config/config.yaml. It takes effect without restarting the app."),
     ("'The test library changed after plan-... was made'",
      "A test in the plan was edited or removed, so it is no longer the one that was planned. Ask the AI app for a new plan."),
+    ("The browser page of simtest ui says the link was used or the session ended",
+     "Each link works once, and every start of SimTest needs a new one. Press Enter in the terminal where simtest ui "
+     "is running, and open the link it prints."),
+    ("simtest ui says it needs a terminal",
+     "It only starts where a person can type, so scripts and AI apps can't open it. Start it in a normal terminal window."),
     ("PowerShell tests fail or skip on Linux or macOS",
      "Local PowerShell tests are for Windows targets. Run them with --target against a Windows host over WinRM."),
     ("WinRM connection errors",
@@ -1060,7 +1091,7 @@ ENV_VARS = [
 FILES = [
     ["simulations/<T>/<T>.yaml", "The tests for one technique."],
     ["simulations/<T>/<T>.md", "Generated page: description and automated and manual procedures."],
-    ["scenarios/<name>.yaml", "Attack chains saved by simtest scenario create."],
+    ["scenarios/<name>.yaml", "Attack chains saved by simtest scenario create or simtest ui."],
     ["drafts/", "Imported ART tests awaiting review; never run."],
     ["deps/manifest.yaml", "Third-party tools: sources, SHA-256, licence, entrypoint."],
     ["config/config.yaml", "Your local configuration (git-ignored); start from config.example.yaml."],
@@ -1069,7 +1100,7 @@ FILES = [
     ["coverage/", "ATT&CK catalog, threat actors and malware, ART index, exclusions, validations, Navigator layers and coverage page."],
     ["COVERAGE.md", "Curation progress against Atomic Red Team."],
     ["schema/", "JSON Schemas for test files, scenarios and the tool manifest."],
-    ["runner/simtest/", "The Python runner (CLI: simtest)."],
+    ["runner/simtest/", "The Python runner (CLI: simtest). Its web interface is in ui/."],
     ["documents/", "These PDFs and build_docs.py, which rebuilds them."],
 ]
 

@@ -223,6 +223,23 @@ def cmd_requests(args, root, cfg) -> int:
     return 0
 
 
+def save_results(out_dir: Path, s: sc.Scenario, opts: RunOptions, target, started: datetime, results: list[dict],
+                 stopped: bool) -> dict:
+    """Write the reports of a finished chain. Returns the scenario part of the report."""
+    from . import cli
+
+    part = sc.report_part(s, results, stopped)
+    cli.write_reports(out_dir, {
+        "run_id": opts.run_id,
+        "started": started.isoformat(timespec="seconds"),
+        "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "target": target.name, "host": target.hostname, "os": target.os,
+        "max_risk": opts.max_risk, "profile": "prod-safe" if opts.prod_safe_only else "lab", "live_destinations": False,
+        "scenario": part,
+    }, results)
+    return part
+
+
 def cmd_run(args, root, cfg) -> int:
     from . import cli
 
@@ -256,20 +273,10 @@ def cmd_run(args, root, cfg) -> int:
     if changed:
         print("\nChanged values:\n" + changed)
         print("  Cleanup deletes what these values name, so they must not exist on the target yet.")
-    will_run = [x for x in s.runnable if x.number not in skipped]
-    notes = sc.warnings(s, skipped)
-    gaps = sum(1 for x in s.steps if not x.test)
-    if gaps:
-        notes.append(f"{gaps} step(s) are gaps: nothing runs for them")
-    destructive = [str(x.number) for x in will_run if x.test.safety["destructive"]]
-    if destructive:
-        notes.append(f"Marked destructive: step(s) {', '.join(destructive)}. Take a snapshot first")
-    unsafe = sum(1 for x in will_run if not x.test.safety["prod_safe"])
-    if unsafe:
-        notes.append(f"{unsafe} step(s) are not marked safe for production: use a lab machine")
-    notes.append("Nothing is cleaned up, so the machine stays changed" if args.no_cleanup else
-                 "Changes stay on the machine until the last step has run. Then cleanup runs, last step first, "
-                 "also if you press Ctrl-C")
+    will_run, notes = sc.before_start(s, skipped, not args.no_cleanup)
+    if not args.no_cleanup:
+        notes.append("Changes stay on the machine until the last step has run. Then cleanup runs, last step first, "
+                     "also if you press Ctrl-C")
     print("\nBefore you start:")
     for n in notes:
         print(textwrap.fill(n, 110, initial_indent="  - ", subsequent_indent="    "))
@@ -299,16 +306,7 @@ def cmd_run(args, root, cfg) -> int:
                     print(f"## {k}\n{v if isinstance(v, str) else chr(10).join(v)}")
         return 0
 
-    part = sc.report_part(s, results, stopped)
-    meta = {
-        "run_id": run_id,
-        "started": started.isoformat(timespec="seconds"),
-        "finished": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "target": target.name, "host": target.hostname, "os": target.os,
-        "max_risk": max_risk, "profile": args.profile, "live_destinations": False,
-        "scenario": part,
-    }
-    cli.write_reports(out_dir, meta, results)
+    part = save_results(out_dir, s, opts, target, started, results, stopped)
     print("\nThe chain:")
     for x in part["steps"]:
         print(f"  {x['number']:<4}{x['technique']:<11}{x['match']:<10}{x['outcome'] or 'GAP':<11}{x.get('test_name') or x['reason']}")

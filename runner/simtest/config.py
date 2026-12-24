@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import copy
+import json
 import os
+import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +85,58 @@ def load_config(root: Path, path: str | None = None) -> dict[str, Any]:
     cfg["runner"]["max_risk"] = max_risk
     cfg["_path"] = str(cfg_path) if cfg_path.is_file() else None
     return cfg
+
+
+def _edit(text: str, section: str, key: str, value: Any) -> str:
+    """text with section.key set, and every other line and comment as it was."""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if re.match(rf"{re.escape(section)}:\s*(\{{\s*\}}\s*)?(#.*)?$", line)), None)
+    if isinstance(value, dict):
+        entry = yaml.safe_dump({key: value}, sort_keys=False, allow_unicode=True).splitlines()
+    else:
+        entry = [f"{key}: {json.dumps(value, ensure_ascii=False)}"]
+    if start is None:
+        return "\n".join([*lines, *([""] if lines else []), f"{section}:", *("  " + x for x in entry)]) + "\n"
+    lines[start] = re.sub(r"\{\s*\}\s*", "", lines[start]).rstrip()
+    end = next((i for i in range(start + 1, len(lines)) if re.match(r"[^\s#]", lines[i])), len(lines))
+    child = next((m.group(1) for line in lines[start + 1:end] if (m := re.match(r"(\s+)[^\s#]", line))), "  ")
+    for i in range(start + 1, end):
+        old = re.match(rf"{child}{re.escape(key)}:(\s*(?:\"[^\"]*\"|'[^']*'|[^\s#\"'][^#]*?|))(\s+#.*)?$", lines[i])
+        if old and len(entry) == 1:
+            comment = old.group(2) or ""
+            # Keep the comments of neighbouring lines in one column where there is room.
+            width = len(lines[i]) - len(comment.lstrip()) if comment else 0
+            line = child + entry[0]
+            lines[i] = line + " " * max(2, width - len(line)) + comment.lstrip() if comment else line
+            return "\n".join(lines) + "\n"
+    lines[start + 1:start + 1] = [child + x for x in entry]
+    return "\n".join(lines) + "\n"
+
+
+def save_option(path: Path, section: str, key: str, value: Any) -> None:
+    """Set one option in the config file. Refused if anything else in it would change."""
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    try:
+        before = yaml.safe_load(text) or {}
+        wanted = copy.deepcopy(before)
+        wanted[section] = {**(wanted.get(section) or {}), key: value}
+        new = _edit(text, section, key, value)
+        same = yaml.safe_load(new) == wanted
+    except (yaml.YAMLError, TypeError, AttributeError):
+        same = False
+    if not same:
+        raise ConfigError(f"{section}.{key} could not be changed without touching other settings. Edit {path} by hand")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(new)
+        if path.is_file():
+            os.chmod(tmp, path.stat().st_mode & 0o777)
+        os.replace(tmp, path)
+    except OSError as exc:
+        Path(tmp).unlink(missing_ok=True)
+        raise ConfigError(f"cannot write {path} ({exc.strerror})") from None
 
 
 def secret(section: dict, key: str, required: bool = True) -> str | None:

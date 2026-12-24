@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -72,11 +73,16 @@ class RunOptions:
 
 class Runner:
     def __init__(self, target: Target, resolver: Resolver, options: RunOptions,
-                 log: Callable[[str], None] = print):
+                 log: Callable[[str], None] = print,
+                 on_event: Callable[[str, dict[str, Any]], None] | None = None):
         self.target = target
         self.resolver = resolver
         self.opt = options
         self.log = log
+        # Told about a chain's progress: ("start" | "done" | "cleaned", the step's result so far).
+        self.on_event = on_event or (lambda _kind, _result: None)
+        # Set from another thread to stop a chain, as Ctrl-C does in a terminal. The steps that ran are cleaned up.
+        self.stop = threading.Event()
         self._admin: bool | None = None
         self._admin_checked = False
         # Cleanups waiting for the end of a chain: (test name, result, cleanup). None outside a chain.
@@ -399,9 +405,15 @@ class Runner:
         self._waiting = []
         results: list[dict[str, Any]] = []
         stopped = False
+        self.target.stop = self.stop
         try:
             for i, (number, t, inputs) in enumerate(steps):
+                if self.stop.is_set():
+                    stopped = True
+                    self._not_reached(steps[i:], results)
+                    break
                 self.log(f"[step {number}] {t.technique} {t.name}")
+                self.on_event("start", {**self._base_result(t), "step": number})
                 queued = len(self._waiting)
                 try:
                     res = self.run_test(t, inputs)
@@ -413,17 +425,23 @@ class Runner:
                 res["step"] = number
                 results.append(res)
                 self.log(f"      -> {res['outcome']}" + (f" ({res['reason']})" if res["reason"] else ""))
+                self.on_event("done", res)
                 if stopped:
-                    self.log("\nStopped. The steps that ran are cleaned up now.")
                     if self.target.name != "local":
                         self.log(f"Check {self.target.name}: the command that was running there may not have stopped.")
-                    for later, x, _ in steps[i + 1:]:
-                        results.append({**self._base_result(x), "step": later, "outcome": SKIPPED,
-                                        "reason": "not reached: the chain was stopped"})
+                    self._not_reached(steps[i + 1:], results)
                     break
         finally:
+            self.target.stop = None   # from here on nothing may be cut short
             self._clean_up_chain()
         return results, stopped
+
+    def _not_reached(self, steps: list[tuple[int, TestCase, dict[str, str]]], results: list[dict[str, Any]]) -> None:
+        self.log("\nStopped. The steps that ran are cleaned up now.")
+        for number, t, _ in steps:
+            results.append({**self._base_result(t), "step": number, "outcome": SKIPPED,
+                            "reason": "not reached: the chain was stopped"})
+            self.on_event("done", results[-1])
 
     def _broken(self, t: TestCase, queued: int, reason: str) -> dict[str, Any]:
         """The result of a step that did not return. If its cleanup was queued, that entry holds its result."""
@@ -456,6 +474,7 @@ class Runner:
                 res["cleanup"] = f"failed ({exc})"
             waiting.pop()
             self.log(f"  {name}: {res['cleanup']}")
+            self.on_event("cleaned", res)
 
     def run_all(self, tests: list[TestCase]) -> list[dict[str, Any]]:
         results = []

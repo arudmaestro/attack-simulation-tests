@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import abc
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,6 +29,8 @@ class Target(abc.ABC):
     os: str  # windows | linux | macos
     hostname: str  # short host name, used in reports
     tools_dir: str
+    # When set by the runner, a target that can do so ends the running command as soon as the event is set.
+    stop: threading.Event | None = None
 
     @abc.abstractmethod
     def run(self, shell: str, command: str, timeout: int = 300, env: dict[str, str] | None = None,

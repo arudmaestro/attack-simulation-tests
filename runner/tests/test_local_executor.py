@@ -1,5 +1,6 @@
 """The local executor must never hang on a test, whatever the test leaves running."""
 import os
+import threading
 import time
 
 import pytest
@@ -81,9 +82,20 @@ def test_only_windows_shells_get_windows_tools_first(monkeypatch, target_os, she
     target = _target()
     target.os = target_os
     monkeypatch.setattr(target, "_argv", lambda shell, script: [shell])
-    monkeypatch.setattr(target, "_run_group", lambda argv, timeout, env: seen.update(env))
+    monkeypatch.setattr(target, "_run_group", lambda argv, timeout, env, stop=None: seen.update(env))
     monkeypatch.setenv("PATH", GIT_BASH_PATH)
     monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
     target.run(shell, "whoami /all")
     assert (seen["PATH"].split(";")[:5] == WINDOWS_TOOLS) is first
     assert first or seen["PATH"] == GIT_BASH_PATH
+
+
+def test_a_stop_from_another_thread_ends_the_command_and_what_it_started():
+    target = LocalTarget()
+    target.stop = threading.Event()
+    shell, command = ("powershell", "Start-Sleep 30") if os.name == "nt" else ("sh", "sleep 30 & sleep 30; wait")
+    threading.Timer(0.5, target.stop.set).start()
+    began = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        target.run(shell, command)
+    assert time.monotonic() - began < 15

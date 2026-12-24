@@ -57,6 +57,7 @@ def freeze(out: Path, work: Path) -> None:
         str(ROOT / "packaging" / "entry.py"), "--name", "simtest", "--onedir", "--console", "--noupx", "--noconfirm",
         "--clean", "--log-level", "WARN", "--paths", str(ROOT / "runner"),
         "--add-data", f"{ROOT / 'runner' / 'simtest' / 'scripts'}{os.pathsep}simtest/scripts",
+        "--add-data", f"{ROOT / 'runner' / 'simtest' / 'ui' / 'static'}{os.pathsep}simtest/ui/static",
         "--collect-submodules", "simtest", "--collect-submodules", "pypsrp", "--collect-submodules", "spnego",
         "--copy-metadata", "mcp", "--copy-metadata", "opentelemetry-api",
         "--exclude-module", "tkinter", "--exclude-module", "pytest", "--exclude-module", "setuptools",
@@ -155,6 +156,12 @@ def smoke_test(archive: Path, version: str) -> None:
                 raise SystemExit(f"smoke test failed: simtest {' '.join(args)} (exit {r.returncode})\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
             print(f"  ok  simtest {' '.join(args)}")
         try_mcp(exe, tmp, env)
+        # A build has no terminal, so the web interface refuses to start. It checks first that its pages are there.
+        r = subprocess.run([str(exe), "ui"], cwd=tmp, env=env, capture_output=True, text=True, errors="replace",
+                           stdin=subprocess.DEVNULL)
+        if r.returncode != 2 or "needs a terminal" not in r.stderr:
+            raise SystemExit(f"smoke test failed: simtest ui (exit {r.returncode})\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}")
+        print("  ok  simtest ui")
 
 
 def make_archive(app: Path, dist: Path, system: str) -> Path:
