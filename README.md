@@ -29,6 +29,7 @@ PDF guides are in [documents/](documents/):
 - [GUI User Guide](documents/SimTest-GUI-User-Guide.pdf): using SimTest in your browser, with screenshots: set up a lab machine, plan a scenario, run it and read the results.
 - [User Guide](documents/SimTest-User-Guide.pdf): concepts, configuration, remote targets, tools, reports, coverage, writing tests and the safety model.
 - [Help Reference](documents/SimTest-Help-Reference.pdf): every command and option, outcomes, skip reasons, exit codes, the test file format, troubleshooting and a glossary.
+- [Architecture Design](documents/SimTest-Architecture-Design.pdf): components, data flow, network flow, how runs are approved, security design and design decisions, with diagrams.
 
 They are generated from the repository, so their numbers and command reference stay current. Rebuild them after changes with `pip install -e ".[docs]"` and `python documents/build_docs.py`.
 
@@ -52,7 +53,7 @@ scenarios/<name>.yaml                      Attack chains built with `simtest sce
 coverage/                                  ATT&CK catalog, threat actors and malware, ART index, exclusions, lab validations, priorities
 coverage/attack-coverage-*.json            Generated: ATT&CK Navigator coverage layers (all, Windows, Linux, macOS, cloud, containers)
 coverage/README.md                         Generated: the coverage layers with Open in Navigator links, by tactic, and the gaps
-documents/                                 PDF guides, their screenshots, and build_docs.py that generates the PDFs
+documents/                                 PDF guides, their screenshots, and the scripts that generate the PDFs and diagrams
 screenshots/                               Design images of the web interface, drawn with sample data before it was built, in dark and light
 COVERAGE.md                                Generated: curation state of every ATT&CK technique
 schema/test.schema.json                   The format every simulation file must follow

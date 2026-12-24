@@ -18,7 +18,7 @@ from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "runner"))
+sys.path[:0] = [str(ROOT / "runner"), str(ROOT / "documents")]
 
 from reportlab import rl_config  # noqa: E402
 from reportlab.lib import colors  # noqa: E402
@@ -30,6 +30,8 @@ from reportlab.lib.utils import ImageReader  # noqa: E402
 from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Frame, Image, KeepTogether, NextPageTemplate,  # noqa: E402
                                 PageBreak, PageTemplate, Paragraph, Preformatted, Spacer, Table, TableStyle)
 from reportlab.platypus.tableofcontents import TableOfContents  # noqa: E402
+
+import architecture_doc  # noqa: E402
 
 from simtest import __version__  # noqa: E402
 from simtest.loader import load_all, load_manifest  # noqa: E402
@@ -186,6 +188,13 @@ class Doc:
         self.figures = getattr(self, "figures", 0) + 1
         text = Paragraph(fmt(f"**Figure {self.figures}.** {caption}"), S["caption"])
         self.story.append(KeepTogether([Spacer(1, 3), t, Spacer(1, 4), text]))
+
+    def diagram(self, drawing, caption):
+        """A drawing from architecture_figures.py, numbered like a picture."""
+        self.figures = getattr(self, "figures", 0) + 1
+        drawing.hAlign = "CENTER"
+        text = Paragraph(fmt(f"**Figure {self.figures}.** {caption}"), S["caption"])
+        self.story.append(KeepTogether([Spacer(1, 4), drawing, Spacer(1, 6), text]))
 
     def spacer(self, h=6):
         self.story.append(Spacer(1, h))
@@ -1514,6 +1523,9 @@ def main():
     build(OUT / "SimTest-Help-Reference.pdf", help_reference(), "Help Reference",
           "Every command and option, outcomes and skip reasons, exit codes, the test file format, troubleshooting, "
           "environment variables and a glossary.")
+    build(OUT / "SimTest-Architecture-Design.pdf", architecture_doc.write(Doc("SimTest"), F), "Architecture Design",
+          "How SimTest is built: components, data model, data flow, network flow, how tests run and are approved, "
+          "security design, and the decisions behind it.")
 
 
 if __name__ == "__main__":

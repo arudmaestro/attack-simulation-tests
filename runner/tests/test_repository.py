@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 
 import yaml
 
@@ -100,3 +101,16 @@ def test_lint_catches_placeholder_swallowed_by_yaml_comment(repo_root, tmp_path)
     assert n == 1
     (tmp_path / "simulations/T1053.005/T1053.005.yaml").write_text(broken)
     assert any("swallowed as YAML comments" in p for p in lint(tmp_path))
+
+
+def test_architecture_document_names_every_module(repo_root):
+    """The design document must not name files that are gone, or stay silent about a new part of the program."""
+    text = "".join((repo_root / "documents" / f"architecture_{part}.py").read_text(encoding="utf-8") for part in ("doc", "figures"))
+    text = text.replace("\\n", " ")
+    package = repo_root / "runner" / "simtest"
+    modules = {p.name for p in package.rglob("*.py") if p.parent.name != "scripts"}
+    named = set(re.findall(r"\b([a-z_]+\.py)\b", text)) - {"build_docs.py"}
+    assert named <= modules
+    helpers = {"__init__.py", "base.py", "local.py", "ssh.py", "winrm.py", "config.py", "errors.py", "packaged.py",
+               "substitute.py", "terminal.py"}  # small parts that the document describes without naming the file
+    assert modules - helpers <= named
