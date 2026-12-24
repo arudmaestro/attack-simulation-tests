@@ -26,6 +26,7 @@ Each test ends in one of these outcomes:
 PDF guides are in [documents/](documents/):
 
 - [Quick Start Guide](documents/SimTest-Quick-Start-Guide.pdf): install, first runs, reading the report, running against a lab VM.
+- [GUI User Guide](documents/SimTest-GUI-User-Guide.pdf): using SimTest in your browser, with screenshots: set up a lab machine, plan a scenario, run it and read the results.
 - [User Guide](documents/SimTest-User-Guide.pdf): concepts, configuration, remote targets, tools, reports, coverage, writing tests and the safety model.
 - [Help Reference](documents/SimTest-Help-Reference.pdf): every command and option, outcomes, skip reasons, exit codes, the test file format, troubleshooting and a glossary.
 
@@ -51,7 +52,8 @@ scenarios/<name>.yaml                      Attack chains built with `simtest sce
 coverage/                                  ATT&CK catalog, threat actors and malware, ART index, exclusions, lab validations, priorities
 coverage/attack-coverage-*.json            Generated: ATT&CK Navigator coverage layers (all, Windows, Linux, macOS, cloud, containers)
 coverage/README.md                         Generated: the coverage layers with Open in Navigator links, by tactic, and the gaps
-documents/                                 PDF Quick Start Guide, User Guide and Help Reference, and build_docs.py that generates them
+documents/                                 PDF guides, their screenshots, and build_docs.py that generates the PDFs
+screenshots/                               Design images of the web interface, drawn with sample data before it was built, in dark and light
 COVERAGE.md                                Generated: curation state of every ATT&CK technique
 schema/test.schema.json                   The format every simulation file must follow
 schema/manifest.schema.json               The format of deps/manifest.yaml
@@ -158,7 +160,13 @@ Override any input argument with `--arg name=value`, for example `--arg dump_fil
 simtest ui
 ```
 
-This opens a local web page that does most of what the commands do, in a dark or light theme:
+This opens a local web page that does most of what the commands do, in a dark or light theme. The [GUI User Guide](documents/SimTest-GUI-User-Guide.pdf) explains every page with screenshots.
+
+![A scenario in SimTest: the stages of the attack, the test for each step with its match label, and one step the AI marked as a guess](documents/screenshots/scenario.png)
+
+![The results of a run in the dark theme: eight tests got through, one was blocked, one step is a gap, and what to look for in the SIEM](documents/screenshots/results-dark.png)
+
+*The real pages with sample data. The lab machine, the report and the results are made up.*
 
 | Page | What you can do |
 |---|---|

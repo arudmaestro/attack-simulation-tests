@@ -1,10 +1,11 @@
-"""Build the SimTest PDF documentation: Quick Start Guide, User Guide and Help Reference.
+"""Build the SimTest PDF documentation: Quick Start Guide, GUI User Guide, User Guide and Help Reference.
 
     pip install reportlab
     python documents/build_docs.py
 
 Counts (tests, techniques, tools, coverage) are read from the repository when the PDFs are built, so rebuild
-after adding tests. The command reference is written from the CLI's own options.
+after adding tests. The command reference is written from the CLI's own options. The pictures in documents/screenshots are
+taken from the real pages with sample data; take them again when a page changes.
 """
 
 from __future__ import annotations
@@ -19,18 +20,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "runner"))
 
+from reportlab import rl_config  # noqa: E402
 from reportlab.lib import colors  # noqa: E402
 from reportlab.lib.enums import TA_CENTER  # noqa: E402
 from reportlab.lib.pagesizes import A4  # noqa: E402
 from reportlab.lib.styles import ParagraphStyle  # noqa: E402
 from reportlab.lib.units import cm, mm  # noqa: E402
-from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Frame, KeepTogether, NextPageTemplate,  # noqa: E402
+from reportlab.lib.utils import ImageReader  # noqa: E402
+from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Frame, Image, KeepTogether, NextPageTemplate,  # noqa: E402
                                 PageBreak, PageTemplate, Paragraph, Preformatted, Spacer, Table, TableStyle)
 from reportlab.platypus.tableofcontents import TableOfContents  # noqa: E402
 
 from simtest import __version__  # noqa: E402
 from simtest.loader import load_all, load_manifest  # noqa: E402
 
+rl_config.useA85 = 0   # store pictures as plain bytes, which makes the file a fifth smaller
 OUT = ROOT / "documents"
 NAVY = colors.HexColor("#1F3A5F")
 TEAL = colors.HexColor("#2B6CB0")
@@ -58,6 +62,8 @@ S = {
                          spaceAfter=3),
     "bullet": ParagraphStyle("bullet", fontName="Helvetica", fontSize=9.6, leading=13.4, textColor=INK, leftIndent=14,
                              bulletIndent=4, spaceAfter=2.5),
+    "caption": ParagraphStyle("caption", fontName="Helvetica", fontSize=8.4, leading=11.2, textColor=MUTED,
+                              alignment=TA_CENTER, spaceAfter=10),
     "code": ParagraphStyle("code", fontName="Courier", fontSize=8.3, leading=10.6, textColor=INK),
     "title": ParagraphStyle("title", fontName="Helvetica-Bold", fontSize=34, leading=40, textColor=NAVY),
     "subtitle": ParagraphStyle("subtitle", fontName="Helvetica", fontSize=17, leading=22, textColor=TEAL),
@@ -87,9 +93,10 @@ class Doc:
         p = Paragraph(fmt(text), S["h1"]); p.toc_level = 0
         self.story.append(p)
 
-    def h2(self, text):
+    def h2(self, text, room=3.2):
+        """room: start a new page if fewer centimetres are left, such as when a picture follows."""
         p = Paragraph(fmt(text), S["h2"]); p.toc_level = 1
-        self.story.append(CondPageBreak(3.2 * cm))
+        self.story.append(CondPageBreak(room * cm))
         self.story.append(p)
 
     def h3(self, text):
@@ -167,6 +174,18 @@ class Doc:
         t.setStyle(TableStyle(style))
         self.story.append(t)
         self.story.append(Spacer(1, 9))
+
+    def figure(self, name, caption, width=1.0):
+        """A picture from documents/screenshots with a thin frame. width is a share of the text width."""
+        path = OUT / "screenshots" / f"{name}.png"
+        w, h = ImageReader(str(path)).getSize()
+        picture = Image(str(path), WIDTH * width, WIDTH * width * h / w)
+        t = Table([[picture]], colWidths=[WIDTH * width], hAlign="CENTER")
+        t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, LINE)] + [
+            (side, (0, 0), (-1, -1), 0) for side in ("LEFTPADDING", "RIGHTPADDING", "TOPPADDING", "BOTTOMPADDING")]))
+        self.figures = getattr(self, "figures", 0) + 1
+        text = Paragraph(fmt(f"**Figure {self.figures}.** {caption}"), S["caption"])
+        self.story.append(KeepTogether([Spacer(1, 3), t, Spacer(1, 4), text]))
 
     def spacer(self, h=6):
         self.story.append(Spacer(1, h))
@@ -730,7 +749,8 @@ simtest scenario requests                               # what the library is mi
         "your risk limit are listed as skipped.")
 
     d.h2("Using SimTest in your browser")
-    d.p("`simtest ui` opens a local web page that does most of what the commands do. Keep the terminal open while you use it.")
+    d.p("`simtest ui` opens a local web page that does most of what the commands do. Keep the terminal open while you use it. "
+        "The **GUI User Guide** shows every page with pictures.")
     d.table(["Page", "What you can do"], [
         ["New scenario", "Find a threat actor, malware or campaign, and plan an attack chain from it."],
         ["Scenarios", "See the chain with its gaps, swap or remove tests, change names, ask for a new test."],
@@ -1249,12 +1269,244 @@ def help_reference() -> Doc:
     return d
 
 
+# ====================================================================== GUI User Guide
+def gui_guide() -> Doc:
+    d = Doc("SimTest")
+    d.h1("1. Start SimTest in your browser", new_page=False)
+    d.p("SimTest has a web interface for planning attack scenarios, running them on a lab machine and reading the results. "
+        "It runs on your own computer, and nobody else can open it. You need a terminal only to start it.")
+    d.steps([
+        "Open a terminal: PowerShell on Windows, Terminal on Linux or macOS.",
+        "Go to the SimTest folder and start it:",
+    ])
+    d.code("""
+simtest ui              # installed with Python
+.\\simtest ui            # standalone package on Windows
+./simtest ui            # standalone package on Linux or macOS
+""")
+    d.p("Your browser opens the start page. **Keep the terminal open**, because SimTest closes with it.")
+    d.table(["To", "Do this in the terminal"], [
+        ["Open the page again, or in another browser", "Press Enter and open the new link. Each link works once."],
+        ["Start without opening a browser", "Use `simtest ui --no-browser`. It prints the link only."],
+        ["Stop SimTest", "Press Ctrl-C. If a run is going, SimTest stops it and cleans up first."],
+    ], [2.4, 4])
+    d.note("danger", "These tests run real attack commands. Use a lab machine that you are allowed to test. The target "
+                     "**This machine** is the computer SimTest runs on.")
+    d.h2("The pages")
+    d.table(["Page", "What it is for", "Chapter"], [
+        ["New scenario", "Plan an attack from a threat actor, malware or campaign", "3"],
+        ["Plan with AI", "Plan from your own words or a threat report, or have a run explained", "4"],
+        ["Scenarios", "Open, check and change the attacks you planned", "3"],
+        ["Runs", "Watch a run and read its results", "5"],
+        ["Test library", "Search all tests and pick your own", "6"],
+        ["Coverage", "See which ATT&CK techniques have tests", "6"],
+        ["Settings", "Risk limit, lab machines, tools, AI chat and theme", "2"],
+    ], [1.3, 4.6, 0.8])
+    d.p("The menu on the left also shows the **target**, which is the machine that tests run on, and your **risk limit**.")
+    d.p("**About the pictures:** they show the real pages with sample data. The lab machines, the threat report, the AI's "
+        "answer and the run results are made up.")
+
+    d.h1("2. Set up a lab machine")
+    d.p("You can skip this chapter if you only want to plan, or if SimTest runs on the lab machine itself. If you installed "
+        "SimTest with Python, remote machines need its extras: `pip install -e \".[all]\"`.")
+    d.h2("Set the login")
+    d.p("For a Windows machine, set its login in the terminal **before** you start SimTest. The names of the variables are up "
+        "to you. These are the ones SimTest suggests:")
+    d.code("""
+# PowerShell
+$env:SIMTEST_WINRM_USER = 'LAB\\purple'
+$env:SIMTEST_WINRM_PASS = '...'
+# Linux or macOS
+export SIMTEST_WINRM_USER='LAB\\purple' SIMTEST_WINRM_PASS='...'
+""")
+    d.p("A Linux or macOS machine uses SSH with a key file or your SSH agent, so it needs no password here.")
+    d.h2("Add the machine")
+    d.steps([
+        "Start `simtest ui`, open **Settings** and choose **Add target**.",
+        "Give the machine a name, choose the connection and enter its address. For Windows, enter the **names** of the two "
+        "variables, never the password itself.",
+        "Choose **Test** next to the machine. SimTest connects, and shows its system and whether it has admin rights there.",
+    ])
+    d.figure("add-target", "Adding a Windows lab machine. The fields hold the names of the variables, not the login.", 0.45)
+    d.h2("Settings", room=13)
+    d.figure("settings", "Settings are saved in config/config.yaml on your computer. Passwords and keys are never stored there.")
+    d.table(["Setting", "What it does"], [
+        ["Risk limit", "Tests above it are left out of every run. Start with Low or Medium."],
+        ["Download tools from the internet", "Some tests need a third-party tool. Off: their steps are skipped, unless the tool is "
+                                             "already there. On: SimTest downloads it and checks its fingerprint."],
+        ["Tool mirror", "A shared folder or internal web address with the tools, for networks without internet."],
+        ["AI chat, Model", "Turns **Plan with AI** on and chooses the Claude model."],
+        ["Share command output with AI", "Off by default. Output can hold private data."],
+        ["Theme", "Light, dark, or the same as your system. It is kept in this browser."],
+    ], [2, 4.4])
+
+    d.h1("3. Plan a scenario")
+    d.p("A scenario is a chain of tests that follows an attack from its first step to its last. Planning runs nothing.")
+    d.h2("From a threat actor or malware")
+    d.steps([
+        "Open **New scenario** and type a name, such as Akira, APT29 or QakBot. Other names of a group work too.",
+        "Choose the threat in the list. The names and techniques come from MITRE ATT&CK.",
+        "Choose the system of the machine you will test, and how many steps you want at most. Then choose **Plan scenario**.",
+    ])
+    d.figure("find-threat", "New scenario: the threats that match, with the number of techniques MITRE lists for each.", 0.86)
+    d.figure("plan-dialog", "Choosing the system and the number of steps.", 0.5)
+    d.note("note", "SimTest copies an attacker's techniques with tests from its own library. It never uses the real malware.")
+    d.h2("Check the steps")
+    d.p("The line at the top shows the stages of the attack. A dashed circle or a small dot marks a stage where something "
+        "can't run. Choose a step in the list to see, on the right, what the attacker did and why this test was chosen.")
+    d.figure("akira", "A scenario planned from the Akira ransomware group.")
+    d.p("Each step has a label that says how closely the test matches the real attack:")
+    d.table(["Label", "Meaning"], [
+        ["Exact", "The test does what the source describes."],
+        ["Adjusted", "The same test with some values changed, such as a file name."],
+        ["Close", "The same technique, done in a different way. Most steps are Close, because MITRE often says what an "
+                  "attacker did, but not how."],
+        ["Gap", "There is no suitable test, so nothing runs for this step."],
+        ["Guess", "The AI wasn't sure that the threat report describes this technique (chapter 4)."],
+        ["Picked by you", "You chose this test yourself."],
+        ["Above limit", "The test is above your risk limit, so it won't run."],
+    ], [1.2, 5])
+    d.p("To change a step, choose it and use the buttons on the right. Changes are saved at once.")
+    d.table(["Button", "What it does"], [
+        ["Use, under Other tests that fit", "Swaps the test for another one. For a gap, tests for related techniques may be offered."],
+        ["Change values", "Changes names such as a file or task name. Use names that don't exist on the target yet, because "
+                          "cleanup deletes what they name. Few tests allow this."],
+        ["Mark as exact, Mark as close", "Corrects the label after you compared the test with the source."],
+        ["Leave as gap", "Takes the test out but keeps the step, so the report shows that it wasn't tested."],
+        ["Request a new test", "Notes what is missing. `simtest scenario requests` lists what your scenarios need most."],
+        ["Remove step", "Takes the step out of the scenario."],
+    ], [2, 4.4])
+    d.h2("Your saved scenarios")
+    d.p("**Scenarios** lists every scenario with the outcome of its last run. Each one is a file in the `scenarios` folder.")
+    d.figure("scenarios", "Saved scenarios.", 0.86)
+
+    d.h1("4. Plan with AI")
+    d.p("The AI chat plans scenarios from your own words or from a threat report. It is off until you turn it on, and "
+        "everything else works without it. It uses Claude, an AI model from Anthropic.")
+    d.h2("Turn it on")
+    d.steps([
+        "With Python, install the extra: `pip install -e \".[ai]\"`. The standalone packages include it from "
+        "0.1.0-preview.3 on.",
+        "Sign in, in a terminal: `ant auth login`. You need a Claude Console account with credits, which is separate from a "
+        "claude.ai account. To install ant, see platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart. Or set "
+        "`ANTHROPIC_API_KEY` before you start SimTest. Never paste a key into the chat.",
+        "Open **Plan with AI**, read what leaves your computer, and choose **Turn on AI chat**.",
+    ])
+    d.figure("chat-setup", "What you agree to before the chat is turned on.", 0.66)
+    d.note("warn", "Your messages, the reports you attach, and the tests, scenarios, target names and results the AI looks up go "
+                   "to Anthropic, which charges your account. Don't send a report you may not share outside your organization.")
+    d.h2("Plan from a threat report")
+    d.steps([
+        "Paste the report into the message field, or choose **Attach report**. Only text works, so copy the text out of a "
+        "PDF or Word file first.",
+        "Say what you want, for example: \"Plan a scenario from this report\". Then choose **Send**.",
+        "Choose **Open scenario** in the answer.",
+    ])
+    d.figure("chat", "A scenario planned from a pasted report. The answer lists the gap and the guess to check.", 0.79)
+    d.p("In the scenario, every step shows the sentence of the report behind it. For a **Guess**, read the sentence. Choose "
+        "**It fits** if it describes the technique, or **Remove step** if it doesn't.")
+    d.figure("scenario", "The step the AI wasn't sure about, with the sentence from the report.", 0.79)
+    d.h2("Other things to ask")
+    d.bullets([
+        "\"Plan a scenario for Akira on Windows and explain the gaps\"",
+        "\"Which low-risk tests do we have for credential access on Linux?\"",
+        "\"What got through in my last run, and what should I look for in the SIEM?\" The **Explain with AI** button on a "
+        "run's results asks this for you to send.",
+    ])
+    d.p("The AI can't run tests, write commands, change settings or see logins. It can miss a technique or misread a sentence, "
+        "so check what it plans. The conversation is kept only while SimTest runs.")
+
+    d.h1("5. Run a scenario and read the results")
+    d.h2("Review and run")
+    d.steps([
+        "Open the scenario and choose **Review and run**. SimTest connects to the target and checks what can run there.",
+        "Check the target, the risk and the notes. **Left out** lists the steps that won't run, and why.",
+        "If the page asks for values only you can give, enter them and choose **Use these values**. Steps without their value "
+        "are skipped. Values are kept in the report, so don't use real logins.",
+        "Type `RUN` in capital letters and choose **Start run**.",
+    ])
+    d.figure("review", "Nothing starts until you type RUN. The approval counts once, for 15 minutes, and only for what is shown.", 0.5)
+    d.note("tip", "Tell your SOC before a run, and take a snapshot of the lab machine first. Then alerts aren't a surprise and "
+                  "you can always go back.")
+    d.h2("Watch the run")
+    d.p("The circles change color as the attack moves on, and a step's output appears when the step ends. **Stop and clean up** "
+        "ends the running step, skips the rest and cleans up the steps that ran. On a remote machine, SimTest first waits "
+        "until the running command ends. Closing the browser tab doesn't stop a run.")
+    d.figure("live", "A run in progress. One step was blocked, and the list on the right shows what will be cleaned up.", 0.76)
+    d.p("Cleanup starts after the last step and goes from the last step back to the first.")
+    d.h2("Read the results")
+    d.figure("results", "Results of a run, with what to look for in your SIEM.", 0.76)
+    d.table(["Result", "Meaning", "What to do"], [
+        ["Got through", "The attack step worked.", "Look for an alert. If there is none, you found a detection gap."],
+        ["Blocked", "A security control stopped it.", "Check that the control also raised an alert."],
+        ["Failed", "The command failed for another reason.", "Read the error. This isn't proof of a block."],
+        ["Skipped", "The step didn't run.", "Read the reason, such as missing admin rights or a missing tool."],
+        ["Gap", "There was no test to run.", "Treat this technique as not tested."],
+    ], [1.1, 2.4, 3.3])
+    d.p("SimTest knows that a test ran, not whether an alert fired, so compare the results with your SIEM or EDR. Choose a "
+        "step to see its command, its output and the reason for its result.")
+    d.figure("blocked-step", "A blocked step with the message that shows the block.", 0.8)
+    d.note("danger", "If a step says **Not cleaned up**, check the target yourself. SimTest couldn't confirm that everything the "
+                     "test made is gone.")
+    d.h2("The report")
+    d.p("**Open report** shows the full report to share with your team. The same report is saved as `report.html` in the "
+        "run's folder under `results`. It can hold command output, so check it before you send it to others.")
+    d.figure("report", "The report of a run.", 0.7)
+    d.p("**Runs** lists all finished runs, including those you started in the terminal.")
+
+    d.h1("6. Find tests and check coverage")
+    d.h2("Test library")
+    d.p(f"The library has {F['tests']:,} tests. Search by technique ID or by words, and use the filters for system, risk and "
+        "tactic. **Safe for production** shows only tests that are marked as safe outside a lab.")
+    d.figure("library", "Searching the library. The right side shows what the chosen test does, its commands and its cleanup.", 0.72)
+    d.p("To make your own scenario, tick the tests you want and choose **Add to a scenario**. All tests in a scenario must run "
+        "on the same system.")
+    d.h2("Coverage")
+    d.p(f"One square is one ATT&CK technique, and a darker color means more tests. {F['techniques']} techniques have a test. "
+        "Choose a tactic to see its techniques, with and without tests, or choose a system at the top. **Save Navigator "
+        "layer** saves the map for MITRE's ATT&CK Navigator.")
+    d.figure("coverage", "ATT&CK coverage by tactic.", 0.72)
+
+    d.h1("7. Dark theme, safety and problems")
+    d.h2("Dark theme")
+    d.p("Choose **Dark** or **Match system** under **Settings**, **Theme**.")
+    d.figure("scenario-dark", "The same scenario in the dark theme.", 0.52)
+    d.h2("How the page keeps you safe")
+    d.bullets([
+        "**Only this computer** can open the page. Links work once, and requests from other websites are refused.",
+        "**Nothing starts by itself.** Every run needs a person who types RUN, and only one runs at a time.",
+        "**Nothing leaves your computer** except what the AI chat sends, the connection to your target, tool downloads if you "
+        "allow them, and what the tests themselves do.",
+        "**Some things stay in the terminal:** single tests, saved AI plans and tests that contact live malicious hosts.",
+    ])
+    d.note("warn", "If an AI app can control your browser, don't let it use this page by itself. SimTest can't tell who typed RUN.")
+    d.h2("If something doesn't work")
+    d.table(["Problem", "What to do"], [
+        ["The page says the link was used, or asks for a new one", "Press Enter in the terminal and open the new link."],
+        ["No connection to SimTest", "Check that the terminal is still open. If it was closed during a run, check the target for "
+                                     "what is left, then start `simtest ui` again."],
+        ["\"simtest ui needs a terminal\"", "Start it yourself in a terminal window, not from a script or a scheduled job."],
+        ["Not ready to run: the scenario is for another system", "Choose a target with the right system, or plan the scenario "
+                                                                "again for your system."],
+        ["A target shows Not ready", "Its login variables aren't set. Stop SimTest, set them in the same terminal and start it "
+                                     "again."],
+        ["Many steps are skipped", "Open **Left out** before the run. Common reasons are the risk limit, missing admin rights "
+                                   "and tools that aren't available."],
+        ["The AI chat can't sign in", "Run `ant auth login` in a terminal, or set `ANTHROPIC_API_KEY` and start SimTest again."],
+    ], [2.3, 4])
+    d.p("For everything else, see the User Guide and the Help Reference, or run `simtest help browser`.")
+    return d
+
+
 # ====================================================================== main
 def main():
     OUT.mkdir(exist_ok=True)
     build(OUT / "SimTest-Quick-Start-Guide.pdf", quick_start(), "Quick Start Guide",
           "Install SimTest, run your first attack simulations, read the report and run against a lab VM, "
           "in a few pages.", with_toc=False)
+    build(OUT / "SimTest-GUI-User-Guide.pdf", gui_guide(), "GUI User Guide",
+          "How to use SimTest in your browser, with pictures: set up a lab machine, plan a scenario, run it and read "
+          "the results.")
     build(OUT / "SimTest-User-Guide.pdf", user_guide(), "User Guide",
           "Concepts, configuration, remote targets, running tests, third-party tools, reports, ATT&CK coverage, "
           "writing tests and the safety model.")
