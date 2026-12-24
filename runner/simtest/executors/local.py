@@ -125,18 +125,26 @@ class LocalTarget(Target):
         kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if windows else {"start_new_session": True}
         proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, errors="replace", env=env, **kwargs)
-        try:
-            out, err = proc.communicate(timeout=timeout)
-            return ExecResult(proc.returncode, out, err)
-        except subprocess.TimeoutExpired:
+
+        def kill_group() -> None:
             if windows:
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
             else:
                 import signal
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
                     pass
+
+        try:
+            out, err = proc.communicate(timeout=timeout)
+            return ExecResult(proc.returncode, out, err)
+        except KeyboardInterrupt:
+            # The group does not get the terminal's Ctrl-C, so the test would carry on during its own cleanup.
+            kill_group()
+            raise
+        except subprocess.TimeoutExpired:
+            kill_group()
             try:
                 out, err = proc.communicate(timeout=10)
             except subprocess.TimeoutExpired:

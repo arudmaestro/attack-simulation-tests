@@ -37,6 +37,13 @@ EXAMPLES: dict[str, list[tuple[str, str]]] = {
         ("simtest run -t T1003.001 --target win10-lab --max-risk high", "run on a host from your config"),
         ("simtest run --plan plan-20270115-1a2b3c4d", "run a plan from your AI app"),
     ],
+    "scenario": [
+        ("simtest scenario threats lockbit", "find a group or malware in MITRE ATT&CK"),
+        ("simtest scenario create Akira", "build an attack chain from what MITRE knows about it"),
+        ("simtest scenario show akira-windows --step 20", "why a test was chosen, and other choices"),
+        ("simtest scenario run akira-windows --dry-run", "print the commands; run nothing"),
+        ("simtest scenario run akira-windows --target win10-lab", "run the chain (asks you to type RUN)"),
+    ],
     "mcp": [("simtest mcp", "print the setup steps for your AI app")],
     "report": [
         ("simtest report results/simtest-20261221T075925Z-839121", "rebuild report.html for an earlier run"),
@@ -81,6 +88,7 @@ MAINTAIN = "Maintain the test library"
 # Commands by purpose, in the order the overview and the PDF show them.
 GROUPS: list[tuple[str, list[str]]] = [
     ("Find and run tests", ["list", "show", "run"]),
+    ("Copy a threat", ["scenario"]),
     ("Reports", ["report", "navigator"]),
     ("Tools and threat feed", ["deps", "feeds"]),
     ("AI apps", ["mcp"]),
@@ -170,6 +178,28 @@ TOPICS: dict[str, tuple[str, list]] = {
         "For a network without internet, make a bundle, unzip it there and set deps.mirror in config/config.yaml "
         "to that folder:",
         [("simtest deps bundle --platform windows -o bundles/windows.zip", "")],
+    ]),
+    "chains": ("run an attack chain that copies a threat actor or malware", [
+        "A scenario is a list of steps in the order of an attack. SimTest builds it from MITRE ATT&CK's data about a "
+        "threat, using only tests from the library. It copies techniques, not the real malware.",
+        "1. Find the threat and build a scenario. It is saved in the scenarios folder:",
+        [("simtest scenario threats akira", ""), ("simtest scenario create Akira --platform windows", "")],
+        "2. Check it. Every step says how closely its test copies the attacker:",
+        {"exact": "the test uses the tool, command or registry key that MITRE's text names",
+         "adjusted": "the same test, with some values changed for this step",
+         "close": "the same technique, done in a different way",
+         "gap": "no suitable test, so nothing runs for this step"},
+        "The labels are set automatically from MITRE's text, so check them. For one step's reasons and other tests:",
+        [("simtest scenario show akira-windows --step 20", "")],
+        "3. Change a step if you know better: another test, another name for a file or task, or a request for a new test:",
+        [("simtest scenario edit akira-windows 20 --test 882af75f", ""),
+         ("simtest scenario edit akira-windows 18 --request \"download files from a lab SharePoint site\"", ""),
+         ("simtest scenario requests", "")],
+        "4. Run it. Changes stay on the machine until the last step, as in a real attack. Then cleanup runs, last step "
+        "first. It also runs if you press Ctrl-C:",
+        [("simtest scenario run akira-windows --target win10-lab", "")],
+        "A scenario file cannot contain commands, hosts, logins or confirmations. Tests that need those say so, and you "
+        "give them with --arg when you run it.",
     ]),
     "ai": ("use SimTest from an AI app such as Claude Desktop", [
         "Ask for tests in plain words. The AI finds them and saves a plan, you run the plan, and the AI explains the "

@@ -47,13 +47,15 @@ Per-platform layers (Windows, Linux, macOS, cloud, containers), coverage by tact
 simulations/<Txxxx.yyy>/<Txxxx.yyy>.yaml   The tests: one file per technique, one or more tests per file
 simulations/<Txxxx.yyy>/<Txxxx.yyy>.md     Generated page: description, and automated and manual procedure for every test
 drafts/<Txxxx.yyy>/<Txxxx.yyy>.yaml        Imported ART tests awaiting review. Never run, never documented
-coverage/                                  ATT&CK catalog, ART index, exclusions, lab validations, priorities
+scenarios/<name>.yaml                      Attack chains built with `simtest scenario create`: which tests, in which order, and why
+coverage/                                  ATT&CK catalog, threat actors and malware, ART index, exclusions, lab validations, priorities
 coverage/attack-coverage-*.json            Generated: ATT&CK Navigator coverage layers (all, Windows, Linux, macOS, cloud, containers)
 coverage/README.md                         Generated: the coverage layers with Open in Navigator links, by tactic, and the gaps
 documents/                                 PDF Quick Start Guide, User Guide and Help Reference, and build_docs.py that generates them
 COVERAGE.md                                Generated: curation state of every ATT&CK technique
 schema/test.schema.json                   The format every simulation file must follow
 schema/manifest.schema.json               The format of deps/manifest.yaml
+schema/scenario.schema.json               The format of a scenario file
 deps/manifest.yaml                        Third-party tools: sources, pinned sha256, entrypoint
 config/config.example.yaml                Tool cache and mirror, threat feed settings, AI app settings, and remote targets
 runner/simtest/                           The Python runner (CLI: simtest)
@@ -148,6 +150,33 @@ Override any input argument with `--arg name=value`, for example `--arg dump_fil
 **Manual tests** (`shell: manual`), such as dumping LSASS from Task Manager, are skipped by default. Add `--include-manual` and the runner shows each step, waits for you to press Enter (or `b` if it was blocked, `s` to skip), then runs the cleanup and verify commands automatically.
 
 **Tests that print secrets or private data** (Mimikatz, pypykatz, keychain and browser dumps, the macOS TCC permission list) are marked `sensitive_output: true`. The runner never stores or prints their output; the report records only its length. They still pass or fail on whether credentials were actually read.
+
+## Run an attack chain
+
+A **scenario** is a list of tests in the order of an attack. SimTest builds one from what MITRE ATT&CK records about a threat actor, malware or campaign. It copies the attacker's techniques, not the real malware.
+
+```bash
+simtest scenario threats akira                               # find the threat
+simtest scenario create Akira --platform windows             # build scenarios/akira-windows.yaml
+simtest scenario show akira-windows --step 20                # why this test, and other choices
+simtest scenario run akira-windows --dry-run                 # print the commands; run nothing
+simtest scenario run akira-windows --target win10-lab        # run it, after you type RUN
+```
+
+Every step says how closely its test copies the attacker:
+
+| Label | Meaning |
+|---|---|
+| `exact` | The test uses the tool, command or registry key that MITRE's text names |
+| `adjusted` | The same test, with some values changed for this step |
+| `close` | The same technique, done in a different way |
+| `gap` | No suitable test, so nothing runs for this step |
+
+**Check the labels before you rely on them.** They are set automatically from MITRE's text, and most steps are `close`, because MITRE often says what an attacker did but not how. `simtest scenario edit` changes a step: another test, another name for a file or task, a related technique you accept yourself, or a request for a new test. `simtest scenario requests` lists what the library is missing, most needed first.
+
+**During a run**, changes stay on the machine until the last step, as in a real attack. Then cleanup runs, last step first. Ctrl-C stops the chain and cleans up what ran; a second Ctrl-C during cleanup leaves the rest, and the report says what may remain. On a remote machine, the command that was running may carry on until it ends, so check that machine. Timed shutdown tests are always undone at once. The report shows how far the attack got and where it was first blocked.
+
+**Limits:** a scenario runs on one machine, uses only tests from the library (never drafts), and can't contain commands, hosts, logins or confirmations. Tests that need those say so, and you give them with `--arg`. Tests above your risk limit are listed as skipped. There is no `-y`: a person always types `RUN`.
 
 ## Use SimTest from an AI app
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -25,6 +26,7 @@ from .loader import TestCase
 
 CATALOG = Path("coverage") / "attack-techniques.json"
 ART_INDEX = Path("coverage") / "art-index.json"
+THREATS = Path("coverage") / "threats.json"
 EXCLUSIONS = Path("coverage") / "art-exclusions.yaml"
 VALIDATIONS = Path("coverage") / "validations.yaml"
 PRIORITIES = Path("coverage") / "priorities.yaml"
@@ -60,6 +62,10 @@ def _read_json(root: Path, rel: Path) -> dict | None:
 
 def load_catalog(root: Path) -> dict | None:
     return _read_json(root, CATALOG)
+
+
+def load_threats(root: Path) -> dict | None:
+    return _read_json(root, THREATS)
 
 
 def load_art_index(root: Path) -> dict | None:
@@ -137,6 +143,73 @@ def parse_stix(bundle: dict) -> dict:
     }
 
 
+THREAT_TYPES = {"intrusion-set": "group", "malware": "malware", "tool": "tool", "campaign": "campaign"}
+_SOFTWARE_LINK = re.compile(r"\]\(https?://attack\.mitre\.org/software/(S\d{4})")
+
+
+def _attack_id(obj: dict) -> str | None:
+    return next((r.get("external_id") for r in obj.get("external_references", [])
+                 if r.get("source_name") == "mitre-attack"), None)
+
+
+def _plain_text(text: str | None) -> str:
+    """MITRE's descriptions without citations and link targets, on one line."""
+    text = re.sub(r"\(Citation:[^)]*\)", "", text or "")
+    text = re.sub(r"\[([^\]]+)\]\(https?://[^)]*\)", r"\1", text)
+    text = re.sub(r"</?code>", "`", text)
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
+
+
+def parse_threats(bundle: dict) -> dict:
+    """Groups, campaigns and software from MITRE's STIX bundle, with how each one uses each technique."""
+    known = parse_stix(bundle)
+    live = {o["id"]: o for o in bundle.get("objects", [])
+            if o.get("id") and not o.get("revoked") and not o.get("x_mitre_deprecated")}
+    threats: dict[str, dict] = {}
+    for obj in live.values():
+        tid = _attack_id(obj)
+        if obj.get("type") in THREAT_TYPES and tid:
+            names = obj.get("aliases") or obj.get("x_mitre_aliases") or []
+            threats[tid] = {
+                "name": obj["name"], "type": THREAT_TYPES[obj["type"]],
+                "aliases": [a for a in names if a != obj["name"]],
+                "description": re.split(r"(?<=[a-z0-9)\"]\.) ", _plain_text(obj.get("description")))[0],
+                "platforms": sorted(obj.get("x_mitre_platforms") or []),
+                "software": [], "techniques": {}, "named_tools": {},
+            }
+    for rel in live.values():
+        if rel.get("type") != "relationship" or rel.get("relationship_type") != "uses":
+            continue
+        source, target = live.get(rel.get("source_ref")), live.get(rel.get("target_ref"))
+        if not source or not target:
+            continue
+        a, b = _attack_id(source), _attack_id(target)
+        if a not in threats:
+            continue
+        if b in threats:
+            threats[a]["software"].append(b)
+        elif b in known["techniques"]:
+            threats[a]["techniques"][b] = _plain_text(rel.get("description"))
+            tools = sorted(set(_SOFTWARE_LINK.findall(rel.get("description") or "")) - {a})
+            if tools:
+                threats[a]["named_tools"][b] = tools
+    for t in threats.values():
+        t["software"] = sorted(set(t["software"]))
+        t["techniques"] = dict(sorted(t["techniques"].items()))
+        t["named_tools"] = dict(sorted(t["named_tools"].items()))
+    return {"attack_version": known["attack_version"], "threats": dict(sorted(threats.items()))}
+
+
+def write_threats(root: Path, catalog: dict) -> None:
+    """One line per threat keeps the file small and its changes readable."""
+    rows = ",\n".join(f"{json.dumps(k)}: {json.dumps(v, ensure_ascii=False, separators=(',', ':'))}"
+                      for k, v in catalog["threats"].items())
+    out = root / THREATS
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(f'{{"attack_version": {json.dumps(catalog["attack_version"])}, "threats": {{\n{rows}\n}}}}\n',
+                   encoding="utf-8")
+
+
 def sync_attack(root: Path, stix_path: Path) -> dict:
     bundle = json.loads(stix_path.read_text(encoding="utf-8"))
     catalog = parse_stix(bundle)
@@ -145,6 +218,7 @@ def sync_attack(root: Path, stix_path: Path) -> dict:
     out = root / CATALOG
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(catalog, indent=1) + "\n", encoding="utf-8")
+    write_threats(root, parse_threats(bundle))
     return catalog
 
 

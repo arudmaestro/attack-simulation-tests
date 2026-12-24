@@ -363,6 +363,8 @@ simtest run --target ubuntu-lab -t T1053.003
         "**Record lab validation** with `--record-validation` when a test worked and cleaned up.",
         "**Test against live C2 servers** from a lab host, after telling your SOC: `simtest feeds fetch`, then "
         "`simtest run -t T1071.004 --live-destinations`. Read User Guide chapter 4 first.",
+        "**Copy a threat actor or malware** with an attack chain: `simtest scenario create Akira`, then "
+        "`simtest scenario run akira-windows --dry-run`. See User Guide chapter 4.",
         "**Ask an AI app to plan runs for you**: `simtest mcp` prints the setup steps. You still approve every run. See "
         "User Guide chapter 4.",
         "**Track coverage** in `coverage/README.md` and the ATT&CK Navigator layers.",
@@ -378,6 +380,9 @@ simtest run --target ubuntu-lab -t T1053.003
         ["Preview commands", "`simtest run -t T1059.001 --dry-run`"],
         ["Run production-safe tests", "`simtest run --profile prod-safe --max-risk low`"],
         ["Run on a lab VM", "`simtest run --target win10-lab -t T1082`"],
+        ["Find a threat actor or malware", "`simtest scenario threats akira`"],
+        ["Build an attack chain", "`simtest scenario create Akira --platform windows`"],
+        ["Run an attack chain", "`simtest scenario run akira-windows --target win10-lab`"],
         ["Set up an AI app", "`simtest mcp`"],
         ["Run an AI app's plan", "`simtest run --plan <plan-id>`"],
         ["Override an input", "`simtest run -t T1003.001 --arg dump_file=C:\\Temp\\x.dmp`"],
@@ -598,7 +603,7 @@ simtest --version
     d.bullets([
         "`simtest help <command>`, such as `simtest help run`, shows a command's options and examples.",
         "`simtest help <topic>` opens a short guide: `start`, `select`, `safety`, `remote`, `results`, `tools`, "
-        "`ai` or `problems`.",
+        "`chains`, `ai` or `problems`.",
     ])
     d.h2("Selecting tests")
     d.p("`list`, `run`, `docs`, `navigator` and the `deps` commands share the same selection options; combine them "
@@ -676,6 +681,45 @@ simtest run -t T1571 --live-destinations --arg confirm_live_connections=yes    #
     d.note("warn", "Tell your SOC first and use an authorised lab host: these tests should raise real alerts, and the "
                    "servers see your public address. No data is sent and nothing is downloaded. The feed (C2IntelFeeds) "
                    "is licensed CC BY-NC-SA 4.0, for non-commercial use.")
+
+    d.h2("Running an attack chain")
+    d.p("A **scenario** is a list of tests in the order of an attack. SimTest builds one from what MITRE ATT&CK records "
+        "about a threat actor, malware or campaign. It copies the attacker's techniques, not the real malware.")
+    d.code("""
+simtest scenario threats akira                          # find the threat
+simtest scenario create Akira --platform windows        # build scenarios/akira-windows.yaml
+simtest scenario show akira-windows --step 20           # why this test, and other choices
+simtest scenario run akira-windows --dry-run            # print the commands; run nothing
+simtest scenario run akira-windows --target win10-lab   # run it, after you type RUN
+""")
+    d.table(["Label", "What it means"], [
+        ["Exact", "The test uses the tool, command or registry key that MITRE's text names."],
+        ["Adjusted", "The same test, with some values changed for this step."],
+        ["Close", "The same technique, done in a different way."],
+        ["Gap", "No suitable test, so nothing runs for this step."],
+    ], [1.2, 5])
+    d.note("warn", "Check the labels before you rely on them. They are set automatically from MITRE's text. Most steps are "
+                   "Close, because MITRE often says what an attacker did but not how.")
+    d.p("Change a step when you know better. A step can use another test, another name for a file or task that the test "
+        "creates, or a related technique that you accept yourself. You can also ask for a new test:")
+    d.code("""
+simtest scenario edit akira-windows 20 --test 882af75f
+simtest scenario edit akira-windows 18 --request "download files from a lab SharePoint site"
+simtest scenario requests                               # what the library is missing, most needed first
+""")
+    d.steps([
+        "**Before the run**, SimTest shows every step, changed value, gap and skipped step, and warns when a step builds on "
+        "one that won't run. You type `RUN`; there is no `-y`.",
+        "**During the run**, changes stay on the machine until the last step, as in a real attack. Timed shutdown tests are "
+        "the exception: they are undone at once.",
+        "**After the last step**, cleanup runs, last step first. Ctrl-C stops the chain and cleans up what ran. A second "
+        "Ctrl-C during cleanup leaves the rest, and the report says what may remain. On a remote machine, the command that "
+        "was running may carry on until it ends, so check that machine.",
+        "**The report** shows the chain, how far the attack got and where it was first blocked.",
+    ])
+    d.p("A scenario runs on one machine and uses only tests from the library, never drafts. Its file can't contain "
+        "commands, hosts, logins or confirmations. Tests that need those say so, and you give them with `--arg`. Tests above "
+        "your risk limit are listed as skipped.")
 
     d.h2("Using SimTest from an AI app")
     d.p("`simtest mcp` lets an AI app such as Claude Desktop or Claude Code work with SimTest through the Model Context "
@@ -865,7 +909,7 @@ def command_reference(d: Doc):
     parser = build_parser()
     sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     helps = {a.dest: a.help for a in sub._choices_actions}
-    order = ["help", "run", "list", "show", "mcp", "validate", "lint-scripts", "deps", "feeds", "report", "navigator", "docs",
+    order = ["help", "run", "list", "show", "scenario", "mcp", "validate", "lint-scripts", "deps", "feeds", "report", "navigator", "docs",
              "coverage", "status", "import-art", "drafts", "promote", "sync-attack", "sync-art"]
 
     def examples(name):
@@ -895,12 +939,13 @@ def command_reference(d: Doc):
         p = sub.choices[name]
         d.h2(f"simtest {name}")
         d.p(fmt_sentence(helps.get(name, "")))
-        if name == "deps":
+        if name in ("deps", "scenario"):
             dsub = next(a for a in p._actions if isinstance(a, argparse._SubParsersAction))
             dhelps = {a.dest: a.help for a in dsub._choices_actions}
-            for dname in ("check", "fetch", "pin", "bundle"):
-                d.h3(f"simtest deps {dname}: {dhelps.get(dname, '')}")
-                d.table(["Option", "Description"], options(dsub.choices[dname]), [2.2, 4])
+            for dname, dp in dsub.choices.items():
+                d.h3(f"simtest {name} {dname}: {dhelps.get(dname, '')}")
+                if options(dp):
+                    d.table(["Option", "Description"], options(dp), [2.2, 4])
             d.code(examples(name))
             continue
         if name == "feeds":
@@ -927,6 +972,7 @@ SKIP_REASONS = [
     ["risk high is above the maximum (medium)", "The test's risk is above the allowed maximum.",
      "Use --max-risk high or runner.max_risk: high on lab hosts."],
     ["not marked prod_safe (profile prod-safe)", "You chose --profile prod-safe.", "Use --profile lab on a lab host."],
+    ["not reached: the chain was stopped", "A scenario was stopped before this step.", "Run the scenario again."],
     ["contacts live malicious hosts", "The test is off by default.", "Add --live-destinations, after telling the SOC."],
     ["threat feed: ...", "No feed downloaded, or it is too old.", "Run simtest feeds fetch."],
     ["manual test: run with --include-manual", "It's a guided test.", "Add --include-manual."],
@@ -1014,14 +1060,15 @@ ENV_VARS = [
 FILES = [
     ["simulations/<T>/<T>.yaml", "The tests for one technique."],
     ["simulations/<T>/<T>.md", "Generated page: description and automated and manual procedures."],
+    ["scenarios/<name>.yaml", "Attack chains saved by simtest scenario create."],
     ["drafts/", "Imported ART tests awaiting review; never run."],
     ["deps/manifest.yaml", "Third-party tools: sources, SHA-256, licence, entrypoint."],
     ["config/config.yaml", "Your local configuration (git-ignored); start from config.example.yaml."],
     ["results/<run_id>/", "Reports of each run (git-ignored)."],
     ["results/plans/", "Plans saved by AI apps through simtest mcp (git-ignored)."],
-    ["coverage/", "ATT&CK catalog, ART index, exclusions, validations, Navigator layers and coverage page."],
+    ["coverage/", "ATT&CK catalog, threat actors and malware, ART index, exclusions, validations, Navigator layers and coverage page."],
     ["COVERAGE.md", "Curation progress against Atomic Red Team."],
-    ["schema/", "JSON Schemas for test files and the tool manifest."],
+    ["schema/", "JSON Schemas for test files, scenarios and the tool manifest."],
     ["runner/simtest/", "The Python runner (CLI: simtest)."],
     ["documents/", "These PDFs and build_docs.py, which rebuilds them."],
 ]
@@ -1039,6 +1086,7 @@ GLOSSARY = [
     ["Lab validated", "A test with a recorded successful lab run for its current content."],
     ["Live destination", "A server that is malicious today, taken from the threat feed for one run."],
     ["MCP", "Model Context Protocol, the standard that AI apps use to work with other software."],
+    ["Scenario", "An attack chain: tests in order, each labelled Exact, Adjusted, Close or Gap."],
     ["Plan", "A list of tests and a target that an AI app proposes and a person runs with --plan."],
     ["Navigator layer", "A JSON file that colours techniques in MITRE's ATT&CK Navigator."],
 ]
@@ -1094,7 +1142,8 @@ def help_reference() -> Doc:
         ["execute *", "shell (sh, bash, powershell, cmd, manual), command, optional timeout_seconds."],
         ["sensitive_output", "true: output is never stored or shown."],
         ["success_criteria *", "What success looks like; execute must fail otherwise."],
-        ["cleanup *", "shell, command, optional verify and after_restore."],
+        ["cleanup *", "shell, command, optional verify, after_restore, and immediate (true: undo at once, even in a "
+                      "scenario)."],
         ["analyst_notes *", "triage and false_positives."],
         ["references", "Must include the technique's ATT&CK page."],
     ], [1.8, 4.6])

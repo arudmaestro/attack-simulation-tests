@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SimTest scenario",
+  "description": "An ordered attack chain made of existing tests. It cannot contain commands.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "platform", "steps"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,59}$"},
+    "title": {"type": "string", "minLength": 3, "maxLength": 120},
+    "description": {"type": "string", "maxLength": 2000},
+    "source": {"type": "string", "description": "Where the chain comes from, for example MITRE ATT&CK v20.1.", "maxLength": 300},
+    "threats": {
+      "description": "ATT&CK IDs of the groups, campaigns or software this copies.",
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[GSC][0-9]{4}$"}
+    },
+    "platform": {"enum": ["windows", "linux", "macos"]},
+    "steps": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/$defs/step"}},
+    "left_out": {
+      "description": "Techniques of the threat that are not in the chain, and why.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["technique", "reason"],
+        "properties": {
+          "technique": {"$ref": "#/$defs/technique"},
+          "name": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "technique": {"type": "string", "pattern": "^T[0-9]{4}(\\.[0-9]{3})?$"},
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["technique", "match"],
+      "properties": {
+        "technique": {"$ref": "#/$defs/technique"},
+        "name": {"type": "string", "description": "Name of the technique, for readers."},
+        "tactic": {"type": "string"},
+        "procedure": {"type": "string", "description": "What the attacker did, in the source's words."},
+        "from": {"type": "string", "description": "The ATT&CK ID the procedure comes from."},
+        "match": {
+          "description": "exact: same procedure. adjusted: same test with changed values. close: same technique, different procedure. gap: nothing runs.",
+          "enum": ["exact", "adjusted", "close", "gap"]
+        },
+        "why": {"type": "string", "description": "What the label is based on, or why there is no test."},
+        "test": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "test_name": {"type": "string", "description": "Name of the test, for readers."},
+        "note": {"type": "string"},
+        "inputs": {
+          "description": "Changed input values for this step only. Names and file names, never commands, hosts, logins or confirmations.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"type": ["string", "integer", "number"]}
+        },
+        "accept_related": {
+          "description": "A person accepted a test for a related technique. Such a step is always close.",
+          "const": true
+        },
+        "needs": {
+          "description": "Techniques of earlier steps this step builds on.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/technique"}
+        },
+        "request": {"type": "string", "description": "What a new test for this step should do.", "minLength": 5, "maxLength": 1000}
+      }
+    }
+  }
+}

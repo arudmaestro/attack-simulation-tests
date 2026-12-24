@@ -79,6 +79,8 @@ class Runner:
         self.log = log
         self._admin: bool | None = None
         self._admin_checked = False
+        # Cleanups waiting for the end of a chain: (test name, result, cleanup). None outside a chain.
+        self._waiting: list[tuple[str, dict[str, Any], Callable[[], str]]] | None = None
 
     # ------------------------------------------------------------------ helpers
     def _is_admin(self) -> bool | None:
@@ -114,8 +116,8 @@ class Runner:
             return "needs admin/root on the target"
         return None
 
-    def _args(self, t: TestCase) -> dict[str, str]:
-        args = t.defaults()
+    def _args(self, t: TestCase, inputs: dict[str, str] | None = None) -> dict[str, str]:
+        args = {**t.defaults(), **(inputs or {})}
         for key, value in self.opt.arg_overrides.items():
             if key in args:
                 args[key] = value
@@ -189,14 +191,15 @@ class Runner:
             res["reason"] = f"inconclusive: {text}; {why}"
 
     # ------------------------------------------------------------------ main
-    def run_test(self, t: TestCase) -> dict[str, Any]:
+    def run_test(self, t: TestCase, inputs: dict[str, str] | None = None) -> dict[str, Any]:
+        """Run one test. inputs replace its default values for this run of it only; --arg values win over both."""
         res = self._base_result(t)
         reason = self._skip_reason(t)
         if reason:
             res.update(outcome=SKIPPED, reason=reason)
             return res
 
-        args = self._args(t)
+        args = self._args(t, inputs)
         tool_paths: dict[str, str] = {}
         chosen: list[dict[str, str]] = []
         if t.feeds:
@@ -296,12 +299,22 @@ class Runner:
                 return res
             res["registry_snapshot"] = snapshot
 
+        def finish() -> str:
+            return self._clean_up(cleanup_shell, cleanup, verify, after_restore, snapshot, env, elevate)
+
+        # In a chain the cleanup is queued before the test starts, so that it also runs if the test is interrupted.
+        # Some tests are only harmless because they are undone at once (a scheduled shutdown): those never wait.
+        waits = self._waiting is not None and not t.data["cleanup"].get("immediate")
+        if self._waiting is not None:
+            self._waiting.append((t.name, res, finish))
+
         start = datetime.now(timezone.utc)
         if shell == "manual":
             answer = self.opt.manual_prompt(t.name, execute, self.target.describe())
             end = datetime.now(timezone.utc)
             res.update(start=_iso(start), end=_iso(end))
             if answer == "skip":
+                self._forget(res)
                 res.update(outcome=SKIPPED, reason="manual test skipped by the operator")
                 return res
             if answer == "blocked":
@@ -312,6 +325,7 @@ class Runner:
             try:
                 out = self.target.run(shell, execute, timeout=timeout, env=env, elevate=elevate)
             except TargetError as exc:
+                self._forget(res)
                 res.update(outcome=SKIPPED, reason=str(exc))
                 return res
             end = datetime.now(timezone.utc)
@@ -338,31 +352,110 @@ class Runner:
                 res["stderr"] = f"[not stored: {len(out.stderr)} characters]" if out.stderr else ""
 
         # Cleanup -----------------------------------------------------------
-        if not self.opt.cleanup:
-            res["cleanup"] = "skipped (--no-cleanup)" + (
-                "; registry snapshot kept in report.json (registry_snapshot)" if snapshot else "")
-        elif cleanup_shell == "manual":
-            res["cleanup"] = "manual: follow the cleanup steps by hand"
+        if waits:
+            res["cleanup"] = "waiting for the end of the chain"
         else:
-            c = self.target.run(cleanup_shell, cleanup, timeout=120, env=env, elevate=elevate)
-            reg_ok = True
-            if snapshot:
-                self.target.run("powershell", registry.restore_script(snapshot), timeout=120, elevate=elevate)
-                rv = self.target.run("powershell", registry.verify_script(snapshot), timeout=120, elevate=elevate)
-                reg_ok = rv.ok
-            if after_restore:
-                self.target.run(cleanup_shell, after_restore, timeout=300, env=env, elevate=elevate)
-            if not verify and not snapshot:
-                res["cleanup"] = "ran" if c.ok else f"failed (exit {c.exit_code})"
-            else:
-                v_ok = self.target.run(cleanup_shell, verify, timeout=60, env=env, elevate=elevate).ok if verify else True
-                if v_ok and reg_ok:
-                    res["cleanup"] = "verified"
-                elif not reg_ok:
-                    res["cleanup"] = "VERIFY FAILED: registry values were not restored (snapshot in report.json)"
-                else:
-                    res["cleanup"] = "VERIFY FAILED: artifacts may remain"
+            res["cleanup"] = finish()
+            self._forget(res)
         return res
+
+    def _forget(self, res: dict[str, Any]) -> None:
+        """Take a test's cleanup out of the queue, because it ran already or there is nothing to clean."""
+        if self._waiting is not None:
+            self._waiting = [w for w in self._waiting if w[1] is not res]
+
+    def _clean_up(self, cleanup_shell: str, cleanup: str, verify: str, after_restore: str, snapshot: Any,
+                  env: dict[str, str], elevate: bool) -> str:
+        """Undo a test and check that it worked. Returns the cleanup state for the report."""
+        if not self.opt.cleanup:
+            return "skipped (--no-cleanup)" + (
+                "; registry snapshot kept in report.json (registry_snapshot)" if snapshot else "")
+        if cleanup_shell == "manual":
+            return "manual: follow the cleanup steps by hand"
+        c = self.target.run(cleanup_shell, cleanup, timeout=120, env=env, elevate=elevate)
+        reg_ok = True
+        if snapshot:
+            self.target.run("powershell", registry.restore_script(snapshot), timeout=120, elevate=elevate)
+            rv = self.target.run("powershell", registry.verify_script(snapshot), timeout=120, elevate=elevate)
+            reg_ok = rv.ok
+        if after_restore:
+            self.target.run(cleanup_shell, after_restore, timeout=300, env=env, elevate=elevate)
+        if not verify and not snapshot:
+            return "ran" if c.ok else f"failed (exit {c.exit_code})"
+        v_ok = self.target.run(cleanup_shell, verify, timeout=60, env=env, elevate=elevate).ok if verify else True
+        if v_ok and reg_ok:
+            return "verified"
+        if not reg_ok:
+            return "VERIFY FAILED: registry values were not restored (snapshot in report.json)"
+        return "VERIFY FAILED: artifacts may remain"
+
+    # ------------------------------------------------------------------ chains
+    def run_chain(self, steps: list[tuple[int, TestCase, dict[str, str]]]) -> tuple[list[dict[str, Any]], bool]:
+        """Run (number, test, inputs) in order, leave everything in place until the last one, then clean up in
+        reverse order. Cleanup also runs when a step crashes or the user stops the chain.
+
+        Returns (results, whether the chain was stopped early).
+        """
+        self._waiting = []
+        results: list[dict[str, Any]] = []
+        stopped = False
+        try:
+            for i, (number, t, inputs) in enumerate(steps):
+                self.log(f"[step {number}] {t.technique} {t.name}")
+                queued = len(self._waiting)
+                try:
+                    res = self.run_test(t, inputs)
+                except KeyboardInterrupt:
+                    stopped = True
+                    res = self._broken(t, queued, "stopped by the user while it ran")
+                except Exception as exc:  # noqa: BLE001 - whatever happens, the earlier steps must still be cleaned up
+                    res = self._broken(t, queued, f"the runner could not finish this step: {exc}")
+                res["step"] = number
+                results.append(res)
+                self.log(f"      -> {res['outcome']}" + (f" ({res['reason']})" if res["reason"] else ""))
+                if stopped:
+                    self.log("\nStopped. The steps that ran are cleaned up now.")
+                    if self.target.name != "local":
+                        self.log(f"Check {self.target.name}: the command that was running there may not have stopped.")
+                    for later, x, _ in steps[i + 1:]:
+                        results.append({**self._base_result(x), "step": later, "outcome": SKIPPED,
+                                        "reason": "not reached: the chain was stopped"})
+                    break
+        finally:
+            self._clean_up_chain()
+        return results, stopped
+
+    def _broken(self, t: TestCase, queued: int, reason: str) -> dict[str, Any]:
+        """The result of a step that did not return. If its cleanup was queued, that entry holds its result."""
+        waiting = self._waiting or []
+        res = waiting[queued][1] if len(waiting) > queued else self._base_result(t)
+        res.update(outcome=FAILED, reason=reason, end=_iso(datetime.now(timezone.utc)))
+        if t.data.get("sensitive_output"):
+            res.update(stdout="", stderr="")
+        return res
+
+    def _clean_up_chain(self) -> None:
+        waiting, self._waiting = self._waiting or [], None
+        if waiting:
+            self.log(f"\nCleaning up {len(waiting)} step(s), last one first:")
+        interrupted = False
+        while waiting:
+            name, res, finish = waiting[-1]
+            try:
+                res["cleanup"] = finish()
+            except KeyboardInterrupt:
+                if not interrupted:   # an extra Ctrl-C is easily pressed by habit: ask for a second one
+                    interrupted = True
+                    self.log("  Cleanup is still running. Press Ctrl-C again to leave the rest on the target.")
+                    continue
+                for _, left, _ in waiting:
+                    left["cleanup"] = "VERIFY FAILED: cleanup was stopped by the user"
+                self.log(f"  Stopped: {len(waiting)} step(s) were not cleaned up. The report lists them.")
+                return
+            except Exception as exc:  # noqa: BLE001 - one failed cleanup must not stop the others
+                res["cleanup"] = f"failed ({exc})"
+            waiting.pop()
+            self.log(f"  {name}: {res['cleanup']}")
 
     def run_all(self, tests: list[TestCase]) -> list[dict[str, Any]]:
         results = []

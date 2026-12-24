@@ -8,7 +8,7 @@ import textwrap
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__
+from . import __version__, scenario_cli
 from .clihelp import add_examples, show_help
 from .config import ConfigError, find_root, load_config
 from .deps import DependencyError, Resolver
@@ -19,6 +19,7 @@ from .art import ImportError_
 from .coverage import CoverageError
 from .loader import SimulationError, filter_tests, lint, load_all, load_manifest, load_raw
 from .htmlreport import write_html
+from .scenario import ScenarioError, check_all
 from .reporters import (navigator_coverage, navigator_from_results, read_json, summary, write_csv, write_json,
                         write_navigator)
 
@@ -31,6 +32,28 @@ def _add_filters(p: argparse.ArgumentParser) -> None:
     g.add_argument("--platform", action="append", help="windows, linux, macos, ... (repeatable)")
     g.add_argument("--test-id", action="append", help="test GUID or its first characters (repeatable)")
     g.add_argument("--actor", action="append", help="ATT&CK group ID, e.g. G0010 (repeatable)")
+
+
+def _add_run_options(s: argparse.ArgumentParser) -> None:
+    """Options that `run` and `scenario run` share."""
+    s.add_argument("--target", help="'local' or a target name from config (default: local)")
+    s.add_argument("--max-risk", choices=["low", "medium", "high"],
+                   help="skip tests above this risk (default: runner.max_risk in config, else medium)")
+    s.add_argument("--profile", choices=["lab", "prod-safe"], default="lab",
+                   help="prod-safe runs only tests marked prod_safe")
+    s.add_argument("--arg", action="append", metavar="NAME=VALUE", help="override an input argument (repeatable)")
+    s.add_argument("--dry-run", action="store_true", help="print the commands that would run; run nothing")
+    s.add_argument("--no-cleanup", action="store_true", help="leave artifacts in place (for analysts to inspect)")
+    s.add_argument("--no-deps", action="store_true", help="do not fetch tools; skip tests that need them")
+    s.add_argument("--include-manual", action="store_true",
+                   help="walk through manual tests step by step instead of skipping them")
+    s.add_argument("--install-prereqs", action="store_true",
+                   help="run a prerequisite's install step when its check fails (never used otherwise)")
+    s.add_argument("--mirror", help="override deps.mirror")
+    s.add_argument("--allow-internet", action="store_true", help="allow tool downloads from upstream URLs")
+    s.add_argument("--allow-unpinned", action="store_true", help="accept tools with no pinned sha256 (lab only)")
+    s.add_argument("--results-dir", help="where to write reports (default: results/)")
+    s.add_argument("--fail-on-failure", action="store_true", help="exit 3 if any test FAILED (for CI)")
 
 
 def _select(args, tests):
@@ -116,7 +139,13 @@ def cmd_validate(args, root, cfg) -> int:
             print(f"  - {p}")
         return 1
     tests = load_all(root)
+    scenarios, wrong = check_all(root, tests)
+    if wrong:
+        print("\n".join(wrong))
+        return 1
     print(f"OK: {len(tests)} tests in {len({t.technique for t in tests})} techniques passed schema and lint checks.")
+    if scenarios:
+        print(f"OK: {scenarios} scenario(s) passed.")
     return 0
 
 
@@ -290,6 +319,13 @@ def _planned(args, root, cfg):
     return load_plan(root, cfg, args.plan, load_all(root))
 
 
+def write_reports(out_dir: Path, meta: dict, results: list[dict]) -> None:
+    write_json(out_dir / "report.json", meta, results)
+    write_csv(out_dir / "report.csv", results)
+    write_navigator(out_dir / "navigator.json", navigator_from_results(results, meta["run_id"]))
+    write_html(out_dir / "report.html", read_json(out_dir / "report.json"))
+
+
 def cmd_run(args, root, cfg) -> int:
     plan = None
     if args.plan:
@@ -381,10 +417,7 @@ def cmd_run(args, root, cfg) -> int:
     }
     if plan:
         meta.update(plan_id=args.plan, plan_title=str(plan.get("title") or ""))
-    write_json(out_dir / "report.json", meta, results)
-    write_csv(out_dir / "report.csv", results)
-    write_navigator(out_dir / "navigator.json", navigator_from_results(results, run_id))
-    write_html(out_dir / "report.html", read_json(out_dir / "report.json"))
+    write_reports(out_dir, meta, results)
     print("\nResults:\n" + summary(results))
     print(f"\nReports: {out_dir}  (report.html, report.json, report.csv, navigator.json)")
     if args.record_validation:
@@ -448,7 +481,7 @@ def cmd_sync_attack(args, root, cfg) -> int:
     catalog = sync_attack(root, Path(args.stix))
     subs = sum(1 for t in catalog["techniques"].values() if t["is_subtechnique"])
     print(f"ATT&CK Enterprise v{catalog['attack_version']}: {len(catalog['techniques']) - subs} techniques, "
-          f"{subs} sub-techniques -> coverage/attack-techniques.json")
+          f"{subs} sub-techniques -> coverage/attack-techniques.json; groups, campaigns and software -> coverage/threats.json")
     return 0
 
 
@@ -676,30 +709,15 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("run", help="run simulations and clean up")
     _add_filters(s)
     s.add_argument("--plan", metavar="PLAN_ID", help="run a plan that an AI app saved through 'simtest mcp' (you still type RUN)")
-    s.add_argument("--target", help="'local' or a target name from config (default: local)")
-    s.add_argument("--max-risk", choices=["low", "medium", "high"],
-                   help="skip tests above this risk (default: runner.max_risk in config, else medium)")
-    s.add_argument("--profile", choices=["lab", "prod-safe"], default="lab",
-                   help="prod-safe runs only tests marked prod_safe")
-    s.add_argument("--arg", action="append", metavar="NAME=VALUE", help="override an input argument (repeatable)")
-    s.add_argument("--dry-run", action="store_true", help="print the commands that would run; run nothing")
-    s.add_argument("--no-cleanup", action="store_true", help="leave artifacts in place (for analysts to inspect)")
-    s.add_argument("--no-deps", action="store_true", help="do not fetch tools; skip tests that need them")
-    s.add_argument("--include-manual", action="store_true",
-                   help="walk through manual tests step by step instead of skipping them")
-    s.add_argument("--install-prereqs", action="store_true",
-                   help="run a prerequisite's install step when its check fails (never used otherwise)")
+    _add_run_options(s)
     s.add_argument("--live-destinations", action="store_true",
                    help="also run tests that contact live malicious hosts from the threat feed (tell your SOC first)")
     s.add_argument("--record-validation", action="store_true",
                    help="record tests that worked and cleaned up as lab-validated (coverage/validations.yaml)")
-    s.add_argument("--mirror", help="override deps.mirror")
-    s.add_argument("--allow-internet", action="store_true", help="allow tool downloads from upstream URLs")
-    s.add_argument("--allow-unpinned", action="store_true", help="accept tools with no pinned sha256 (lab only)")
-    s.add_argument("--results-dir", help="where to write reports (default: results/)")
-    s.add_argument("--fail-on-failure", action="store_true", help="exit 3 if any test FAILED (for CI)")
     s.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
     s.set_defaults(func=cmd_run)
+
+    scenario_cli.add_parser(sub, _add_run_options)
 
     s = sub.add_parser("mcp", help="let an AI app find tests, plan runs and read results (run it once for the setup steps)")
     s.set_defaults(func=cmd_mcp)
@@ -710,7 +728,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--check", action="store_true", help="exit 1 if a page is missing or out of date (for CI)")
     s.set_defaults(func=cmd_docs)
 
-    s = sub.add_parser("sync-attack", help="refresh coverage/attack-techniques.json from MITRE's STIX bundle")
+    s = sub.add_parser("sync-attack", help="refresh the ATT&CK techniques and threats in coverage/ from MITRE's STIX bundle")
     s.add_argument("--stix", required=True, help="path to enterprise-attack.json from mitre-attack/attack-stix-data")
     s.set_defaults(func=cmd_sync_attack)
 
@@ -777,7 +795,7 @@ def main(argv: list[str] | None = None) -> int:
         cfg = load_config(root, args.config)
         return args.func(args, root, cfg)
     except (ConfigError, SimulationError, TargetError, DependencyError, CoverageError, ImportError_,
-            FeedError) as exc:
+            FeedError, ScenarioError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

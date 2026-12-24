@@ -44,6 +44,7 @@ tests:
         shutdown /s /t #{timeout} || exit /b 1
     success_criteria: shutdown accepts the scheduled shutdown (event 1074 is written).
     cleanup:
+      immediate: true
       shell: cmd
       command: shutdown /a
       verify: |
@@ -91,6 +92,7 @@ tests:
         shutdown /r /t #{timeout} || exit /b 1
     success_criteria: shutdown accepts the scheduled restart (event 1074 is written).
     cleanup:
+      immediate: true
       shell: cmd
       command: shutdown /a
       verify: |
@@ -141,6 +143,7 @@ tests:
         if [ "$(uname)" = "Darwin" ]; then pgrep -x shutdown >/dev/null || exit 1; else [ -f /run/systemd/shutdown/scheduled ] || pgrep -x shutdown >/dev/null || exit 1; fi
     success_criteria: The shutdown is accepted and pending.
     cleanup:
+      immediate: true
       shell: sh
       command: if [ "$(uname)" = "Darwin" ]; then sudo killall shutdown 2>/dev/null; else shutdown -c 2>/dev/null
         || pkill -x shutdown; fi; true
@@ -191,6 +194,7 @@ tests:
         if [ "$(uname)" = "Darwin" ]; then pgrep -x shutdown >/dev/null || exit 1; else [ -f /run/systemd/shutdown/scheduled ] || pgrep -x shutdown >/dev/null || exit 1; fi
     success_criteria: The shutdown is accepted and pending.
     cleanup:
+      immediate: true
       shell: sh
       command: if [ "$(uname)" = "Darwin" ]; then sudo killall shutdown 2>/dev/null; else shutdown -c 2>/dev/null
         || pkill -x shutdown; fi; true

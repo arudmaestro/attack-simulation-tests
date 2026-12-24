@@ -37,6 +37,8 @@ def read_json(path: Path) -> dict[str, Any]:
 def write_csv(path: Path, results: list[dict[str, Any]]) -> None:
     cols = ["run_id", "technique", "technique_name", "test_name", "test_id", "tactics", "target", "host",
             "outcome", "reason", "cleanup", "start", "end", "exit_code"]
+    if any("step" in r for r in results):
+        cols.insert(0, "step")
     with path.open("w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
         w.writeheader()

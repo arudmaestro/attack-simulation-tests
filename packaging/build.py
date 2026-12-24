@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT / "runner"))
 
 # The library the executable reads. Named one by one so that local files (config.yaml, results, drafts) never ship.
 FOLDERS = ["simulations", "schema", "deps", "coverage"]
+OPTIONAL_FOLDERS = ["scenarios"]
 FILES = ["config/config.example.yaml", "README.md", "COVERAGE.md", "LICENSE", "NOTICE"]
 
 
@@ -92,7 +93,7 @@ def third_party_licences() -> str:
 
 
 def add_library(app: Path) -> None:
-    for name in FOLDERS:
+    for name in FOLDERS + [n for n in OPTIONAL_FOLDERS if (ROOT / n).is_dir()]:
         shutil.copytree(ROOT / name, app / name, ignore=shutil.ignore_patterns("__pycache__", ".DS_Store"))
     for name in FILES:
         (app / name).parent.mkdir(exist_ok=True)

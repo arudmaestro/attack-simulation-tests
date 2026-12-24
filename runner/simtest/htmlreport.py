@@ -57,7 +57,7 @@ td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
 .badge { display:inline-block; min-width:84px; text-align:center; padding:1px 8px; border-radius:10px;
   font-size:11px; font-weight:700; letter-spacing:.04em; color:#fff; }
 .badge.executed { background:var(--executed); } .badge.prevented { background:var(--prevented); }
-.badge.failed { background:var(--failed); } .badge.skipped { background:var(--skipped); }
+.badge.failed { background:var(--failed); } .badge.skipped, .badge.gap { background:var(--skipped); }
 .warn { border:1px solid var(--warn); border-left:5px solid var(--warn); border-radius:8px; padding:10px 14px;
   margin-top:16px; }
 .warn b { color:var(--warn); }
@@ -135,6 +135,7 @@ SKIP_CATEGORIES = [
     ("dependency:", "Tool not available", "Pin the tool (simtest deps pin) or provide it through deps.mirror."),
     ("prerequisite not met", "Prerequisite not met", "Set up the prerequisite named in each reason, or use --install-prereqs."),
     ("dry run", "Dry run", "Run without --dry-run."),
+    ("not reached", "Chain stopped early", "Run the scenario again and let it finish."),
 ]
 
 
@@ -273,6 +274,41 @@ def _test_block(r: dict[str, Any]) -> str:
     )
 
 
+MATCH_MEANING = {
+    "exact": "the test does what the source describes",
+    "adjusted": "the same test, with some values changed",
+    "close": "the same technique, done in a different way",
+    "gap": "no suitable test, so nothing ran",
+}
+
+
+def _chain(scenario: dict[str, Any]) -> str:
+    """The attack chain: every step in order, gaps included, with how closely it copies the attacker."""
+    if not scenario:
+        return ""
+    rows = ""
+    for s in scenario.get("steps") or []:
+        state = _badge(s["outcome"]) if s.get("outcome") else '<span class="badge gap">GAP</span>'
+        changed = "".join(f"<br><code>{_e(k)} = {_e(v)}</code>" for k, v in (s.get("inputs") or {}).items())
+        procedure = f"<br><span class='note'>{_e(s['procedure'])}</span>" if s.get("procedure") else ""
+        test = f"{_e(s['test_name'])}{changed}" if s.get("test_name") else "&ndash;"
+        reason = f"<br><span class='note'>{_e(s['reason'])}</span>" if s.get("reason") else ""
+        rows += (f"<tr><td class='num'>{_e(s.get('number'))}</td><td>{_tech_link(s['technique'])} {_e(s.get('name'))}"
+                 f"<br><span class='note'>{_e(str(s.get('tactic', '')).replace('-', ' '))}</span></td>"
+                 f"<td>{test}{procedure}</td><td><b>{_e(str(s.get('match', '')).capitalize())}</b>"
+                 f"<br><span class='note'>{_e(s.get('why'))}</span></td><td>{state}{reason}</td></tr>")
+    legend = "; ".join(f"<b>{k.capitalize()}</b>: {v}" for k, v in MATCH_MEANING.items())
+    left = "".join(f"<li>{_e(x.get('technique'))} {_e(x.get('name'))}: {_e(x.get('reason'))}</li>"
+                   for x in scenario.get("left_out") or [])
+    left_html = (f"<details><summary>Techniques of this threat that are not in the chain "
+                 f"({len(scenario['left_out'])})</summary><ul>{left}</ul></details>") if left else ""
+    stopped = '<div class="warn"><b>The chain was stopped before the last step.</b></div>' if scenario.get("stopped") else ""
+    return (f"<h2>Attack chain: {_e(scenario.get('title'))}</h2>{stopped}<p>{_e(scenario.get('progress'))}</p>"
+            f"<table><thead><tr><th class='num'>Step</th><th>Technique</th><th>Test, and what the attacker did</th>"
+            f"<th>Match</th><th>Result</th></tr></thead><tbody>{rows}</tbody></table>"
+            f"<p class='note'>{legend}. Source: {_e(scenario.get('source')) or 'not given'}.</p>{left_html}")
+
+
 def render_html(report: dict[str, Any]) -> str:
     """The whole report as one HTML document. `report` is the content of report.json."""
     results: list[dict[str, Any]] = report.get("results", [])
@@ -389,6 +425,7 @@ def render_html(report: dict[str, Any]) -> str:
 <p class="note">{ran} of {total} tests ran, covering {techniques_run} of {len(by_tech)} techniques.
 Prevented: {prevented_rate} of the tests that ran.</p>
 {warn}
+{_chain(report.get('scenario') or {})}
 {skipped_html}
 
 <h2>By tactic</h2>
